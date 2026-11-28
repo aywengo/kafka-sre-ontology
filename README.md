@@ -11,8 +11,8 @@ This repo only defines terms and measures disagreement. It enforces nothing.
 
 ## The terms
 
-The definitions live in [`definitions/safety.yaml`](definitions/safety.yaml). They are a draft
-(version `0.1.0-draft`).
+The definitions live in [`definitions/safety.yaml`](definitions/safety.yaml). They were accepted
+on 2026-11-28 as version `0.1.0`.
 
 | Id | Meaning |
 | --- | --- |
@@ -69,7 +69,7 @@ of your words to one term, and to a member, a field or a rule of it:
 ```yaml
 repo: my-repo
 commit: 1a2b3c4          # the commit you checked the rows against
-definitions: 0.1.0-draft # the version of definitions/safety.yaml you mapped to
+definitions: 0.1.0       # the version of definitions/safety.yaml you mapped to
 rows:
   - {term: action-class, member: read, local: "tool kind `safe`", relation: exact,
      enforced: code, where: "src/kinds.py:10", checked: source}

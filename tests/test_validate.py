@@ -297,6 +297,12 @@ def test_requires_rejects_unknown_keys(tmp_path):
     assert any("terms[1].requires[0]: Additional properties are not allowed ('max_pace' was unexpected)" in p for p in problems)
 
 
+def test_open_questions_are_optional(tmp_path):
+    defs = edited(DEFS)
+    del defs["open_questions"]
+    assert check(tmp_path, defs=defs) == []
+
+
 @pytest.mark.parametrize("about", ["demo:crew", "demo:crew/nobody", "demo:pace/R1", "demo:robot/stage/prototype"])
 def test_question_about_may_name_a_term_member_or_rule(tmp_path, about):
     defs = edited(DEFS)
