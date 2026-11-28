@@ -204,7 +204,7 @@ def test_table_axis_must_be_a_full_id(tmp_path):
         table["rows"] = "pace"
 
     problems = table_problems(tmp_path, edit)
-    assert any("terms[2].table.rows: 'pace' does not match" in p for p in problems)
+    assert any("terms[2].table.rows: 'pace' is not a full id (namespace:term, then optional /segment parts)" in p for p in problems)
 
 
 def test_table_row_key_must_be_a_member_of_the_rows_term(tmp_path):
@@ -287,7 +287,7 @@ def test_requires_max_action_class_must_be_a_full_id(tmp_path):
     defs = edited(DEFS)
     term(defs, "crew")["requires"][0]["max_action_class"] = "brisk"
     problems = check(tmp_path, defs=defs)
-    assert any("terms[1].requires[0].max_action_class: 'brisk' does not match" in p for p in problems)
+    assert any("terms[1].requires[0].max_action_class: 'brisk' is not a full id (namespace:term, then optional /segment parts)" in p for p in problems)
 
 
 def test_requires_rejects_unknown_keys(tmp_path):

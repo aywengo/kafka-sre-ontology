@@ -91,6 +91,8 @@ def schema_message(error: ValidationError) -> str:
         return f"needs exactly one of {names}"
     if error.validator == "oneOf":
         return f"{one_line(repr(error.instance))} is not a string, a list of strings or null"
+    if error.validator == "pattern" and error.validator_value == schemas.load(schemas.DEFINITIONS)["$defs"]["id"]["pattern"]:
+        return f"{one_line(repr(error.instance))} is not a full id (namespace:term, then optional /segment parts)"
     return one_line(error.message)
 
 
