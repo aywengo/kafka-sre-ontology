@@ -1,0 +1,10 @@
+# Invented contract for the tests.
+server: acme-shop
+version: v2.0.0
+tools:
+  - name: peek_basket
+    class: calm
+  - name: count_widgets
+    class: calm
+  - name: restock_widget
+    class: busy

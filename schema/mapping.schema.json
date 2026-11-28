@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Mapping from one repository's words to the shared terms",
+  "description": "Lives in the repository it describes. Each row maps one local word to one term and to a member, a field or a rule of it.",
+  "type": "object",
+  "required": ["repo", "commit", "definitions", "rows"],
+  "additionalProperties": false,
+  "properties": {
+    "repo": {
+      "description": "Name of the repository this file describes.",
+      "$ref": "#/$defs/text"
+    },
+    "commit": {
+      "description": "Commit of that repository the rows were checked against. Quote it if it is all digits.",
+      "$ref": "#/$defs/text"
+    },
+    "definitions": {
+      "description": "Version of the definitions the rows refer to.",
+      "$ref": "#/$defs/text"
+    },
+    "rows": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/row" }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "minLength": 1 },
+    "ref": {
+      "description": "The last segment of an id (act-with-approval, R2), or a field name. Never a label.",
+      "type": "string",
+      "minLength": 1
+    },
+    "target": {
+      "description": "One reference, a list of references, or null when the local word has no counterpart.",
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/ref" },
+        { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/ref" } }
+      ]
+    },
+    "row": {
+      "type": "object",
+      "required": ["term", "local", "relation"],
+      "additionalProperties": false,
+      "properties": {
+        "term": { "$ref": "#/$defs/ref" },
+        "member": { "$ref": "#/$defs/target" },
+        "field": { "$ref": "#/$defs/target" },
+        "rule": { "$ref": "#/$defs/target" },
+        "local": {
+          "description": "The local word, setting or behaviour, or null when there is none.",
+          "type": ["string", "null"]
+        },
+        "relation": {
+          "enum": ["exact", "broader", "narrower", "related", "none"]
+        },
+        "enforced": {
+          "description": "How the local side is enforced, for example code, test, schema, config or prose.",
+          "$ref": "#/$defs/text"
+        },
+        "where": {
+          "description": "Where in the repository the local side lives.",
+          "$ref": "#/$defs/text"
+        },
+        "checked": {
+          "description": "How the row was checked, for example source or survey.",
+          "$ref": "#/$defs/text"
+        },
+        "note": { "$ref": "#/$defs/text" }
+      },
+      "oneOf": [
+        { "required": ["member"] },
+        { "required": ["field"] },
+        { "required": ["rule"] }
+      ]
+    }
+  }
+}

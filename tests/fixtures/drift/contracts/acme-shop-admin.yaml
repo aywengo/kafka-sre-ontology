@@ -1,0 +1,10 @@
+# Invented contract for the tests. Describes the same server as acme-shop.yaml
+# (the config aliases it), so peek_basket and restock_widget are counted once.
+server: acme-shop-admin
+version: v2.0.0
+tools:
+  - name: peek_basket
+    class: calm
+  - name: restock_widget
+    class: busy
+  - name: sweep_shelf

@@ -1,0 +1,55 @@
+# Invented terms for the tests. Not related to any real project.
+version: 0.0.1-test
+namespace: demo
+
+terms:
+  - id: demo:pace
+    label: Pace
+    definition: How fast a robot moves.
+    ordered: [slow, brisk, fast]
+    members:
+      - {id: demo:pace/slow, label: slow, definition: Below one metre a second.}
+      - {id: demo:pace/brisk, label: brisk walk, definition: One to two metres a second.}
+      - {id: demo:pace/fast, label: fast, definition: Above two metres a second.}
+    rules:
+      - {id: demo:pace/R1, text: Every robot has exactly one pace.}
+      - {id: demo:pace/R2, text: A robot with no declared pace is fast., decided: "2000-01-01, by a test"}
+
+  - id: demo:crew
+    label: Crew
+    definition: Who is in the room with the robot.
+    ordered: [nobody, someone]
+    members:
+      - {id: demo:crew/nobody, label: nobody, definition: The room is empty.}
+      - {id: demo:crew/someone, label: someone, definition: At least one person is in the room.}
+    requires:
+      - {member: someone, max_pace: brisk, condition: while the person is near}
+
+  - id: demo:light
+    label: Light
+    definition: What the lamp on the robot shows.
+    members:
+      - {id: demo:light/green, label: green, definition: Moving is fine.}
+      - {id: demo:light/amber, label: amber, definition: Moving needs a person to agree.}
+      - {id: demo:light/red, label: red, definition: Not moving.}
+    table:   # rows are pace, columns are crew
+      slow:  {nobody: green, someone: green}
+      brisk: {nobody: green, someone: amber}
+      fast:  {nobody: amber, someone: red}
+    not_same_as:
+      - {what: The lamp on the charger, why: "That shows charge, not motion."}
+
+  - id: demo:robot
+    label: Robot
+    definition: One machine on the floor.
+    fields:
+      - {name: serial, definition: Serial number printed on the base.}
+      - {name: max_pace, definition: One member of demo:pace.}
+    stage_members:
+      - {id: demo:robot/stage/prototype, label: prototype}
+      - {id: demo:robot/stage/production, label: production}
+
+open_questions:
+  - id: Q1
+    about: demo:pace
+    question: Is brisk one member or two?

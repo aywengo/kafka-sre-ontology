@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Shared term definitions",
+  "description": "A file of shared terms: each term has members, rules and explicit relations. References between terms, members and rules use the last segment of an id, never a label.",
+  "type": "object",
+  "required": ["version", "namespace", "terms"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "$ref": "#/$defs/text" },
+    "namespace": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "terms": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/term" }
+    },
+    "open_questions": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/question" }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "minLength": 1 },
+    "id": {
+      "description": "namespace:term, optionally followed by /segment parts. Never reused.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*:[A-Za-z0-9][A-Za-z0-9-]*(/[A-Za-z0-9][A-Za-z0-9-]*)*$"
+    },
+    "ref": {
+      "description": "A reference: the last segment of an id, or a field name.",
+      "type": "string",
+      "minLength": 1
+    },
+    "refs": {
+      "oneOf": [
+        { "$ref": "#/$defs/ref" },
+        { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/ref" } }
+      ]
+    },
+    "term": {
+      "type": "object",
+      "required": ["id", "label", "definition"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "label": { "$ref": "#/$defs/text" },
+        "definition": { "$ref": "#/$defs/text" },
+        "ordered": {
+          "description": "Members from least to most strict.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/ref" }
+        },
+        "members": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/member" }
+        },
+        "stage_members": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/label_only_member" }
+        },
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/field" }
+        },
+        "rules": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/rule" }
+        },
+        "requires": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/requirement" }
+        },
+        "table": { "$ref": "#/$defs/table" },
+        "part_of": { "$ref": "#/$defs/refs" },
+        "not_same_as": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/not_same_as" }
+        }
+      }
+    },
+    "member": {
+      "type": "object",
+      "required": ["id", "label", "definition"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "label": { "$ref": "#/$defs/text" },
+        "definition": { "$ref": "#/$defs/text" }
+      }
+    },
+    "label_only_member": {
+      "type": "object",
+      "required": ["id", "label"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "label": { "$ref": "#/$defs/text" },
+        "definition": { "$ref": "#/$defs/text" }
+      }
+    },
+    "field": {
+      "type": "object",
+      "required": ["name", "definition"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "definition": { "$ref": "#/$defs/text" }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "required": ["id", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "text": { "$ref": "#/$defs/text" },
+        "decided": {
+          "description": "When and by whom the rule was decided.",
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "requirement": {
+      "description": "A constraint attached to one member of the term. Other keys carry the constraint.",
+      "type": "object",
+      "required": ["member"],
+      "properties": {
+        "member": { "$ref": "#/$defs/ref" }
+      },
+      "additionalProperties": { "$ref": "#/$defs/text" }
+    },
+    "table": {
+      "description": "Row key, then column key, to one member of the term. Row keys all come from one term, column keys all come from one term.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": { "$ref": "#/$defs/ref" }
+      }
+    },
+    "not_same_as": {
+      "type": "object",
+      "required": ["what", "why"],
+      "additionalProperties": false,
+      "properties": {
+        "what": { "$ref": "#/$defs/text" },
+        "why": { "$ref": "#/$defs/text" }
+      }
+    },
+    "question": {
+      "type": "object",
+      "required": ["id", "question"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*$" },
+        "about": { "$ref": "#/$defs/text" },
+        "question": { "$ref": "#/$defs/text" }
+      }
+    }
+  }
+}

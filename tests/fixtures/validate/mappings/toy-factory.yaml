@@ -1,0 +1,12 @@
+# Invented mapping for the tests: an imaginary repo's words mapped to demo terms.
+repo: toy-factory
+commit: abc1234
+definitions: 0.0.1-test
+rows:
+  - {term: pace, member: slow, local: "speed `crawl`", relation: exact, enforced: code, where: "src/speed.txt:1", checked: source}
+  - {term: pace, member: [brisk, fast], local: "speed `zoom`", relation: broader, enforced: test}
+  - {term: pace, rule: R2, local: "an unset speed is `zoom`", relation: exact}
+  - {term: crew, member: null, local: null, relation: none, note: "No crew concept."}
+  - {term: light, member: amber, local: "lamp `blink`", relation: narrower, enforced: prose}
+  - {term: robot, field: [serial, max_pace], local: "`sn`, `top_speed`", relation: exact, checked: survey}
+  - {term: robot, field: serial, local: "`sn`", relation: related}

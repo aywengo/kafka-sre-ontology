@@ -1,0 +1,8 @@
+# Invented contract for the tests.
+server: toybox
+version: 0.3.0
+tools:
+  - name: peek_box
+    class: calm
+  - name: wobble_box
+    class: calm
