@@ -1,4 +1,4 @@
-# Kafka SRE ontology: safety terms. DRAFT 0.1, 2026-11-28, not accepted.
+# Kafka SRE ontology: safety terms. Version 0.1.0, accepted by the owner on 2026-11-28.
 #
 # This file is the part meant for the shared public repo. It holds terms, members,
 # meanings and rules only. It names no repo, no file path and no tool. Each repo's
@@ -21,7 +21,7 @@
 #   related   the local word touches this member but is a different concept
 #   none      the local word has no counterpart here (recorded so nobody maps it by guess)
 
-version: 0.1.0-draft
+version: 0.1.0
 namespace: ksre
 
 terms:
@@ -68,6 +68,12 @@ terms:
         text: >
           A tool that can act in more than one class, depending on its arguments, has
           the class of its most strict behaviour.
+      - id: ksre:action-class/R5
+        decided: "2026-11-28, by the owner"
+        text: >
+          The line between write and destructive is whether a later call can restore
+          the earlier state without loss. Approving a rebalance or restarting a
+          connector is write. Removing a broker or resetting offsets is destructive.
 
   - id: ksre:forbidden-operation
     label: Forbidden operation
@@ -235,6 +241,12 @@ terms:
           A tool that appears, disappears or changes its input schema after a version
           bump is hidden from callers until a person has reviewed the difference.
 
+      - id: ksre:tool/R5
+        decided: "2026-11-28, by the owner"
+        text: >
+          This file defines how a server id is formed and lists no server. Each repo's
+          mapping names the servers it uses.
+
   - id: ksre:target
     label: Target
     definition: >
@@ -264,16 +276,3 @@ terms:
           explicitly. A default target is acceptable for read class only.
       - id: ksre:target/R3
         text: A prod cluster's authority ceiling is at most act with approval.
-
-open_questions:
-  - id: Q2
-    about: ksre:action-class
-    question: >
-      Is the line between write and destructive "a later call can restore the state"?
-      Under it, approving a rebalance and restarting a connector are write, and removing
-      a broker is destructive.
-  - id: Q3
-    about: ksre:tool
-    question: >
-      Should the shared repo also hold the list of server ids, or only the rule for
-      forming one?
