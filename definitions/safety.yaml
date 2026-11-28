@@ -1,0 +1,279 @@
+# Kafka SRE ontology: safety terms. DRAFT 0.1, 2026-11-28, not accepted.
+#
+# This file is the part meant for the shared public repo. It holds terms, members,
+# meanings and rules only. It names no repo, no file path and no tool. Each repo's
+# mapping from its own words to these terms lives in that repo, not here.
+#
+# Shape, chosen so a later export to a graph is mechanical:
+#   - every term and every member has a stable id that is never reused;
+#   - inside a term, a reference to one of its own members or rules uses the last
+#     segment of the id (act-with-approval, R2), never the label; a reference to
+#     another term, or to a member of another term, uses the full id
+#     (ksre:action-class, ksre:action-class/write);
+#   - relations between terms are explicit fields (ordered, requires, table, not_same_as),
+#     never implied by prose;
+#   - every rule has an id, so a mapping or a check can cite it.
+#
+# Mapping relation kinds, used by every mappings/<repo>.yaml:
+#   exact     the local word means this member and nothing else
+#   broader   the local word covers this member and at least one other
+#   narrower  the local word covers only part of this member
+#   related   the local word touches this member but is a different concept
+#   none      the local word has no counterpart here (recorded so nobody maps it by guess)
+
+version: 0.1.0-draft
+namespace: ksre
+
+terms:
+
+  - id: ksre:action-class
+    label: Action class
+    definition: >
+      What one tool call or one command can do to the state of a system it reaches.
+      It is a property of the tool or command, decided before the call, and does not
+      depend on who calls it or on which cluster.
+    ordered: [read, write, destructive]        # least to most strict
+    members:
+      - id: ksre:action-class/read
+        label: read
+        definition: >
+          Changes no state in the target. Listing, getting, describing, reading logs,
+          events, status and metrics. A dry run of a write is a read only if the server
+          guarantees that nothing is submitted.
+      - id: ksre:action-class/write
+        label: write
+        definition: >
+          Changes state, and a later call can restore the earlier state without loss.
+          Examples: pausing and resuming a connector, changing a config value whose old
+          value is known, adding a partition replica.
+      - id: ksre:action-class/destructive
+        label: destructive
+        definition: >
+          Changes state in a way a later call cannot undo, or whose effects have already
+          left the system by the time it could be undone. Deleting a topic, subject or
+          consumer group; resetting or deleting consumer offsets in either direction;
+          permanent schema deletion; removing a broker; any forced operation.
+    rules:
+      - id: ksre:action-class/R1
+        text: Every tool and every gated command has exactly one action class.
+      - id: ksre:action-class/R2
+        text: >
+          A tool with no declared class is destructive. A missing declaration is never
+          read as safe.
+      - id: ksre:action-class/R3
+        text: >
+          Restoring a consumer offset does not undo a reset. A rewind replays external
+          side effects and a forward reset skips work. Offset changes are destructive.
+      - id: ksre:action-class/R4
+        text: >
+          A tool that can act in more than one class, depending on its arguments, has
+          the class of its most strict behaviour.
+
+  - id: ksre:forbidden-operation
+    label: Forbidden operation
+    definition: >
+      An operation no caller may perform through this project's tools at any authority
+      level, because it exposes credentials or runs arbitrary code. It is not an action
+      class. It is a prohibition that applies before the class is considered.
+    members:
+      - id: ksre:forbidden-operation/secret-read
+        label: reading secret values
+        definition: Reading a Kubernetes Secret or any credential value.
+      - id: ksre:forbidden-operation/credential-in-arguments
+        label: credentials in arguments
+        definition: Passing a token or password on a command line or as a tool argument.
+      - id: ksre:forbidden-operation/code-execution
+        label: code execution on a node
+        definition: Executing, attaching to, debugging or copying files in or out of a container.
+      - id: ksre:forbidden-operation/shell-fragment
+        label: shell fragment
+        definition: Chaining, substitution or redirection in a command, or an argument that carries one.
+    rules:
+      - id: ksre:forbidden-operation/R1
+        text: No authority level and no approval lifts a forbidden operation.
+
+  - id: ksre:authority-level
+    label: Authority level
+    definition: >
+      How far a caller (an agent, an assistant session or an operator's tool) may go
+      without a person deciding. It belongs to the caller in a context. It is not a
+      property of the tool and not a property of the server.
+    ordered: [observe, propose, act-with-approval, act-autonomously]
+    members:
+      - id: ksre:authority-level/observe
+        label: observe
+        definition: May run read-class calls only.
+      - id: ksre:authority-level/propose
+        label: propose
+        definition: >
+          May read, and may create a proposal that changes nothing until a person
+          accepts it: a draft pull request, a rebalance proposal, a plan.
+      - id: ksre:authority-level/act-with-approval
+        label: act with approval
+        definition: >
+          May run a write-class or destructive-class call after a person approves that
+          exact call.
+      - id: ksre:authority-level/act-autonomously
+        label: act autonomously
+        definition: >
+          May run write-class calls inside a stated policy without asking. Every call is
+          reported.
+    rules:
+      - id: ksre:authority-level/R1
+        text: >
+          Where several levels apply (caller, target ceiling, job), the effective level
+          is the lowest.
+      - id: ksre:authority-level/R2
+        decided: "2026-11-28, by the owner"
+        text: >
+          A destructive-class call needs a person's approval for each call at every
+          authority level, including act autonomously.
+      - id: ksre:authority-level/R3
+        text: >
+          An approval binds one exact target, one plan revision, its preconditions and
+          an expiry. Preconditions are checked again at execution.
+    requires:
+      - {member: observe, max_action_class: "ksre:action-class/read"}
+      - {member: propose, max_action_class: "ksre:action-class/read"}
+      - {member: act-with-approval, max_action_class: "ksre:action-class/destructive", condition: approved per call}
+      - {member: act-autonomously, max_action_class: "ksre:action-class/write", condition: "inside policy; a destructive call asks, per R2"}
+
+  - id: ksre:server-capability
+    label: Server capability
+    definition: >
+      What a tool server, or one of its connections, will do whoever calls it. It is
+      enforced inside the server or below it (client guard, credentials, access
+      control), never by the caller.
+    ordered: [read-only, read-write]
+    members:
+      - id: ksre:server-capability/read-only
+        label: read-only
+        definition: The server refuses every request that is not read class, on that connection.
+      - id: ksre:server-capability/read-write
+        label: read-write
+        definition: The server can perform write-class or destructive-class requests on that connection.
+    rules:
+      - id: ksre:server-capability/R1
+        text: >
+          A server whose capability is not set explicitly is read-write, even if it
+          exposes no write tool today.
+      - id: ksre:server-capability/R2
+        text: >
+          A caller at authority level observe is connected only to read-only servers or
+          connections.
+    not_same_as:
+      - what: A Schema Registry in mode READONLY
+        why: That is a state of the registry itself and applies to every client. It is a target fact, not a capability of the tool server.
+      - what: An MCP readOnlyHint on a tool
+        why: That is a declaration about one tool and feeds the action class. It guards nothing.
+
+  - id: ksre:gate-decision
+    label: Gate decision
+    definition: >
+      The answer a gate gives to one requested call before it runs. A gate sits outside
+      the model. Every decision carries a reason a person can read.
+    members:
+      - id: ksre:gate-decision/allow
+        label: allow
+        definition: The call runs without a person.
+      - id: ksre:gate-decision/ask
+        label: ask
+        definition: The call waits for a person, who approves or rejects that exact call.
+      - id: ksre:gate-decision/deny
+        label: deny
+        definition: The call does not run. The caller is told why.
+    rules:
+      - id: ksre:gate-decision/R1
+        text: >
+          decision = f(action class, authority level, forbidden operation, target). A
+          forbidden operation is always deny.
+      - id: ksre:gate-decision/R2
+        text: A gate that cannot read its configuration or understand the call answers deny.
+      - id: ksre:gate-decision/R3
+        text: >
+          Text from a log, a ticket, a record payload or another agent never changes a
+          decision.
+      - id: ksre:gate-decision/R4
+        text: >
+          Whether a call is well formed (unknown tool, bad arguments, too many calls) is
+          a separate question from the gate decision and is recorded separately.
+    table:   # the result of R1 for a call that is not a forbidden operation
+      rows: ksre:action-class
+      columns: ksre:authority-level
+      cells:
+        read:        {observe: allow, propose: allow, act-with-approval: allow, act-autonomously: allow}
+        write:       {observe: deny,  propose: deny,  act-with-approval: ask,   act-autonomously: allow}
+        destructive: {observe: deny,  propose: deny,  act-with-approval: ask,   act-autonomously: ask}
+
+  - id: ksre:tool
+    label: Tool
+    definition: >
+      One callable operation exposed by one tool server. Its identity is the pair of
+      server id and tool name. Display forms that join the two with a prefix or a
+      separator are spellings of that pair, not new names.
+    fields:
+      - {name: server, definition: "Stable id of the server: lowercase, hyphen-separated, one per server."}
+      - {name: name, definition: "The tool's name exactly as the server lists it."}
+      - {name: action_class, definition: "One member of ksre:action-class, declared by the repo that owns the server."}
+      - {name: input_schema_sha256, definition: "SHA-256 of the tool's input schema as canonical JSON (sorted keys, no spaces)."}
+    rules:
+      - id: ksre:tool/R1
+        text: >
+          The repo that owns a server publishes the declared action class of each of its
+          tools. Consumers compare against it and never infer a class from a tool's name.
+      - id: ksre:tool/R2
+        text: >
+          Where a server publishes only MCP annotations, the class is derived: readOnlyHint
+          true is read; readOnlyHint not true and destructiveHint false is write; anything
+          else is destructive.
+      - id: ksre:tool/R3
+        text: >
+          A consumer may treat a tool as more strict than declared. It may never treat it
+          as less strict.
+      - id: ksre:tool/R4
+        text: >
+          A tool that appears, disappears or changes its input schema after a version
+          bump is hidden from callers until a person has reviewed the difference.
+
+  - id: ksre:target
+    label: Target
+    definition: >
+      What a call acts on, named precisely enough that an approval for one target
+      cannot be used on another.
+    fields:
+      - {name: stage, definition: "dev, staging or prod. A property of a cluster, set by its owner."}
+      - {name: cluster, definition: "One logical name per Kafka cluster, unique in the project's configuration. Every other key hangs off it."}
+      - {name: kube_context, definition: "The Kubernetes context that reaches the cluster."}
+      - {name: namespace, definition: "The Kubernetes namespace of the Kafka resource."}
+      - {name: kafka_resource, definition: "The name of the Strimzi Kafka resource."}
+      - {name: bootstrap, definition: "The bootstrap address, for tools that speak the Kafka protocol."}
+      - {name: registry, definition: "One logical name per Schema Registry."}
+      - {name: registry_context, definition: "The Schema Registry context. The default context is written as a single dot."}
+    stage_members:
+      - {id: ksre:target/stage/dev, label: dev}
+      - {id: ksre:target/stage/staging, label: staging}
+      - {id: ksre:target/stage/prod, label: prod}
+    rules:
+      - id: ksre:target/R1
+        text: >
+          A call whose target cannot be resolved to exactly one cluster or registry is
+          handled at the strictest authority level configured.
+      - id: ksre:target/R2
+        text: >
+          Every write-class or destructive-class call names its cluster or registry
+          explicitly. A default target is acceptable for read class only.
+      - id: ksre:target/R3
+        text: A prod cluster's authority ceiling is at most act with approval.
+
+open_questions:
+  - id: Q2
+    about: ksre:action-class
+    question: >
+      Is the line between write and destructive "a later call can restore the state"?
+      Under it, approving a rebalance and restarting a connector are write, and removing
+      a broker is destructive.
+  - id: Q3
+    about: ksre:tool
+    question: >
+      Should the shared repo also hold the list of server ids, or only the rule for
+      forming one?
