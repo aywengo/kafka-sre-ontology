@@ -116,7 +116,11 @@ def check_definitions(docs: list[tuple[Path, dict[str, Any]]]) -> tuple[list[Pro
     terms: dict[str, Term] = {}
     seen_ids: dict[str, str] = {}
     seen_questions: dict[str, str] = {}
-    tables: list[tuple[Path, str, Term, dict[str, dict[str, str]]]] = []
+    tables: list[tuple[Path, str, Term, dict[str, Any]]] = []
+    # Full-id references to other terms, resolved once every file has been read:
+    # (path, where, value, what it must name).
+    full_refs: list[tuple[Path, str, str, str]] = []
+    ids = FullIds()
 
     def claim(identifier: str, path: Path, where: str) -> None:
         here = f"{path}: {where}"
@@ -130,6 +134,7 @@ def check_definitions(docs: list[tuple[Path, dict[str, Any]]]) -> tuple[list[Pro
             at = f"terms[{ti}]"
             claim(raw["id"], path, f"{at}.id")
             term = Term(id=raw["id"], name=short_name(raw["id"]), label=raw["label"])
+            ids.terms[term.id] = term
             if term.name in terms:
                 problems.append(Problem(str(path), f"{at}.id", f"term name {term.name!r} is already used by {terms[term.name].id}"))
             else:
@@ -139,6 +144,7 @@ def check_definitions(docs: list[tuple[Path, dict[str, Any]]]) -> tuple[list[Pro
                 for mi, member in enumerate(raw.get(kind, [])):
                     where = f"{at}.{kind}[{mi}].id"
                     claim(member["id"], path, where)
+                    ids.members.add(member["id"])
                     if kind != "members":
                         continue
                     name = short_name(member["id"])
@@ -149,6 +155,7 @@ def check_definitions(docs: list[tuple[Path, dict[str, Any]]]) -> tuple[list[Pro
             for ri, rule in enumerate(raw.get("rules", [])):
                 where = f"{at}.rules[{ri}].id"
                 claim(rule["id"], path, where)
+                ids.rules.add(rule["id"])
                 name = short_name(rule["id"])
                 if name in term.rules:
                     problems.append(Problem(str(path), where, f"rule name {name!r} is used twice in term {term.name!r}"))
@@ -166,6 +173,8 @@ def check_definitions(docs: list[tuple[Path, dict[str, Any]]]) -> tuple[list[Pro
             for qi, req in enumerate(raw.get("requires", [])):
                 if req["member"] not in term.members:
                     problems.append(Problem(str(path), f"{at}.requires[{qi}].member", not_a_member(req["member"], term)))
+                if "max_action_class" in req:
+                    full_refs.append((path, f"{at}.requires[{qi}].max_action_class", req["max_action_class"], "member"))
 
             if "table" in raw:
                 tables.append((path, at, term, raw["table"]))
@@ -176,35 +185,78 @@ def check_definitions(docs: list[tuple[Path, dict[str, Any]]]) -> tuple[list[Pro
                 problems.append(Problem(str(path), where, f"question id {question['id']!r} is already used at {seen_questions[question['id']]}"))
             else:
                 seen_questions[question["id"]] = f"{path}: {where}"
+            if "about" in question:
+                full_refs.append((path, f"open_questions[{qi}].about", question["about"], "term, member or rule"))
+
+    for path, where, value, what in full_refs:
+        known = ids.members if what == "member" else ids.all()
+        if value not in known:
+            problems.append(Problem(str(path), where, f"{value!r} is not the full id of an existing {what}{full_id_hint(value, known)}"))
 
     for path, at, term, table in tables:
-        problems.extend(check_table(path, at, term, table, terms))
+        problems.extend(check_table(path, at, term, table, ids))
 
     return problems, terms
+
+
+@dataclass
+class FullIds:
+    """Every full id in the definitions, by what it names."""
+
+    terms: dict[str, Term] = field(default_factory=dict)
+    members: set[str] = field(default_factory=set)  # members and stage members
+    rules: set[str] = field(default_factory=set)
+
+    def all(self) -> set[str]:
+        return set(self.terms) | self.members | self.rules
+
+
+def full_id_hint(value: str, known: Iterable[str]) -> str:
+    """When a short name was written where a full id belongs, name the full id."""
+    last = short_name(value)
+    matches = sorted(k for k in known if short_name(k) == last and k != value)
+    return f" (use the full id: {matches[0]!r})" if len(matches) == 1 else ""
 
 
 def not_a_member(name: str, term: Term) -> str:
     return f"{name!r} is not a member of term {term.name!r}{hint(name, term.members)}"
 
 
-def check_table(path: Path, at: str, term: Term, table: dict[str, dict[str, str]], terms: dict[str, Term]) -> list[Problem]:
-    """Cells must be members of the owning term. Row keys must all be members of one
-    term, and column keys must all be members of one term (the same or another)."""
+def check_table(path: Path, at: str, term: Term, table: dict[str, Any], ids: FullIds) -> list[Problem]:
+    """A table names its row and column terms by full id. Row keys are members of the
+    rows term, column keys members of the columns term, cells members of the owning
+    term, and every row member crossed with every column member has a cell."""
     problems: list[Problem] = []
-    rows = list(table)
-    columns: list[str] = []
-    for row in table.values():
-        columns.extend(c for c in row if c not in columns)
+    where = f"{at}.table"
+    axes: dict[str, Term | None] = {}
+    for axis in ("rows", "columns"):
+        axes[axis] = ids.terms.get(table[axis])
+        if axes[axis] is None:
+            problems.append(
+                Problem(str(path), f"{where}.{axis}", f"{table[axis]!r} is not the full id of an existing term{full_id_hint(table[axis], ids.terms)}")
+            )
+    rows_term, columns_term = axes["rows"], axes["columns"]
+    cells: dict[str, dict[str, str]] = table["cells"]
 
-    for keys, axis in ((rows, "row"), (columns, "column")):
-        owners = [t.name for t in terms.values() if set(keys) <= set(t.members)]
-        if not owners:
-            problems.append(Problem(str(path), f"{at}.table", f"{axis} keys {keys} are not all members of any one term"))
-
-    for row_key, row in table.items():
+    for row_key, row in cells.items():
+        if rows_term is not None and row_key not in rows_term.members:
+            problems.append(Problem(str(path), f"{where}.cells.{row_key}", f"row key {not_a_member(row_key, rows_term)}"))
         for col_key, cell in row.items():
+            if columns_term is not None and col_key not in columns_term.members:
+                problems.append(Problem(str(path), f"{where}.cells.{row_key}.{col_key}", f"column key {not_a_member(col_key, columns_term)}"))
             if cell not in term.members:
-                problems.append(Problem(str(path), f"{at}.table.{row_key}.{col_key}", not_a_member(cell, term)))
+                problems.append(Problem(str(path), f"{where}.cells.{row_key}.{col_key}", f"cell {not_a_member(cell, term)}"))
+
+    if rows_term is not None and columns_term is not None:
+        for row_member in rows_term.members:
+            if row_member not in cells:
+                problems.append(Problem(str(path), f"{where}.cells", f"no row for member {row_member!r} of term {rows_term.name!r}"))
+                continue
+            for col_member in columns_term.members:
+                if col_member not in cells[row_member]:
+                    problems.append(
+                        Problem(str(path), f"{where}.cells.{row_member}", f"no cell for member {col_member!r} of term {columns_term.name!r}")
+                    )
     return problems
 
 

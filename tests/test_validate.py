@@ -169,27 +169,160 @@ def test_requires_member_must_be_a_member(tmp_path):
     assert any("terms[1].requires[0].member: 'everyone' is not a member of term 'crew'" in p for p in problems)
 
 
-def test_table_row_keys_must_be_members_of_one_term(tmp_path):
+def table_problems(tmp_path, edit):
     defs = edited(DEFS)
-    table = term(defs, "light")["table"]
-    table["sprint"] = table.pop("fast")
-    problems = check(tmp_path, defs=defs)
-    assert any("terms[2].table: row keys ['slow', 'brisk', 'sprint'] are not all members of any one term" in p for p in problems)
+    edit(term(defs, "light")["table"])
+    return check(tmp_path, defs=defs)
 
 
-def test_table_column_keys_must_be_members_of_one_term(tmp_path):
+def at_defs(tmp_path, where, message):
+    return f"{tmp_path / 'definitions.yaml'}: {where}: {message}"
+
+
+def test_table_rows_and_columns_must_name_existing_terms(tmp_path):
+    def edit(table):
+        table["rows"] = "demo:speed"
+        table["columns"] = "demo:crew/someone"
+
+    assert table_problems(tmp_path, edit) == [
+        at_defs(tmp_path, "terms[2].table.rows", "'demo:speed' is not the full id of an existing term"),
+        at_defs(tmp_path, "terms[2].table.columns", "'demo:crew/someone' is not the full id of an existing term"),
+    ]
+
+
+def test_table_axis_hint_names_the_full_id(tmp_path):
+    def edit(table):
+        table["rows"] = "other:pace"
+
+    assert table_problems(tmp_path, edit) == [
+        at_defs(tmp_path, "terms[2].table.rows", "'other:pace' is not the full id of an existing term (use the full id: 'demo:pace')"),
+    ]
+
+
+def test_table_axis_must_be_a_full_id(tmp_path):
+    def edit(table):
+        table["rows"] = "pace"
+
+    problems = table_problems(tmp_path, edit)
+    assert any("terms[2].table.rows: 'pace' does not match" in p for p in problems)
+
+
+def test_table_row_key_must_be_a_member_of_the_rows_term(tmp_path):
+    def edit(table):
+        table["cells"]["sprint"] = table["cells"].pop("fast")
+
+    assert table_problems(tmp_path, edit) == [
+        at_defs(tmp_path, "terms[2].table.cells.sprint", "row key 'sprint' is not a member of term 'pace'"),
+        at_defs(tmp_path, "terms[2].table.cells", "no row for member 'fast' of term 'pace'"),
+    ]
+
+
+def test_table_column_key_must_be_a_member_of_the_columns_term(tmp_path):
+    def edit(table):
+        table["cells"]["slow"]["crowd"] = table["cells"]["slow"].pop("someone")
+
+    assert table_problems(tmp_path, edit) == [
+        at_defs(tmp_path, "terms[2].table.cells.slow.crowd", "column key 'crowd' is not a member of term 'crew'"),
+        at_defs(tmp_path, "terms[2].table.cells.slow", "no cell for member 'someone' of term 'crew'"),
+    ]
+
+
+def test_table_cell_must_be_a_member_of_the_owning_term(tmp_path):
+    def edit(table):
+        table["cells"]["fast"]["someone"] = "purple"
+
+    assert table_problems(tmp_path, edit) == [
+        at_defs(tmp_path, "terms[2].table.cells.fast.someone", "cell 'purple' is not a member of term 'light'"),
+    ]
+
+
+def test_table_must_be_complete(tmp_path):
+    def edit(table):
+        del table["cells"]["brisk"]
+        del table["cells"]["fast"]["nobody"]
+
+    assert table_problems(tmp_path, edit) == [
+        at_defs(tmp_path, "terms[2].table.cells", "no row for member 'brisk' of term 'pace'"),
+        at_defs(tmp_path, "terms[2].table.cells.fast", "no cell for member 'nobody' of term 'crew'"),
+    ]
+
+
+@pytest.mark.parametrize("missing", ["rows", "columns", "cells"])
+def test_table_needs_rows_columns_and_cells(tmp_path, missing):
+    def edit(table):
+        del table[missing]
+
+    problems = table_problems(tmp_path, edit)
+    assert any(f"terms[2].table: '{missing}' is a required property" in p for p in problems)
+
+
+def test_table_without_axes_is_rejected(tmp_path):
+    def edit(table):
+        cells = table.pop("cells")
+        del table["rows"], table["columns"]
+        table.update(cells)
+
+    problems = table_problems(tmp_path, edit)
+    assert any("terms[2].table: Additional properties are not allowed" in p for p in problems)
+
+
+# --- reference checks: full ids to other terms ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("demo:pace/zoom", "'demo:pace/zoom' is not the full id of an existing member"),
+        ("demo:pace", "'demo:pace' is not the full id of an existing member"),
+        ("other:pace/brisk", "'other:pace/brisk' is not the full id of an existing member (use the full id: 'demo:pace/brisk')"),
+    ],
+)
+def test_requires_max_action_class_must_be_an_existing_member(tmp_path, value, message):
     defs = edited(DEFS)
-    table = term(defs, "light")["table"]
-    table["slow"] = {"nobody": "green", "crowd": "green"}
-    problems = check(tmp_path, defs=defs)
-    assert any("column keys ['nobody', 'crowd', 'someone'] are not all members of any one term" in p for p in problems)
+    term(defs, "crew")["requires"][0]["max_action_class"] = value
+    assert check(tmp_path, defs=defs) == [at_defs(tmp_path, "terms[1].requires[0].max_action_class", message)]
 
 
-def test_table_cells_must_be_members_of_the_term(tmp_path):
+def test_requires_max_action_class_must_be_a_full_id(tmp_path):
     defs = edited(DEFS)
-    term(defs, "light")["table"]["fast"]["someone"] = "purple"
+    term(defs, "crew")["requires"][0]["max_action_class"] = "brisk"
     problems = check(tmp_path, defs=defs)
-    assert any("terms[2].table.fast.someone: 'purple' is not a member of term 'light'" in p for p in problems)
+    assert any("terms[1].requires[0].max_action_class: 'brisk' does not match" in p for p in problems)
+
+
+def test_requires_rejects_unknown_keys(tmp_path):
+    defs = edited(DEFS)
+    term(defs, "crew")["requires"][0]["max_pace"] = "demo:pace/brisk"
+    problems = check(tmp_path, defs=defs)
+    assert any("terms[1].requires[0]: Additional properties are not allowed ('max_pace' was unexpected)" in p for p in problems)
+
+
+@pytest.mark.parametrize("about", ["demo:crew", "demo:crew/nobody", "demo:pace/R1", "demo:robot/stage/prototype"])
+def test_question_about_may_name_a_term_member_or_rule(tmp_path, about):
+    defs = edited(DEFS)
+    defs["open_questions"][0]["about"] = about
+    assert check(tmp_path, defs=defs) == []
+
+
+@pytest.mark.parametrize(
+    ("about", "message"),
+    [
+        ("demo:weather", "'demo:weather' is not the full id of an existing term, member or rule"),
+        ("demo:pace/R9", "'demo:pace/R9' is not the full id of an existing term, member or rule"),
+        ("other:crew", "'other:crew' is not the full id of an existing term, member or rule (use the full id: 'demo:crew')"),
+    ],
+)
+def test_question_about_must_resolve(tmp_path, about, message):
+    defs = edited(DEFS)
+    defs["open_questions"][0]["about"] = about
+    assert check(tmp_path, defs=defs) == [at_defs(tmp_path, "open_questions[0].about", message)]
+
+
+def test_part_of_is_not_a_field(tmp_path):
+    defs = edited(DEFS)
+    term(defs, "robot")["part_of"] = "demo:crew"
+    problems = check(tmp_path, defs=defs)
+    assert any("terms[3]: Additional properties are not allowed ('part_of' was unexpected)" in p for p in problems)
 
 
 # --- reference checks: mappings ---------------------------------------------------

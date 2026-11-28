@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Shared term definitions",
-  "description": "A file of shared terms: each term has members, rules and explicit relations. References between terms, members and rules use the last segment of an id, never a label.",
+  "description": "A file of shared terms: each term has members, rules and explicit relations. Inside a term, a reference to one of its own members or rules uses the last segment of the id, never the label. A reference to another term, or to a member of another term, uses the full id.",
   "type": "object",
   "required": ["version", "namespace", "terms"],
   "additionalProperties": false,
@@ -26,15 +26,9 @@
       "pattern": "^[a-z][a-z0-9-]*:[A-Za-z0-9][A-Za-z0-9-]*(/[A-Za-z0-9][A-Za-z0-9-]*)*$"
     },
     "ref": {
-      "description": "A reference: the last segment of an id, or a field name.",
+      "description": "A reference to a member or rule of the same term: the last segment of its id.",
       "type": "string",
       "minLength": 1
-    },
-    "refs": {
-      "oneOf": [
-        { "$ref": "#/$defs/ref" },
-        { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/ref" } }
-      ]
     },
     "term": {
       "type": "object",
@@ -77,7 +71,6 @@
           "items": { "$ref": "#/$defs/requirement" }
         },
         "table": { "$ref": "#/$defs/table" },
-        "part_of": { "$ref": "#/$defs/refs" },
         "not_same_as": {
           "type": "array",
           "minItems": 1,
@@ -128,22 +121,43 @@
       }
     },
     "requirement": {
-      "description": "A constraint attached to one member of the term. Other keys carry the constraint.",
+      "description": "A constraint attached to one member of the term.",
       "type": "object",
       "required": ["member"],
+      "additionalProperties": false,
       "properties": {
-        "member": { "$ref": "#/$defs/ref" }
-      },
-      "additionalProperties": { "$ref": "#/$defs/text" }
+        "member": { "$ref": "#/$defs/ref" },
+        "max_action_class": {
+          "description": "The most strict action class the member allows: the full id of a member of another term.",
+          "$ref": "#/$defs/id"
+        },
+        "condition": { "$ref": "#/$defs/text" }
+      }
     },
     "table": {
-      "description": "Row key, then column key, to one member of the term. Row keys all come from one term, column keys all come from one term.",
+      "description": "Rows are the members of one term, columns the members of another, and each cell is a member of the owning term. Every row member crossed with every column member has a cell.",
       "type": "object",
-      "minProperties": 1,
-      "additionalProperties": {
-        "type": "object",
-        "minProperties": 1,
-        "additionalProperties": { "$ref": "#/$defs/ref" }
+      "required": ["rows", "columns", "cells"],
+      "additionalProperties": false,
+      "properties": {
+        "rows": {
+          "description": "Full id of the term whose members are the row keys.",
+          "$ref": "#/$defs/id"
+        },
+        "columns": {
+          "description": "Full id of the term whose members are the column keys.",
+          "$ref": "#/$defs/id"
+        },
+        "cells": {
+          "description": "Row key, then column key, to a member of the owning term.",
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": { "$ref": "#/$defs/ref" }
+          }
+        }
       }
     },
     "not_same_as": {
@@ -161,7 +175,10 @@
       "additionalProperties": false,
       "properties": {
         "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*$" },
-        "about": { "$ref": "#/$defs/text" },
+        "about": {
+          "description": "Full id of the term, member or rule the question is about.",
+          "$ref": "#/$defs/id"
+        },
         "question": { "$ref": "#/$defs/text" }
       }
     }

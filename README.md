@@ -25,8 +25,9 @@ The definitions live in [`definitions/safety.yaml`](definitions/safety.yaml). Th
 | `ksre:target` | What a call acts on, named precisely enough that an approval for one target cannot be used on another. |
 
 Each term has members, numbered rules (`R1`, `R2`, ...) and explicit relations between terms.
-A reference to a term, member or rule always uses the last segment of its id
-(`act-with-approval`, `R2`), never its label.
+Inside a term, a reference to one of its own members or rules uses the last segment of the id
+(`act-with-approval`, `R2`), never the label. A reference to another term, or to a member of
+another term, uses the full id (`ksre:action-class`, `ksre:action-class/write`).
 
 ## Install
 
@@ -51,8 +52,11 @@ checks what a schema cannot:
 
 - every term, member and rule id is unique;
 - every entry of a term's `ordered` list and every `member` in `requires` is a member of that term;
-- every cell of a `table` is a member of that term, and its row keys and its column keys each
-  come from one term;
+- a `table` names its `rows` and `columns` terms by full id; every row key is a member of the rows
+  term, every column key a member of the columns term, every cell a member of the term that owns
+  the table, and every row member crossed with every column member has a cell;
+- every full id that points at another term (`requires[].max_action_class`,
+  `open_questions[].about`) names an existing term, member or rule;
 - every mapping row names an existing term, and an existing member, field or rule of it.
 
 It exits 0 when everything is clean, and 2 with one line per problem otherwise.
@@ -77,7 +81,9 @@ rows:
 
 Each row has `term`, exactly one of `member`, `field` or `rule` (a string, a list, or `null`),
 `local` (your word, or `null`) and `relation`. `enforced`, `where`, `checked` and `note` are
-optional. The relation kinds are:
+optional. A row names its term, and that term's members and rules, by the last segment of the id
+(`term: action-class`, `member: read`, `rule: R2`), and fields by their `name`. The relation kinds
+are:
 
 | Relation | Meaning |
 | --- | --- |

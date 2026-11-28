@@ -23,7 +23,7 @@ terms:
       - {id: demo:crew/nobody, label: nobody, definition: The room is empty.}
       - {id: demo:crew/someone, label: someone, definition: At least one person is in the room.}
     requires:
-      - {member: someone, max_pace: brisk, condition: while the person is near}
+      - {member: someone, max_action_class: "demo:pace/brisk", condition: while the person is near}
 
   - id: demo:light
     label: Light
@@ -32,10 +32,13 @@ terms:
       - {id: demo:light/green, label: green, definition: Moving is fine.}
       - {id: demo:light/amber, label: amber, definition: Moving needs a person to agree.}
       - {id: demo:light/red, label: red, definition: Not moving.}
-    table:   # rows are pace, columns are crew
-      slow:  {nobody: green, someone: green}
-      brisk: {nobody: green, someone: amber}
-      fast:  {nobody: amber, someone: red}
+    table:
+      rows: demo:pace
+      columns: demo:crew
+      cells:
+        slow:  {nobody: green, someone: green}
+        brisk: {nobody: green, someone: amber}
+        fast:  {nobody: amber, someone: red}
     not_same_as:
       - {what: The lamp on the charger, why: "That shows charge, not motion."}
 
@@ -53,3 +56,6 @@ open_questions:
   - id: Q1
     about: demo:pace
     question: Is brisk one member or two?
+  - id: Q2
+    about: demo:pace/R2
+    question: Should an undeclared pace be slow instead?
