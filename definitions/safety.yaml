@@ -2,13 +2,15 @@
 #
 # This file is the part meant for the shared public repo. It holds terms, members,
 # meanings and rules only. It names no repo, no file path and no tool. Each repo's
-# mapping from its own words to these terms lives in that repo (see mappings/).
+# mapping from its own words to these terms lives in that repo, not here.
 #
 # Shape, chosen so a later export to a graph is mechanical:
 #   - every term and every member has a stable id that is never reused;
-#   - a reference to a term, member or rule uses the last segment of its id
-#     (act-with-approval, R2), never its label;
-#   - relations between terms are explicit fields (ordered, requires, part_of, not_same_as),
+#   - inside a term, a reference to one of its own members or rules uses the last
+#     segment of the id (act-with-approval, R2), never the label; a reference to
+#     another term, or to a member of another term, uses the full id
+#     (ksre:action-class, ksre:action-class/write);
+#   - relations between terms are explicit fields (ordered, requires, table, not_same_as),
 #     never implied by prose;
 #   - every rule has an id, so a mapping or a check can cite it.
 #
@@ -131,10 +133,10 @@ terms:
           An approval binds one exact target, one plan revision, its preconditions and
           an expiry. Preconditions are checked again at execution.
     requires:
-      - {member: observe, max_action_class: read}
-      - {member: propose, max_action_class: read}
-      - {member: act-with-approval, max_action_class: destructive, condition: approved per call}
-      - {member: act-autonomously, max_action_class: write, condition: "inside policy; a destructive call asks, per R2"}
+      - {member: observe, max_action_class: "ksre:action-class/read"}
+      - {member: propose, max_action_class: "ksre:action-class/read"}
+      - {member: act-with-approval, max_action_class: "ksre:action-class/destructive", condition: approved per call}
+      - {member: act-autonomously, max_action_class: "ksre:action-class/write", condition: "inside policy; a destructive call asks, per R2"}
 
   - id: ksre:server-capability
     label: Server capability
@@ -195,10 +197,13 @@ terms:
         text: >
           Whether a call is well formed (unknown tool, bad arguments, too many calls) is
           a separate question from the gate decision and is recorded separately.
-    table:   # proposed result of R1; rows are action class, columns are authority level
-      read:        {observe: allow, propose: allow, act-with-approval: allow, act-autonomously: allow}
-      write:       {observe: deny,  propose: deny,  act-with-approval: ask,   act-autonomously: allow}
-      destructive: {observe: deny,  propose: deny,  act-with-approval: ask,   act-autonomously: ask}
+    table:   # the result of R1 for a call that is not a forbidden operation
+      rows: ksre:action-class
+      columns: ksre:authority-level
+      cells:
+        read:        {observe: allow, propose: allow, act-with-approval: allow, act-autonomously: allow}
+        write:       {observe: deny,  propose: deny,  act-with-approval: ask,   act-autonomously: allow}
+        destructive: {observe: deny,  propose: deny,  act-with-approval: ask,   act-autonomously: ask}
 
   - id: ksre:tool
     label: Tool
