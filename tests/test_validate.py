@@ -215,3 +215,13 @@ def test_mapping_references(tmp_path, row, expected):
     mapping["rows"] = [{**row, "local": "x", "relation": "exact"}]
     problems = check(tmp_path, mapping=mapping)
     assert problems == [f"{tmp_path / 'mappings' / 'toy-factory.yaml'}: {expected}"]
+
+
+def test_mapping_that_is_not_utf8(tmp_path, capsys):
+    maps = tmp_path / "mappings"
+    maps.mkdir()
+    (maps / "bad.yaml").write_bytes(b"repo: x\n\xff\xfe\n")
+    code = cli.main(["validate", "--definitions", str(FIXTURES / "validate" / "definitions.yaml"), "--mappings", str(maps)])
+    out = capsys.readouterr().out
+    assert code == 2
+    assert "bad.yaml: cannot read YAML" in out

@@ -128,6 +128,8 @@ def load_config(path: Path) -> dict[str, Any]:
             config = yaml.safe_load(handle)
     except OSError as exc:
         raise DriftError(f"cannot read config {path}: {exc.strerror or exc}") from exc
+    except UnicodeDecodeError as exc:
+        raise DriftError(f"config {path} is not UTF-8 text: {exc}") from exc
     except yaml.YAMLError as exc:
         raise DriftError(f"config {path} is not valid YAML: {' '.join(str(exc).split())}") from exc
     errors = sorted(Draft202012Validator(CONFIG_SCHEMA).iter_errors(config), key=lambda e: list(map(str, e.absolute_path)))
@@ -179,6 +181,8 @@ def read_contract(path: Path) -> dict[str, Any]:
             data = yaml.safe_load(handle)
     except OSError as exc:
         raise DriftError(f"cannot read contract {path}: {exc.strerror or exc}") from exc
+    except UnicodeDecodeError as exc:
+        raise DriftError(f"contract {path} is not UTF-8 text: {exc}") from exc
     except yaml.YAMLError as exc:
         raise DriftError(f"contract {path} is not valid YAML: {' '.join(str(exc).split())}") from exc
     if not isinstance(data, dict) or not isinstance(data.get("server"), str) or not data["server"]:
@@ -267,6 +271,8 @@ def run_js_classifier(module: Path, function: str, result_field: str, names: lis
             )
         except subprocess.TimeoutExpired as exc:
             raise DriftError(f"{module}: classifier did not finish in {NODE_TIMEOUT_SECONDS} s") from exc
+        except OSError as exc:
+            raise DriftError(f"cannot run {node}: {exc.strerror or exc}") from exc
         if proc.returncode != 0:
             tail = " ".join(proc.stderr.strip().splitlines()[-3:]) or f"exit code {proc.returncode}"
             raise DriftError(f"{module}: classifier failed: {tail}")
@@ -350,6 +356,8 @@ def check_pins(config: dict[str, Any], base: Path) -> list[dict[str, Any]]:
             released_text = released_path.read_text(encoding="utf-8")
         except OSError as exc:
             raise DriftError(f"{what}: cannot read {released_path}: {exc.strerror or exc}") from exc
+        except UnicodeDecodeError as exc:
+            raise DriftError(f"{what}: {released_path} is not UTF-8 text: {exc}") from exc
         released_captured = _capture(pin["released"]["pattern"], released_text, f"{what} (released)")
 
         results.append(

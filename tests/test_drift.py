@@ -228,3 +228,39 @@ def test_tool_name_template():
     tool = drift.Tool(server="acme-shop", name="peek_basket", word="calm", classes=("read",))
     assert drift.tool_name("x__{server_underscore}__{tool}", tool) == "x__acme_shop__peek_basket"
     assert drift.tool_name("{server}:{tool}", tool) == "acme-shop:peek_basket"
+
+
+# --- unexpected input never exits 1 ---------------------------------------------
+
+
+def test_contract_that_is_not_utf8_exits_2(drift_ws, capsys):
+    (drift_ws.root / "contracts" / "toybox.yaml").write_bytes(b"server: toybox\ntools: []\nnote: \xff\xfe\n")
+    code, _, err = run_cli(capsys, "--config", str(drift_ws.write_config()))
+    assert code == 2
+    assert "is not UTF-8 text" in err
+
+
+def test_released_file_that_is_not_utf8_exits_2(drift_ws, capsys):
+    (drift_ws.root / "released" / "toybox_version.py").write_bytes(b'__version__ = "0.4.1"\n\xff\n')
+    code, _, err = run_cli(capsys, "--config", str(drift_ws.write_config()))
+    assert code == 2
+    assert "pin 'toybox'" in err and "is not UTF-8 text" in err
+
+
+def test_node_that_cannot_start_exits_2(drift_ws, capsys, monkeypatch, tmp_path):
+    fake = tmp_path / "node"
+    fake.write_text("not a program", encoding="utf-8")  # not executable
+    monkeypatch.setattr(drift.shutil, "which", lambda name: str(fake))
+    code, _, err = run_cli(capsys, "--config", str(drift_ws.write_config()))
+    assert code == 2
+    assert "cannot run" in err
+
+
+def test_unexpected_error_exits_2_not_1(drift_ws, capsys, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("surprise")
+
+    monkeypatch.setattr(drift, "check_pins", boom)
+    code, _, err = run_cli(capsys, "--config", str(drift_ws.write_config()))
+    assert code == 2
+    assert "unexpected error: RuntimeError: surprise" in err

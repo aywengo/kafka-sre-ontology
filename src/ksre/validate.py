@@ -70,7 +70,7 @@ def load_yaml(path: Path, problems: list[Problem]) -> Any:
     try:
         with open(path, encoding="utf-8") as handle:
             data = yaml.safe_load(handle)
-    except (OSError, yaml.YAMLError) as exc:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         problems.append(Problem(str(path), "", f"cannot read YAML: {one_line(str(exc))}"))
         return None
     if data is None:
