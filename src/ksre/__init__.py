@@ -1,3 +1,4 @@
 """Shared safety terms for Kafka SRE tooling: validation and drift reports."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
+

@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Control-loop ownership graph and mutation invariants",
+  "description": "Defines resource ownership tiers, reconciling controllers, and live mutation invariants for Kafka on Kubernetes.",
+  "type": "object",
+  "required": ["version", "namespace", "tiers", "resources", "invariants"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "namespace": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "tiers": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/tier" }
+    },
+    "resources": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/resource" }
+    },
+    "invariants": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/invariant" }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "minLength": 1 },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*:[A-Za-z0-9][A-Za-z0-9-]*(/[A-Za-z0-9][A-Za-z0-9-]*)*$"
+    },
+    "tier": {
+      "type": "object",
+      "required": ["id", "label", "rank", "authority_description"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "label": { "$ref": "#/$defs/text" },
+        "rank": { "type": "integer", "minimum": 0 },
+        "authority_description": { "$ref": "#/$defs/text" }
+      }
+    },
+    "resource": {
+      "type": "object",
+      "required": ["id", "group", "kind", "tier", "owned_by_controller", "canonical_mutation_path"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "group": { "type": "string" },
+        "kind": { "type": "string" },
+        "tier": { "$ref": "#/$defs/id" },
+        "owned_by_controller": { "type": "boolean" },
+        "reconciled_by": { "type": "string" },
+        "parent_resource": { "$ref": "#/$defs/id" },
+        "canonical_mutation_path": {
+          "type": "string",
+          "enum": ["gitops_commit", "operator_cr_patch", "direct_api_call", "forbidden"]
+        }
+      }
+    },
+    "invariant": {
+      "type": "object",
+      "required": ["id", "target_resource", "rule", "on_violation"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*:ownership-invariant/R[0-9]+$"
+        },
+        "target_resource": { "$ref": "#/$defs/id" },
+        "rule": { "$ref": "#/$defs/text" },
+        "prohibited_actions": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "on_violation": {
+          "type": "string",
+          "enum": ["deny_and_redirect_to_gitops", "deny_and_redirect_to_cr", "block_destructive"]
+        },
+        "redirect_target": { "$ref": "#/$defs/id" }
+      }
+    }
+  }
+}

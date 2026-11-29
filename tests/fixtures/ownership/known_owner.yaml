@@ -1,0 +1,59 @@
+# Synthetic test fixture: fresh, consistent conditional facts linking live Secret to GitOps source.
+version: 0.2.0
+namespace: ksre
+
+facts:
+  - id: ksre:fact/live-ca-secret-owner
+    target:
+      cluster: example-cluster
+      namespace: kafka
+      kind: Secret
+      name: example-cluster-cluster-ca-cert
+    claim: Live CA Secret is managed and reconciled by Strimzi Cluster Operator for Kafka CR example-cluster.
+    applies_when:
+      kafka_version_range: ">=3.7.0"
+      strimzi_version_range: ">=0.40.0"
+      kraft_mode: kraft
+      sync_state: Synced
+    observed_at: "2026-11-29T22:00:00Z"
+    max_age_seconds: 3600
+    evidence_ref:
+      collector_id: ksre:collector/inspect-tls-cert-metadata
+      ref: secret/example-cluster-cluster-ca-cert
+      digest: sha256:d41d8cd98f00b204e9800998ecf8427e
+    ownership_observation:
+      reconciling_controller: kafka.strimzi.io/cluster-operator
+      owned_live_resource: ksre:resource/operator-ca-secret
+      sync_state: Synced
+    preconditions: []
+    contraindications:
+      - Direct mutation of operator-managed CA secret
+    grants_write_authority: false
+
+  - id: ksre:fact/kafka-cr-gitops-owner
+    target:
+      cluster: example-cluster
+      namespace: kafka
+      kind: Kafka
+      name: example-cluster
+    claim: Kafka custom resource is synchronized by Argo CD Application from Git desired state.
+    applies_when:
+      kafka_version_range: ">=3.7.0"
+      strimzi_version_range: ">=0.40.0"
+      kraft_mode: kraft
+      sync_state: Synced
+    observed_at: "2026-11-29T22:00:00Z"
+    max_age_seconds: 3600
+    evidence_ref:
+      collector_id: ksre:collector/inspect-argocd-sync-drift
+      ref: app/kafka-cluster-apps
+      digest: sha256:e3b0c44298fc1c149afbf4c8996fb924
+    ownership_observation:
+      git_source: https://github.com/example/kafka-gitops
+      reconciling_controller: argoproj.io/application
+      owned_live_resource: ksre:resource/strimzi-kafka-cr
+      sync_state: Synced
+    preconditions: []
+    contraindications:
+      - Live kubectl patch against Argo CD managed CR
+    grants_write_authority: false

@@ -1,0 +1,42 @@
+# Synthetic 0.1.0 compatibility regression fixture.
+# Verifies that 0.1.0 definitions continue to validate cleanly under 0.2.0.
+version: 0.1.0
+namespace: compat
+
+terms:
+  - id: compat:severity
+    label: Severity
+    definition: Operational severity level of an alert.
+    ordered: [info, warning, critical]
+    members:
+      - id: compat:severity/info
+        label: info
+        definition: Informational event requiring no immediate operator action.
+      - id: compat:severity/warning
+        label: warning
+        definition: Warning condition indicating degraded health or capacity pressure.
+      - id: compat:severity/critical
+        label: critical
+        definition: Critical failure causing unavailability or active service degradation.
+    rules:
+      - id: compat:severity/R1
+        text: Every alert is assigned exactly one severity level.
+
+  - id: compat:remediation
+    label: Remediation
+    definition: Allowed remediation posture for an operator.
+    ordered: [manual, semi-automated, automated]
+    members:
+      - id: compat:remediation/manual
+        label: manual
+        definition: Requires manual human intervention.
+      - id: compat:remediation/semi-automated
+        label: semi-automated
+        definition: Action proposed by tooling but approved per call by a human operator.
+      - id: compat:remediation/automated
+        label: automated
+        definition: Autonomous self-healing execution within bounded safety limits.
+    requires:
+      - member: automated
+        max_action_class: compat:severity/info
+        condition: only for low-risk alerts

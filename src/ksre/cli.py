@@ -12,16 +12,20 @@ from . import __version__, drift, validate
 
 def cmd_validate(args: argparse.Namespace) -> int:
     mappings = Path(args.mappings) if args.mappings else None
-    result = validate.run(Path(args.definitions), mappings)
+    operational = Path(args.operational) if getattr(args, "operational", None) else None
+    result = validate.run(Path(args.definitions), mappings, operational)
     if result.problems:
         for problem in result.problems:
             print(problem)
         return 2
     summary = f"ok: {len(result.terms)} terms in {result.definition_files} definitions file(s)"
+    if result.operational_files:
+        summary += f"; {result.operational_files} operational file(s)"
     if mappings is not None:
         summary += f"; {result.mapping_rows} rows in {result.mapping_files} mapping file(s)"
     print(summary)
     return 0
+
 
 
 def cmd_drift(args: argparse.Namespace) -> int:
@@ -56,8 +60,14 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="a definitions file, or a directory of them (default: definitions)",
     )
+    v.add_argument(
+        "--operational",
+        metavar="PATH",
+        help="an operational file, or a directory of them (ownership, collectors)",
+    )
     v.add_argument("--mappings", metavar="DIR", help="a directory of mapping files to check against the definitions")
     v.set_defaults(func=cmd_validate)
+
 
     d = sub.add_parser(
         "drift",

@@ -43,12 +43,14 @@ uv run ksre --help
 
 ```sh
 uv run ksre validate --definitions definitions/
+uv run ksre validate --definitions definitions/ --operational operational/
 uv run ksre validate --definitions definitions/ --mappings path/to/mappings/
 ```
 
-`--definitions` takes a file or a directory of `.yaml` files. `--mappings` takes a directory of
-mapping files. The command checks the files against the JSON Schemas in [`schema/`](schema/), then
-checks what a schema cannot:
+`--definitions` takes a file or a directory of `.yaml` files. `--operational` takes an operational
+model file or directory (`operational/ownership.yaml`, `operational/collectors.yaml`). `--mappings`
+takes a directory of mapping files. The command checks the files against the JSON Schemas in
+[`schema/`](schema/), then checks what a schema cannot:
 
 - every term, member and rule id is unique;
 - every entry of a term's `ordered` list and every `member` in `requires` is a member of that term;
@@ -57,9 +59,27 @@ checks what a schema cannot:
   the table, and every row member crossed with every column member has a cell;
 - every full id that points at another term (`requires[].max_action_class`,
   `open_questions[].about`) names an existing term, member or rule;
-- every mapping row names an existing term, and an existing member, field or rule of it.
+- every mapping row names an existing term, and an existing member, field or rule of it;
+- every operational resource tier and parent resource resolves, with no cycles in parent chains;
+- every invariant targets a valid resource and names a valid redirect target;
+- every diagnostic collector specifies `ksre:action-class/read` and excludes credential access;
+- every conditional fact's evidence reference resolves to a known collector.
 
 It exits 0 when everything is clean, and 2 with one line per problem otherwise.
+
+## Operational models
+
+The `operational/` directory contains machine-checkable models of control loops and diagnostic intent:
+
+- [`operational/ownership.yaml`](operational/ownership.yaml): Maps resource ownership tiers (Git desired
+  state -> GitOps controller -> Strimzi CR -> operator-managed resource) and mutation invariants (e.g.
+  operator-managed CA secrets must never be patched live; Argo CD-synced CRs redirect live mutations to Git).
+- [`operational/collectors.yaml`](operational/collectors.yaml): Capability-scoped read-only diagnostic
+  collector contracts that forbid credential access and cross-namespace reads by construction.
+
+`ksre.ownership.resolve_ownership` provides a deterministic resolver that evaluates proposed live actions
+against conditional fact records and ownership invariants.
+
 
 ## Write a mapping for your repo
 

@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Capability-scoped diagnostic collector contracts",
+  "description": "Defines read-only diagnostic intent contracts that exclude credential reads and cross-namespace access by construction.",
+  "type": "object",
+  "required": ["version", "namespace", "collectors"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "namespace": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "collectors": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/collector" }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "minLength": 1 },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*:collector/[a-z0-9-]+$"
+    },
+    "telemetry_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*:telemetry/[a-z0-9-]+$"
+    },
+    "parameter_spec": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "enum": ["string", "integer", "boolean"] },
+        "description": { "$ref": "#/$defs/text" },
+        "required": { "type": "boolean" },
+        "minimum": { "type": "integer" }
+      }
+    },
+    "collector": {
+      "type": "object",
+      "required": ["id", "intent", "action_class", "target_scope", "emits_telemetry_types"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "intent": { "$ref": "#/$defs/text" },
+        "action_class": { "const": "ksre:action-class/read" },
+        "target_scope": {
+          "type": "object",
+          "required": ["requires_namespace", "requires_cluster", "allows_cross_namespace", "allows_secrets"],
+          "additionalProperties": false,
+          "properties": {
+            "requires_namespace": { "type": "boolean", "const": true },
+            "requires_cluster": { "type": "boolean", "const": true },
+            "allows_cross_namespace": { "type": "boolean", "const": false },
+            "allows_secrets": { "type": "boolean", "const": false }
+          }
+        },
+        "parameters": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/parameter_spec" }
+        },
+        "emits_telemetry_types": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/telemetry_id" }
+        },
+        "redaction_rules": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/text" }
+        }
+      }
+    }
+  }
+}

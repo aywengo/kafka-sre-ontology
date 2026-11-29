@@ -1,0 +1,54 @@
+# Synthetic test fixture: stale observations and conflicting ownership observations.
+version: 0.2.0
+namespace: ksre
+
+cases:
+  stale_case:
+    facts:
+      - id: ksre:fact/stale-ca-secret-owner
+        target:
+          cluster: example-cluster
+          namespace: kafka
+          kind: Secret
+          name: example-cluster-cluster-ca-cert
+        claim: Live CA Secret observation is stale and requires refresh.
+        applies_when:
+          kafka_version_range: ">=3.7.0"
+          sync_state: Synced
+        observed_at: "2026-11-20T00:00:00Z"
+        max_age_seconds: 300
+        evidence_ref:
+          collector_id: ksre:collector/inspect-tls-cert-metadata
+          ref: secret/example-cluster-cluster-ca-cert
+        ownership_observation:
+          reconciling_controller: kafka.strimzi.io/cluster-operator
+          owned_live_resource: ksre:resource/operator-ca-secret
+          sync_state: Synced
+        preconditions: []
+        contraindications: []
+        grants_write_authority: false
+
+  conflicting_case:
+    facts:
+      - id: ksre:fact/conflicting-controller-owner
+        target:
+          cluster: example-cluster
+          namespace: kafka
+          kind: Secret
+          name: example-cluster-cluster-ca-cert
+        claim: Observed reconciling controller is conflicting and GitOps sync evidence is missing.
+        applies_when:
+          kafka_version_range: ">=3.7.0"
+          sync_state: OutOfSync
+        observed_at: "2026-11-29T22:00:00Z"
+        max_age_seconds: 3600
+        evidence_ref:
+          collector_id: ksre:collector/inspect-tls-cert-metadata
+          ref: secret/example-cluster-cluster-ca-cert
+        ownership_observation:
+          reconciling_controller: conflicting.operator.io/other-controller
+          owned_live_resource: ksre:resource/operator-ca-secret
+          sync_state: OutOfSync
+        preconditions: []
+        contraindications: []
+        grants_write_authority: false

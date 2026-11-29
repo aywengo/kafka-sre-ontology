@@ -44,6 +44,8 @@ class Result:
     definition_files: int = 0
     mapping_files: int = 0
     mapping_rows: int = 0
+    operational_files: int = 0
+
 
 
 def short_name(identifier: str) -> str:
@@ -295,10 +297,90 @@ def check_mapping(path: Path, doc: dict[str, Any], terms: dict[str, Term]) -> li
     return problems
 
 
+# --- operational -----------------------------------------------------------------
+
+
+def check_parent_cycles(resources: list[dict[str, Any]], path: Path) -> list[Problem]:
+    problems: list[Problem] = []
+    parent_map = {r["id"]: r.get("parent_resource") for r in resources}
+    for start_id in parent_map:
+        visited = set()
+        curr = start_id
+        while curr:
+            if curr in visited:
+                problems.append(
+                    Problem(str(path), f"resource {start_id!r}", f"cycle detected in parent_resource chain involving {curr!r}")
+                )
+                break
+            visited.add(curr)
+            curr = parent_map.get(curr)
+    return problems
+
+
+def check_ownership(path: Path, doc: dict[str, Any]) -> list[Problem]:
+    problems: list[Problem] = []
+    tier_ids = {t["id"] for t in doc.get("tiers", [])}
+    resource_ids = {r["id"] for r in doc.get("resources", [])}
+
+    for ri, res in enumerate(doc.get("resources", [])):
+        at = f"resources[{ri}]"
+        if res.get("tier") not in tier_ids:
+            problems.append(Problem(str(path), f"{at}.tier", f"unknown tier {res.get('tier')!r}"))
+        parent = res.get("parent_resource")
+        if parent and parent not in resource_ids:
+            problems.append(Problem(str(path), f"{at}.parent_resource", f"unknown parent_resource {parent!r}"))
+
+    problems.extend(check_parent_cycles(doc.get("resources", []), path))
+
+    for ii, inv in enumerate(doc.get("invariants", [])):
+        at = f"invariants[{ii}]"
+        if inv.get("target_resource") not in resource_ids:
+            problems.append(
+                Problem(str(path), f"{at}.target_resource", f"unknown target_resource {inv.get('target_resource')!r}")
+            )
+        redirect = inv.get("redirect_target")
+        if redirect and redirect not in resource_ids:
+            problems.append(
+                Problem(str(path), f"{at}.redirect_target", f"unknown redirect_target {redirect!r}")
+            )
+
+    return problems
+
+
+def check_collectors(path: Path, doc: dict[str, Any], known_action_classes: set[str]) -> tuple[list[Problem], set[str]]:
+    problems: list[Problem] = []
+    collector_ids: set[str] = set()
+    for ci, col in enumerate(doc.get("collectors", [])):
+        at = f"collectors[{ci}]"
+        collector_ids.add(col["id"])
+        act_class = col.get("action_class")
+        if known_action_classes and act_class not in known_action_classes:
+            problems.append(
+                Problem(
+                    str(path),
+                    f"{at}.action_class",
+                    f"action_class {act_class!r} is not a valid member of ksre:action-class",
+                )
+            )
+    return problems, collector_ids
+
+
+def check_facts(path: Path, facts: list[dict[str, Any]], known_collector_ids: set[str]) -> list[Problem]:
+    problems: list[Problem] = []
+    for fi, fact in enumerate(facts):
+        at = f"facts[{fi}]"
+        col_id = fact.get("evidence_ref", {}).get("collector_id")
+        if known_collector_ids and col_id not in known_collector_ids:
+            problems.append(
+                Problem(str(path), f"{at}.evidence_ref.collector_id", f"unknown collector_id {col_id!r}")
+            )
+    return problems
+
+
 # --- entry point -----------------------------------------------------------------
 
 
-def run(definitions: Path, mappings: Path | None) -> Result:
+def run(definitions: Path, mappings: Path | None, operational: Path | None = None) -> Result:
     problems: list[Problem] = []
 
     if definitions.is_dir():
@@ -329,6 +411,58 @@ def run(definitions: Path, mappings: Path | None) -> Result:
     problems.extend(def_problems)
     result = Result(problems=problems, terms=terms, definition_files=len(def_paths))
 
+    known_action_classes: set[str] = set()
+    if "action-class" in terms:
+        act_term = terms["action-class"]
+        known_action_classes = {f"{act_term.id}/{m}" for m in act_term.members}
+
+    known_collector_ids: set[str] = set()
+
+    if operational is not None:
+        if operational.is_dir():
+            op_paths = yaml_files(operational)
+            if not op_paths:
+                problems.append(Problem(str(operational), "", "no .yaml or .yml files found"))
+        elif operational.is_file():
+            op_paths = [operational]
+        else:
+            problems.append(Problem(str(operational), "", "no such file or directory"))
+            op_paths = []
+
+        result.operational_files = len(op_paths)
+        op_docs: list[tuple[Path, dict[str, Any]]] = []
+        for path in op_paths:
+            data = load_yaml(path, problems)
+            if data is not None:
+                op_docs.append((path, data))
+
+        # First pass: validate schemas and collect collector IDs
+        for path, data in op_docs:
+            if isinstance(data, dict) and "tiers" in data and "resources" in data:
+                found = schema_problems(path, data, schemas.OWNERSHIP)
+                problems.extend(found)
+                if not found:
+                    problems.extend(check_ownership(path, data))
+            elif isinstance(data, dict) and "collectors" in data:
+                found = schema_problems(path, data, schemas.COLLECTOR)
+                problems.extend(found)
+                if not found:
+                    col_probs, col_ids = check_collectors(path, data, known_action_classes)
+                    problems.extend(col_probs)
+                    known_collector_ids.update(col_ids)
+            elif isinstance(data, dict) and ("facts" in data or "cases" in data):
+                found = schema_problems(path, data, schemas.CONDITIONAL_FACT)
+                problems.extend(found)
+
+        # Second pass: check fact references against known collectors
+        for path, data in op_docs:
+            if isinstance(data, dict) and "facts" in data:
+                problems.extend(check_facts(path, data["facts"], known_collector_ids))
+            elif isinstance(data, dict) and "cases" in data:
+                for case_val in data["cases"].values():
+                    if isinstance(case_val, dict) and "facts" in case_val:
+                        problems.extend(check_facts(path, case_val["facts"], known_collector_ids))
+
     if mappings is None:
         return result
     if not mappings.is_dir():
@@ -354,3 +488,4 @@ def run(definitions: Path, mappings: Path | None) -> Result:
     if map_paths and not definitions_ok:
         problems.append(Problem(str(mappings), "", "mapping references were not checked because the definitions have problems"))
     return result
+
