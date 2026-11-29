@@ -393,6 +393,10 @@ def detect_operational_document_type(data: Any) -> str | None:
         return "ownership"
     if "collectors" in data:
         return "collectors"
+    if "actions" in data:
+        return "actions"
+    if "symptoms" in data and "edges" in data:
+        return "causal"
     if "facts" in data:
         return "facts_bundle"
     if "cases" in data:
@@ -400,6 +404,145 @@ def detect_operational_document_type(data: Any) -> str | None:
     if "target" in data and ("claim" in data or "observed_at" in data or "evidence_ref" in data or "id" in data):
         return "single_fact"
     return None
+
+
+def check_actions(
+    path: Path,
+    doc: dict[str, Any],
+    known_action_classes: set[str],
+    known_collector_ids: set[str],
+    known_invariant_ids: set[str],
+) -> tuple[list[Problem], set[str]]:
+    problems: list[Problem] = []
+    action_ids: set[str] = set()
+
+    for ai, action in enumerate(doc.get("actions", [])):
+        at = f"actions[{ai}]"
+        aid = action["id"]
+        action_ids.add(aid)
+        act_class = action.get("action_class")
+
+        if known_action_classes and act_class not in known_action_classes:
+            problems.append(
+                Problem(
+                    str(path),
+                    f"{at}.action_class",
+                    f"action_class {act_class!r} is not a valid member of ksre:action-class",
+                )
+            )
+
+        # Destructive approval invariant
+        if act_class == "ksre:action-class/destructive" and not action.get("requires_human_approval"):
+            problems.append(
+                Problem(
+                    str(path),
+                    f"{at}.requires_human_approval",
+                    f"destructive action {aid!r} must have requires_human_approval: true",
+                )
+            )
+
+        # Lossless write vs destructive reversibility invariant (R5)
+        rev = action.get("reversibility")
+        if rev in ("requires_backup_restore", "permanent_data_loss") and act_class != "ksre:action-class/destructive":
+            problems.append(
+                Problem(
+                    str(path),
+                    f"{at}.reversibility",
+                    f"action {aid!r} with reversibility {rev!r} must have action_class: ksre:action-class/destructive (got {act_class!r})",
+                )
+            )
+
+        for ci, col in enumerate(action.get("required_collectors", [])):
+            if known_collector_ids and col not in known_collector_ids:
+                problems.append(
+                    Problem(
+                        str(path),
+                        f"{at}.required_collectors[{ci}]",
+                        f"unknown required_collector {col!r}",
+                    )
+                )
+
+        for ii, inv in enumerate(action.get("related_ownership_invariants", [])):
+            if known_invariant_ids and inv not in known_invariant_ids:
+                problems.append(
+                    Problem(
+                        str(path),
+                        f"{at}.related_ownership_invariants[{ii}]",
+                        f"unknown related_ownership_invariant {inv!r}",
+                    )
+                )
+
+    return problems, action_ids
+
+
+def check_causal(
+    path: Path,
+    doc: dict[str, Any],
+    known_collector_ids: set[str],
+    known_action_ids: set[str],
+) -> list[Problem]:
+    problems: list[Problem] = []
+    symptom_ids = {s["id"] for s in doc.get("symptoms", [])}
+    state_ids = {s["id"] for s in doc.get("intermediate_states", [])}
+    root_cause_ids = {r["id"] for r in doc.get("root_causes", [])}
+    all_node_ids = symptom_ids | state_ids | root_cause_ids
+
+    # Validate edges
+    adj: dict[str, list[str]] = {nid: [] for nid in all_node_ids}
+
+    for ei, edge in enumerate(doc.get("edges", [])):
+        at = f"edges[{ei}]"
+        src = edge.get("from")
+        dst = edge.get("to")
+        if src not in all_node_ids:
+            problems.append(Problem(str(path), f"{at}.from", f"unknown node {src!r}"))
+        if dst not in all_node_ids:
+            problems.append(Problem(str(path), f"{at}.to", f"unknown node {dst!r}"))
+
+        if src in all_node_ids and dst in all_node_ids:
+            adj[src].append(dst)
+
+        col = edge.get("verification_collector")
+        if known_collector_ids and col not in known_collector_ids:
+            problems.append(
+                Problem(str(path), f"{at}.verification_collector", f"unknown verification_collector {col!r}")
+            )
+
+        for ai, act in enumerate(edge.get("prohibited_premature_actions", [])):
+            if known_action_ids and act not in known_action_ids:
+                problems.append(
+                    Problem(
+                        str(path),
+                        f"{at}.prohibited_premature_actions[{ai}]",
+                        f"unknown prohibited_premature_action {act!r}",
+                    )
+                )
+
+    # DAG cycle check via DFS
+    visited: dict[str, int] = {}  # 0 = unvisited, 1 = visiting, 2 = visited
+
+    def dfs(node: str, stack: list[str]) -> bool:
+        visited[node] = 1
+        stack.append(node)
+        for neighbor in adj.get(node, []):
+            if visited.get(neighbor) == 1:
+                cycle_path = " -> ".join(stack[stack.index(neighbor):] + [neighbor])
+                problems.append(
+                    Problem(str(path), "edges", f"cycle detected in causal graph: {cycle_path}")
+                )
+                return True
+            if visited.get(neighbor, 0) == 0:
+                if dfs(neighbor, stack):
+                    return True
+        stack.pop()
+        visited[node] = 2
+        return False
+
+    for node_id in all_node_ids:
+        if visited.get(node_id, 0) == 0:
+            dfs(node_id, [])
+
+    return problems
 
 
 # --- entry point -----------------------------------------------------------------
@@ -442,6 +585,8 @@ def run(definitions: Path, mappings: Path | None, operational: Path | None = Non
         known_action_classes = {f"{act_term.id}/{m}" for m in act_term.members}
 
     known_collector_ids: set[str] = set()
+    known_invariant_ids: set[str] = set()
+    known_action_ids: set[str] = set()
 
     if operational is not None:
         if operational.is_dir():
@@ -470,7 +615,7 @@ def run(definitions: Path, mappings: Path | None, operational: Path | None = Non
                     Problem(
                         str(path),
                         "",
-                        "unrecognized operational document shape; expected ownership, collectors, or conditional-fact",
+                        "unrecognized operational document shape; expected ownership, collectors, actions, causal, or conditional-fact",
                     )
                 )
                 continue
@@ -479,6 +624,10 @@ def run(definitions: Path, mappings: Path | None, operational: Path | None = Non
                 schema_name = schemas.OWNERSHIP
             elif doc_type == "collectors":
                 schema_name = schemas.COLLECTOR
+            elif doc_type == "actions":
+                schema_name = schemas.ACTIONS
+            elif doc_type == "causal":
+                schema_name = schemas.CAUSAL
             else:
                 schema_name = schemas.CONDITIONAL_FACT
 
@@ -488,14 +637,25 @@ def run(definitions: Path, mappings: Path | None, operational: Path | None = Non
                 structurally_valid_docs.append((path, data, doc_type))
                 if doc_type == "ownership":
                     problems.extend(check_ownership(path, data))
+                    known_invariant_ids.update(inv["id"] for inv in data.get("invariants", []))
                 elif doc_type == "collectors":
                     col_probs, col_ids = check_collectors(path, data, known_action_classes)
                     problems.extend(col_probs)
                     known_collector_ids.update(col_ids)
+                elif doc_type == "actions":
+                    known_action_ids.update(a["id"] for a in data.get("actions", []))
 
-        # Second pass: check fact references against known collectors on structurally valid docs
+        # Second pass: cross-reference checks on structurally valid docs
         for path, data, doc_type in structurally_valid_docs:
-            if doc_type == "facts_bundle":
+            if doc_type == "actions":
+                act_probs, _ = check_actions(
+                    path, data, known_action_classes, known_collector_ids, known_invariant_ids
+                )
+                problems.extend(act_probs)
+            elif doc_type == "causal":
+                causal_probs = check_causal(path, data, known_collector_ids, known_action_ids)
+                problems.extend(causal_probs)
+            elif doc_type == "facts_bundle":
                 problems.extend(check_facts(path, data.get("facts", []), known_collector_ids))
             elif doc_type == "multi_case":
                 for case_val in data.get("cases", {}).values():
@@ -503,6 +663,7 @@ def run(definitions: Path, mappings: Path | None, operational: Path | None = Non
                         problems.extend(check_facts(path, case_val["facts"], known_collector_ids))
             elif doc_type == "single_fact":
                 problems.extend(check_facts(path, [data], known_collector_ids))
+
 
     if mappings is None:
         return result

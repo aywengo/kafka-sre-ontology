@@ -1,0 +1,128 @@
+# Kafka SRE operational model: action risk, precondition, and reversibility taxonomy.
+# Version 0.2.0.
+version: 0.2.0
+namespace: ksre
+
+actions:
+  - id: ksre:action/delete-broker-pvc
+    label: Delete Broker PersistentVolumeClaim
+    description: Deleting a broker PersistentVolumeClaim directly from Kubernetes removes persistent replica data and forces partition recovery.
+    action_class: ksre:action-class/destructive
+    blast_radius: broker
+    reversibility: permanent_data_loss
+    requires_human_approval: true
+    preconditions:
+      - All partition replicas hosted on target broker have in-sync copies on remaining healthy brokers (URP == 0).
+      - Target broker has been decommissioned or replaced in Strimzi KafkaNodePool specification.
+      - Explicit cluster administrator confirmation of permanent storage deletion.
+    required_collectors:
+      - ksre:collector/inspect-storage-status
+      - ksre:collector/inspect-isr-status
+      - ksre:collector/inspect-broker-health
+    related_ownership_invariants:
+      - ksre:ownership-invariant/R2
+
+  - id: ksre:action/overwrite-ca-secret
+    label: Overwrite Operator CA Secret
+    description: Directly patching or overwriting Strimzi-managed CA secrets invalidates TLS truststores across brokers and clients.
+    action_class: ksre:action-class/destructive
+    blast_radius: cluster
+    reversibility: permanent_data_loss
+    requires_human_approval: true
+    preconditions:
+      - Never permitted live on managed clusters; must be managed via Strimzi certificate renewal or GitOps custom CA integration.
+      - Full cluster-wide backup of all existing certificates and keys verified.
+    required_collectors:
+      - ksre:collector/inspect-tls-cert-metadata
+      - ksre:collector/inspect-argocd-sync-drift
+    related_ownership_invariants:
+      - ksre:ownership-invariant/R1
+
+  - id: ksre:action/reset-consumer-offsets
+    label: Reset Consumer Group Offsets
+    description: Resetting offsets shifts consumer positions forward or backward; replaying or skipping message processing is irreversible.
+    action_class: ksre:action-class/destructive
+    blast_radius: consumer_group
+    reversibility: permanent_data_loss
+    requires_human_approval: true
+    preconditions:
+      - Target consumer group state is verified as Empty or Dead (no active consumer instances running).
+      - Target offsets and timestamp bounds have been exported and verified against runbook records.
+      - Downstream application team approval recorded for offset replay or skip.
+    required_collectors:
+      - ksre:collector/inspect-consumer-group-state
+
+  - id: ksre:action/delete-topic
+    label: Delete Kafka Topic
+    description: Permanently deletes partition logs and metadata for a topic across all brokers.
+    action_class: ksre:action-class/destructive
+    blast_radius: topic
+    reversibility: permanent_data_loss
+    requires_human_approval: true
+    preconditions:
+      - Zero active consumers or producers connected to the target topic.
+      - Topic retention has expired or full offline archive has completed.
+      - Topic name verified against delete protection allow-list.
+    required_collectors:
+      - ksre:collector/inspect-isr-status
+      - ksre:collector/inspect-consumer-group-state
+
+  - id: ksre:action/enable-unclean-leader-election
+    label: Enable Unclean Leader Election
+    description: Elects an out-of-sync replica as leader, permanently dropping all uncommitted and diverged messages on former leader.
+    action_class: ksre:action-class/destructive
+    blast_radius: cluster
+    reversibility: permanent_data_loss
+    requires_human_approval: true
+    preconditions:
+      - Cluster availability takes precedence over strict zero data loss per explicit incident commander sign-off.
+      - Partition leader is unavailable and no in-sync replicas remain.
+      - Offline data divergence risk acknowledged.
+    required_collectors:
+      - ksre:collector/inspect-isr-status
+      - ksre:collector/inspect-broker-health
+
+  - id: ksre:action/restart-broker
+    label: Restart Kafka Broker
+    description: Gracefully restarts a single broker pod; state is fully preserved across the restart.
+    action_class: ksre:action-class/write
+    blast_radius: broker
+    reversibility: lossless_rollback
+    requires_human_approval: false
+    preconditions:
+      - UnderReplicatedPartitions (URP) metric is 0 across the entire cluster.
+      - No other broker in the cluster is restarting or in a degraded state.
+      - Broker pod is in Running phase with all containers ready.
+    required_collectors:
+      - ksre:collector/inspect-broker-health
+      - ksre:collector/inspect-isr-status
+
+  - id: ksre:action/alter-topic-retention-down
+    label: Reduce Topic Retention Time or Size
+    description: Reducing retention causes log cleaner or deletion manager to permanently delete segments older or larger than new threshold.
+    action_class: ksre:action-class/destructive
+    blast_radius: topic
+    reversibility: permanent_data_loss
+    requires_human_approval: true
+    preconditions:
+      - Consumer lag on all partitions of target topic is confirmed at 0.
+      - Disk space exhaustion requires emergency retention trimming to avoid broker crash.
+      - Verification that affected data has been synced to long-term storage or tiering target.
+    required_collectors:
+      - ksre:collector/inspect-storage-status
+      - ksre:collector/inspect-consumer-group-state
+
+  - id: ksre:action/patch-gitops-managed-cr
+    label: Live Patch GitOps-Managed Custom Resource
+    description: Modifying an Argo CD-managed Strimzi CR live via kubectl causes reconciliation fighting or automatic revert by GitOps controller.
+    action_class: ksre:action-class/write
+    blast_radius: cluster
+    reversibility: lossless_rollback
+    requires_human_approval: false
+    preconditions:
+      - Only permitted if Argo CD auto-sync and self-heal are disabled for emergency triage.
+      - Desired changes are staged concurrently in Git repository for reconciliation alignment.
+    required_collectors:
+      - ksre:collector/inspect-argocd-sync-drift
+    related_ownership_invariants:
+      - ksre:ownership-invariant/R3

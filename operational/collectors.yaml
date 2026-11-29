@@ -78,3 +78,72 @@ collectors:
       - ksre:telemetry/git-commit-hash
       - ksre:telemetry/argocd-sync-status
       - ksre:telemetry/gitops-source-binding
+
+  - id: ksre:collector/inspect-consumer-group-state
+    intent: Inspect consumer group state (Empty, Stable, CompletingRebalance, Dead) and partition lag without executing commands in containers.
+    action_class: ksre:action-class/read
+    target_scope:
+      requires_namespace: true
+      requires_cluster: true
+      allows_cross_namespace: false
+      allows_secrets: false
+    parameters:
+      group_id:
+        type: string
+        description: Target consumer group ID to inspect
+        required: true
+    emits_telemetry_types:
+      - ksre:telemetry/consumer-group-state
+      - ksre:telemetry/consumer-group-lag
+
+  - id: ksre:collector/inspect-isr-status
+    intent: Inspect UnderReplicatedPartitions (URP), In-Sync Replicas (ISR) shrinkage, and partition leader status.
+    action_class: ksre:action-class/read
+    target_scope:
+      requires_namespace: true
+      requires_cluster: true
+      allows_cross_namespace: false
+      allows_secrets: false
+    parameters:
+      topic:
+        type: string
+        description: Optional topic name to filter partition replication state
+        required: false
+    emits_telemetry_types:
+      - ksre:telemetry/under-replicated-partitions
+      - ksre:telemetry/isr-shrink-rate
+
+  - id: ksre:collector/inspect-cfs-cpu-throttling
+    intent: Inspect container CFS CPU quota throttling statistics and broker disk I/O wait times.
+    action_class: ksre:action-class/read
+    target_scope:
+      requires_namespace: true
+      requires_cluster: true
+      allows_cross_namespace: false
+      allows_secrets: false
+    parameters:
+      broker_id:
+        type: integer
+        description: Optional broker ID to filter CPU throttling metrics
+        required: false
+        minimum: 0
+    emits_telemetry_types:
+      - ksre:telemetry/cfs-throttled-periods
+      - ksre:telemetry/disk-io-wait-time
+
+  - id: ksre:collector/inspect-schema-compatibility
+    intent: Inspect Schema Registry subject compatibility level, registered schema versions, and wire-format serialization errors without exposing message payloads.
+    action_class: ksre:action-class/read
+    target_scope:
+      requires_namespace: true
+      requires_cluster: true
+      allows_cross_namespace: false
+      allows_secrets: false
+    parameters:
+      subject:
+        type: string
+        description: Target Schema Registry subject name
+        required: true
+    emits_telemetry_types:
+      - ksre:telemetry/schema-compatibility-mode
+      - ksre:telemetry/schema-version-count

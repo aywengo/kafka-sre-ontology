@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Action risk, precondition, and reversibility taxonomy",
+  "description": "Defines high-blast-radius Kafka, Strimzi, and Kubernetes operations with mandatory preconditions, blast-radius classes, and reversibility constraints.",
+  "type": "object",
+  "required": ["version", "namespace", "actions"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "namespace": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "actions": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/action" }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "minLength": 1 },
+    "action_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*:action/[a-z0-9-]+$"
+    },
+    "action_class_ref": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*:action-class/(read|write|destructive)$"
+    },
+    "collector_ref": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*:collector/[a-z0-9-]+$"
+    },
+    "invariant_ref": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*:ownership-invariant/R[0-9]+$"
+    },
+    "action": {
+      "type": "object",
+      "required": [
+        "id",
+        "label",
+        "description",
+        "action_class",
+        "blast_radius",
+        "reversibility",
+        "requires_human_approval",
+        "preconditions",
+        "required_collectors"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/action_id" },
+        "label": { "$ref": "#/$defs/text" },
+        "description": { "$ref": "#/$defs/text" },
+        "action_class": { "$ref": "#/$defs/action_class_ref" },
+        "blast_radius": {
+          "type": "string",
+          "enum": ["partition", "topic", "consumer_group", "broker", "cluster", "fleet"]
+        },
+        "reversibility": {
+          "type": "string",
+          "enum": ["lossless_rollback", "requires_backup_restore", "permanent_data_loss"]
+        },
+        "requires_human_approval": { "type": "boolean" },
+        "preconditions": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/text" }
+        },
+        "required_collectors": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/collector_ref" }
+        },
+        "related_ownership_invariants": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/invariant_ref" }
+        }
+      }
+    }
+  }
+}
