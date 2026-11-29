@@ -445,3 +445,84 @@ def test_missing_collector_catalog_returns_unresolved(ownership_doc, known_owner
     res = resolve_ownership(ownership_doc, target, known_owner_facts, "2026-11-29T22:30:00Z", collectors_doc=empty_catalog_doc)
     assert res.status == "ownership_unresolved"
     assert res.reason == "missing_collector_catalog"
+
+
+def test_gitops_binding_requires_synced_even_when_applies_when_omits_sync_state(ownership_doc, known_owner_facts):
+    target = Target(cluster="example-cluster", namespace="kafka", kind="Kafka", name="example-cluster")
+
+    # applies_when completely omits sync_state
+    cr_fact_base = dict(known_owner_facts[1])
+    cr_fact_base["applies_when"] = {"kafka_version_range": ">=3.7.0"}
+
+    # 1. observed sync_state is None / absent -> unresolved ("gitops_out_of_sync")
+    obs_none = dict(cr_fact_base["ownership_observation"])
+    obs_none.pop("sync_state", None)
+    res_none = resolve_ownership(
+        ownership_doc,
+        target,
+        [dict(cr_fact_base, ownership_observation=obs_none)],
+        "2026-11-29T22:30:00Z",
+    )
+    assert res_none.status == "ownership_unresolved"
+    assert res_none.reason == "gitops_out_of_sync"
+    assert "ksre:collector/inspect-argocd-sync-drift" in res_none.missing_evidence
+
+    # 2. observed sync_state is OutOfSync -> unresolved ("gitops_out_of_sync")
+    obs_out = dict(cr_fact_base["ownership_observation"], sync_state="OutOfSync")
+    res_out = resolve_ownership(
+        ownership_doc,
+        target,
+        [dict(cr_fact_base, ownership_observation=obs_out)],
+        "2026-11-29T22:30:00Z",
+    )
+    assert res_out.status == "ownership_unresolved"
+    assert res_out.reason == "gitops_out_of_sync"
+    assert "ksre:collector/inspect-argocd-sync-drift" in res_out.missing_evidence
+
+    # 3. observed sync_state is Synced -> resolved
+    obs_synced = dict(cr_fact_base["ownership_observation"], sync_state="Synced")
+    res_synced = resolve_ownership(
+        ownership_doc,
+        target,
+        [dict(cr_fact_base, ownership_observation=obs_synced)],
+        "2026-11-29T22:30:00Z",
+    )
+    assert res_synced.status == "resolved"
+
+
+def test_conflicting_git_sources_returns_unresolved(ownership_doc, known_owner_facts):
+    # Case A: Operator CR target with conflicting git_sources
+    cr_target = Target(cluster="example-cluster", namespace="kafka", kind="Kafka", name="example-cluster")
+    cr_fact_1 = dict(known_owner_facts[1], id="ksre:fact/kafka-cr-gitops-1")
+    cr_fact_2 = dict(
+        known_owner_facts[1],
+        id="ksre:fact/kafka-cr-gitops-2",
+        ownership_observation=dict(
+            known_owner_facts[1]["ownership_observation"],
+            git_source="https://github.com/example/conflicting-gitops",
+        ),
+    )
+
+    res_cr = resolve_ownership(ownership_doc, cr_target, [cr_fact_1, cr_fact_2], "2026-11-29T22:30:00Z")
+    assert res_cr.status == "ownership_unresolved"
+    assert res_cr.reason == "conflicting_git_source"
+    assert "ksre:collector/inspect-argocd-sync-drift" in res_cr.missing_evidence
+
+    # Case B: Child resource target (Secret) whose parent CR facts have conflicting git_sources
+    secret_target = Target(
+        cluster="example-cluster",
+        namespace="kafka",
+        kind="Secret",
+        name="example-cluster-cluster-ca-cert",
+    )
+    secret_fact = known_owner_facts[0]
+    res_child = resolve_ownership(
+        ownership_doc,
+        secret_target,
+        [secret_fact, cr_fact_1, cr_fact_2],
+        "2026-11-29T22:30:00Z",
+    )
+    assert res_child.status == "ownership_unresolved"
+    assert res_child.reason == "conflicting_git_source"
+    assert "ksre:collector/inspect-argocd-sync-drift" in res_child.missing_evidence
+

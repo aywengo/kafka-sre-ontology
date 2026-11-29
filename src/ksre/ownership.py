@@ -243,6 +243,15 @@ def resolve_ownership(
         applies_when = fact.get("applies_when", {})
         observed_sync = obs.get("sync_state")
 
+        if required_role == "gitops_binding":
+            if not observed_sync or observed_sync != "Synced":
+                return (
+                    False,
+                    "gitops_out_of_sync",
+                    ["ksre:collector/inspect-argocd-sync-drift"],
+                    f"Observed sync_state {observed_sync!r} is absent or not 'Synced' for GitOps binding.",
+                )
+
         # If this observation asserts GitOps or requires Synced condition:
         expected_sync = applies_when.get("sync_state")
         if expected_sync is not None:
@@ -392,6 +401,16 @@ def resolve_ownership(
                 missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
                 explanation=f"GitOps desired state sync evidence is missing for {target.kind}/{target.name}.",
             )
+        if len(set(git_sources)) > 1:
+            return ResolutionResult(
+                status="ownership_unresolved",
+                ownership_status="ownership_unresolved",
+                action_verdict="unassessed",
+                grants_write_authority=False,
+                reason="conflicting_git_source",
+                missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
+                explanation=f"Conflicting Git sources observed for {target.kind}/{target.name}: {sorted(set(git_sources))}.",
+            )
         observed_git_source = git_sources[0]
         apps = [
             f["ownership_observation"]["gitops_application"]
@@ -466,6 +485,16 @@ def resolve_ownership(
                 reason="missing_gitops_evidence",
                 missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
                 explanation=f"GitOps desired state sync evidence is missing for parent CR {p_kind}/{p_name}.",
+            )
+        if len(set(p_git_sources)) > 1:
+            return ResolutionResult(
+                status="ownership_unresolved",
+                ownership_status="ownership_unresolved",
+                action_verdict="unassessed",
+                grants_write_authority=False,
+                reason="conflicting_git_source",
+                missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
+                explanation=f"Conflicting Git sources observed for parent CR {p_kind}/{p_name}: {sorted(set(p_git_sources))}.",
             )
         observed_git_source = p_git_sources[0]
         apps = [
