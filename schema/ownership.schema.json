@@ -73,6 +73,20 @@
           "type": "array",
           "items": { "type": "string" }
         },
+        "prohibited_operations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["verb"],
+            "additionalProperties": false,
+            "properties": {
+              "verb": { "type": "string" },
+              "resource_kind": { "type": "string" },
+              "api_group": { "type": "string" },
+              "operation_id": { "type": "string" }
+            }
+          }
+        },
         "on_violation": {
           "type": "string",
           "enum": ["deny_and_redirect_to_gitops", "deny_and_redirect_to_cr", "block_destructive"]

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 
@@ -19,17 +20,23 @@ class Target:
     name: str
     action: str = ""
     api_group: str = ""
+    verb: str = ""
 
 
 @dataclass(frozen=True)
 class ResolutionResult:
     status: str  # "resolved" | "ownership_unresolved"
+    ownership_status: str = "ownership_unresolved"  # "resolved" | "ownership_unresolved"
+    action_verdict: str = "unassessed"  # "prohibited" | "unassessed"
     grants_write_authority: bool = False  # Invariant: read-only records NEVER grant write authority
     canonical_mutation_path: str | None = None
     safe_change_target: str | None = None
+    immediate_redirect: str | None = None
+    ultimate_desired_state_owner: str | None = None
     blocked: bool = False
     invariants_violated: list[str] = field(default_factory=list)
     prohibited_actions: list[str] = field(default_factory=list)
+    prohibited_live_action: dict[str, str] | None = None
     missing_evidence: list[str] = field(default_factory=list)
     reason: str | None = None
     explanation: str = ""
@@ -38,32 +45,112 @@ class ResolutionResult:
 def parse_datetime(dt_val: str | datetime) -> datetime:
     if isinstance(dt_val, datetime):
         return dt_val if dt_val.tzinfo else dt_val.replace(tzinfo=timezone.utc)
-    # Parse ISO 8601 / RFC 3339 string
     dt_str = dt_val.strip()
     if dt_str.endswith("Z"):
         dt_str = dt_str[:-1] + "+00:00"
     return datetime.fromisoformat(dt_str).astimezone(timezone.utc)
 
 
-def match_action(action: str, prohibited_actions: list[str]) -> bool:
-    if not action:
-        return False
-    act_norm = " ".join(action.strip().lower().split())
-    for prohibited in prohibited_actions:
-        proh_norm = " ".join(prohibited.strip().lower().split())
-        if act_norm == proh_norm or proh_norm in act_norm or act_norm in proh_norm:
-            return True
+from . import schemas
+
+
+def load_collector_catalog() -> dict[str, set[str]]:
+    import yaml
+
+    try:
+        op_dir = schemas.operational_dir()
+        cat_file = op_dir / "collectors.yaml"
+        if cat_file.is_file():
+            with open(cat_file, encoding="utf-8") as f:
+                data = yaml.safe_load(f)
+                if isinstance(data, dict):
+                    return {c["id"]: set(c.get("emits_telemetry_types", [])) for c in data.get("collectors", [])}
+    except Exception:
+        pass
+    return {}
+
+
+def load_ownership_doc() -> dict[str, Any] | None:
+    import yaml
+
+    try:
+        op_dir = schemas.operational_dir()
+        own_file = op_dir / "ownership.yaml"
+        if own_file.is_file():
+            with open(own_file, encoding="utf-8") as f:
+                data = yaml.safe_load(f)
+                if isinstance(data, dict):
+                    return data
+    except Exception:
+        pass
+    return None
+
+
+def is_operation_prohibited(target: Target, invariant: dict[str, Any]) -> bool:
+    # 1. Structured prohibited_operations matching
+    prohibited_ops = invariant.get("prohibited_operations", [])
+    verb = target.verb.strip().lower() if target.verb else ""
+    if not verb and target.action:
+        parts = target.action.strip().lower().split()
+        if len(parts) >= 2 and parts[0] in ("kubectl", "k8s", "oc"):
+            verb = parts[1]
+        elif ":" in target.action:
+            verb = target.action.split(":", 1)[1].strip().lower()
+        elif len(parts) == 1:
+            verb = parts[0]
+
+    for pop in prohibited_ops:
+        if isinstance(pop, dict):
+            p_verb = pop.get("verb", "").strip().lower()
+            p_kind = pop.get("resource_kind", "").strip().lower()
+            p_group = pop.get("api_group", "").strip().lower()
+            if verb and p_verb == verb:
+                kind_match = (not p_kind) or (p_kind == target.kind.strip().lower())
+                group_match = (not p_group) or (not target.api_group) or (p_group == target.api_group.strip().lower())
+                if kind_match and group_match:
+                    return True
+
+    # 2. String matching for backward compatibility
+    prohibited_actions = invariant.get("prohibited_actions", [])
+    if target.action:
+        act_norm = " ".join(target.action.strip().lower().split())
+        for proh in prohibited_actions:
+            proh_norm = " ".join(proh.strip().lower().split())
+            if act_norm == proh_norm or act_norm.startswith(proh_norm):
+                return True
+
     return False
 
 
 def resolve_ownership(
-    ownership_doc: dict[str, Any],
-    target: Target | dict[str, Any],
-    facts: list[dict[str, Any]],
-    now: str | datetime,
+    ownership_doc: dict[str, Any] | None = None,
+    target: Target | dict[str, Any] | None = None,
+    facts: list[dict[str, Any]] | None = None,
+    now: str | datetime | None = None,
+    collectors_doc: dict[str, Any] | None = None,
 ) -> ResolutionResult:
     """Resolve resource ownership against conditional facts and invariants."""
-    eval_time = parse_datetime(now)
+    if ownership_doc is None:
+        ownership_doc = load_ownership_doc()
+    if ownership_doc is None:
+        return ResolutionResult(
+            status="ownership_unresolved",
+            ownership_status="ownership_unresolved",
+            action_verdict="unassessed",
+            grants_write_authority=False,
+            reason="missing_ownership_doc",
+            missing_evidence=[],
+            explanation="Operational ownership model document is missing or could not be loaded.",
+        )
+
+    if facts is None:
+        facts = []
+
+    if now is None:
+        eval_time = datetime.now(timezone.utc)
+    else:
+        eval_time = parse_datetime(now)
+
     if isinstance(target, dict):
         target = Target(
             cluster=target.get("cluster", ""),
@@ -72,159 +159,404 @@ def resolve_ownership(
             name=target.get("name", ""),
             action=target.get("action", ""),
             api_group=target.get("api_group", ""),
+            verb=target.get("verb", ""),
+        )
+    elif target is None:
+        return ResolutionResult(
+            status="ownership_unresolved",
+            ownership_status="ownership_unresolved",
+            action_verdict="unassessed",
+            grants_write_authority=False,
+            reason="missing_target",
+            missing_evidence=[],
+            explanation="No target resource specified for ownership resolution.",
         )
 
     # Index resources by ID and kind
     resources_by_id = {r["id"]: r for r in ownership_doc.get("resources", [])}
-    invariants_by_target = {}
+    invariants_by_target: dict[str, list[dict[str, Any]]] = {}
     for inv in ownership_doc.get("invariants", []):
         invariants_by_target.setdefault(inv["target_resource"], []).append(inv)
 
-    # Filter facts for this target
-    target_facts: list[dict[str, Any]] = []
-    stale_collector_ids: set[str] = set()
+    # Collector telemetry dictionary
+    if collectors_doc:
+        collector_telemetry = {
+            c["id"]: set(c.get("emits_telemetry_types", [])) for c in collectors_doc.get("collectors", [])
+        }
+    else:
+        collector_telemetry = load_collector_catalog()
 
-    for fact in facts:
-        f_target = fact.get("target", {})
-        if (
-            f_target.get("cluster") == target.cluster
-            and f_target.get("namespace") == target.namespace
-            and f_target.get("kind", "").casefold() == target.kind.casefold()
-            and f_target.get("name") == target.name
-        ):
-            target_facts.append(fact)
-            try:
-                obs_time = parse_datetime(fact["observed_at"])
-                age = (eval_time - obs_time).total_seconds()
-                max_age = fact.get("max_age_seconds", 300)
-                if age > max_age or age < 0:
-                    stale_collector_ids.add(fact["evidence_ref"]["collector_id"])
-            except Exception:
-                stale_collector_ids.add(fact.get("evidence_ref", {}).get("collector_id", "ksre:collector/unknown"))
-
-    # Sub-case A: Stale evidence
-    if stale_collector_ids:
+    if not collector_telemetry:
         return ResolutionResult(
             status="ownership_unresolved",
+            ownership_status="ownership_unresolved",
+            action_verdict="unassessed",
             grants_write_authority=False,
-            reason="evidence_stale",
-            missing_evidence=sorted(stale_collector_ids),
-            explanation="Evidence for target resource is stale (age exceeded max_age_seconds).",
+            reason="missing_collector_catalog",
+            missing_evidence=[],
+            explanation="Operational collectors catalog is missing or empty; cannot verify evidence telemetry binding.",
         )
 
+    def check_fact_validity(fact: dict[str, Any], required_role: str) -> tuple[bool, str, list[str], str]:
+        # Freshness
+        try:
+            obs_time = parse_datetime(fact["observed_at"])
+            age = (eval_time - obs_time).total_seconds()
+            max_age = fact.get("max_age_seconds", 300)
+            if age < 0 or age > max_age:
+                col_id = fact.get("evidence_ref", {}).get("collector_id", "ksre:collector/unknown")
+                return False, "evidence_stale", [col_id], f"Evidence from {col_id!r} is stale."
+        except Exception:
+            col_id = fact.get("evidence_ref", {}).get("collector_id", "ksre:collector/unknown")
+            return False, "evidence_stale", [col_id], "Malformed observed_at timestamp."
+
+        # Collector telemetry binding for the required observation role
+        col_id = fact.get("evidence_ref", {}).get("collector_id")
+        if not col_id or col_id not in collector_telemetry:
+            return (
+                False,
+                "unknown_collector",
+                [col_id or "ksre:collector/unknown"],
+                f"Collector {col_id!r} is not registered in the collectors catalog.",
+            )
+
+        emitted = collector_telemetry.get(col_id, set())
+        if required_role == "controller_ownership":
+            if "ksre:telemetry/owner-reference" not in emitted and "ksre:telemetry/controller-reconciler" not in emitted:
+                return (
+                    False,
+                    "invalid_collector_telemetry",
+                    ["ksre:collector/inspect-resource-ownership"],
+                    f"Collector {col_id!r} does not declare controller ownership telemetry.",
+                )
+        elif required_role == "gitops_binding":
+            if "ksre:telemetry/gitops-source-binding" not in emitted and "ksre:telemetry/argocd-sync-status" not in emitted:
+                return (
+                    False,
+                    "invalid_collector_telemetry",
+                    ["ksre:collector/inspect-argocd-sync-drift"],
+                    f"Collector {col_id!r} does not declare GitOps telemetry.",
+                )
+
+        # Sync state: ONLY read observed state from ownership_observation.sync_state
+        obs = fact.get("ownership_observation", {})
+        applies_when = fact.get("applies_when", {})
+        observed_sync = obs.get("sync_state")
+
+        if required_role == "gitops_binding":
+            if not observed_sync or observed_sync != "Synced":
+                return (
+                    False,
+                    "gitops_out_of_sync",
+                    ["ksre:collector/inspect-argocd-sync-drift"],
+                    f"Observed sync_state {observed_sync!r} is absent or not 'Synced' for GitOps binding.",
+                )
+
+        # If this observation asserts GitOps or requires Synced condition:
+        expected_sync = applies_when.get("sync_state")
+        if expected_sync is not None:
+            if not observed_sync or observed_sync != expected_sync:
+                return (
+                    False,
+                    "gitops_out_of_sync",
+                    ["ksre:collector/inspect-argocd-sync-drift"],
+                    f"Observed sync_state {observed_sync!r} does not satisfy condition {expected_sync!r}.",
+                )
+
+        if observed_sync in ("OutOfSync", "Unknown"):
+            return (
+                False,
+                "gitops_out_of_sync",
+                ["ksre:collector/inspect-argocd-sync-drift"],
+                f"Observed sync_state is {observed_sync}.",
+            )
+
+        return True, "", [], ""
+
+    # Match target identity
+    def target_matches(ft: dict[str, Any], t_cluster: str, t_namespace: str, t_kind: str, t_name: str, t_group: str) -> bool:
+        if ft.get("cluster") != t_cluster:
+            return False
+        if ft.get("namespace") != t_namespace:
+            return False
+        if ft.get("kind", "").casefold() != t_kind.casefold():
+            return False
+        if ft.get("name") != t_name:
+            return False
+        tg = (t_group or "").strip().lower()
+        fg = (ft.get("api_group") or "").strip().lower()
+        if t_kind.casefold() in ("secret", "pod", "configmap", "persistentvolumeclaim"):
+            if tg in ("", "core"):
+                tg = "core"
+            if fg in ("", "core"):
+                fg = "core"
+        if tg and fg and tg != fg:
+            return False
+        return True
+
+    target_facts = [
+        f for f in facts if target_matches(f.get("target", {}), target.cluster, target.namespace, target.kind, target.name, target.api_group)
+    ]
     if not target_facts:
         return ResolutionResult(
             status="ownership_unresolved",
+            ownership_status="ownership_unresolved",
+            action_verdict="unassessed",
             grants_write_authority=False,
             reason="no_evidence_for_target",
-            missing_evidence=["ksre:collector/inspect-broker-health", "ksre:collector/inspect-tls-cert-metadata"],
+            missing_evidence=["ksre:collector/inspect-resource-ownership"],
             explanation="No fresh conditional fact evidence found matching the target resource.",
         )
 
-    # Check for conflicting observations or missing GitOps sync evidence
-    conflicting_controllers = set()
-    sync_states = set()
-    observed_resource_ids = set()
-
-    for f in target_facts:
-        obs = f.get("ownership_observation", {})
-        if "reconciling_controller" in obs:
-            conflicting_controllers.add(obs["reconciling_controller"])
-        if "sync_state" in obs:
-            sync_states.add(obs["sync_state"])
-        if "owned_live_resource" in obs:
-            observed_resource_ids.add(obs["owned_live_resource"])
-
-    # Match resource model
+    # 1. Identify Target Resource in Model & Determine Role
+    observed_resource_ids = {
+        f["ownership_observation"]["owned_live_resource"]
+        for f in target_facts
+        if "owned_live_resource" in f.get("ownership_observation", {})
+    }
     matched_resource = None
-    for res_id in observed_resource_ids:
-        if res_id in resources_by_id:
-            matched_resource = resources_by_id[res_id]
-            break
+    if observed_resource_ids:
+        matched_resource = resources_by_id.get(next(iter(observed_resource_ids)))
+    if not matched_resource:
+        candidates = [r for r in ownership_doc.get("resources", []) if r["kind"].casefold() == target.kind.casefold()]
+        if len(candidates) == 1:
+            matched_resource = candidates[0]
 
     if not matched_resource:
-        # Fallback by kind
-        for r in ownership_doc.get("resources", []):
-            if r["kind"].casefold() == target.kind.casefold():
-                matched_resource = r
-                break
+        return ResolutionResult(
+            status="ownership_unresolved",
+            ownership_status="ownership_unresolved",
+            action_verdict="unassessed",
+            grants_write_authority=False,
+            reason="unregistered_resource",
+            missing_evidence=[],
+            explanation=f"Resource {target.kind}/{target.name} is not registered in the operational ownership model.",
+        )
 
-    # Sub-case B: Conflicting reconciling controllers or out of sync
-    if matched_resource and matched_resource.get("reconciled_by"):
-        expected_reconciler = matched_resource["reconciled_by"]
-        for c in conflicting_controllers:
-            if c != expected_reconciler:
+    target_tier = matched_resource.get("tier", "")
+    is_operator_cr = target_tier == "ksre:tier/operator-cr"
+    target_role = "gitops_binding" if is_operator_cr else "controller_ownership"
+
+    for tf in target_facts:
+        valid, r_reason, r_missing, r_expl = check_fact_validity(tf, target_role)
+        if not valid:
+            return ResolutionResult(
+                status="ownership_unresolved",
+                ownership_status="ownership_unresolved",
+                action_verdict="unassessed",
+                grants_write_authority=False,
+                reason=r_reason,
+                missing_evidence=r_missing,
+                explanation=r_expl,
+            )
+
+    observed_reconcilers = {
+        f["ownership_observation"]["reconciling_controller"]
+        for f in target_facts
+        if "reconciling_controller" in f.get("ownership_observation", {})
+    }
+    if len(observed_reconcilers) > 1 or len(observed_resource_ids) > 1:
+        return ResolutionResult(
+            status="ownership_unresolved",
+            ownership_status="ownership_unresolved",
+            action_verdict="unassessed",
+            grants_write_authority=False,
+            reason="conflicting_reconciliation",
+            missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
+            explanation="Conflicting reconciling controllers or resource IDs observed for target.",
+        )
+
+    if matched_resource.get("reconciled_by") and observed_reconcilers:
+        actual_reconciler = next(iter(observed_reconcilers))
+        if actual_reconciler != matched_resource["reconciled_by"]:
+            return ResolutionResult(
+                status="ownership_unresolved",
+                ownership_status="ownership_unresolved",
+                action_verdict="unassessed",
+                grants_write_authority=False,
+                reason="conflicting_reconciliation",
+                missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
+                explanation=f"Observed reconciling controller {actual_reconciler!r} conflicts with expected {matched_resource['reconciled_by']!r}.",
+            )
+
+    # 2. Trace Deployment-Specific Chain Step-by-Step
+    ultimate_desired_state_owner: str | None = None
+    gitops_app_id: str | None = None
+    observed_git_source: str | None = None
+
+    if is_operator_cr:
+        # Direct query on CR: must have git_source
+        git_sources = [
+            f["ownership_observation"]["git_source"]
+            for f in target_facts
+            if f.get("ownership_observation", {}).get("git_source")
+        ]
+        if not git_sources:
+            return ResolutionResult(
+                status="ownership_unresolved",
+                ownership_status="ownership_unresolved",
+                action_verdict="unassessed",
+                grants_write_authority=False,
+                reason="missing_gitops_evidence",
+                missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
+                explanation=f"GitOps desired state sync evidence is missing for {target.kind}/{target.name}.",
+            )
+        if len(set(git_sources)) > 1:
+            return ResolutionResult(
+                status="ownership_unresolved",
+                ownership_status="ownership_unresolved",
+                action_verdict="unassessed",
+                grants_write_authority=False,
+                reason="conflicting_git_source",
+                missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
+                explanation=f"Conflicting Git sources observed for {target.kind}/{target.name}: {sorted(set(git_sources))}.",
+            )
+        observed_git_source = git_sources[0]
+        apps = [
+            f["ownership_observation"]["gitops_application"]
+            for f in target_facts
+            if f.get("ownership_observation", {}).get("gitops_application")
+        ]
+        gitops_app_id = apps[0] if apps else None
+        ultimate_desired_state_owner = observed_git_source
+    else:
+        # Child resource: requires fresh ownership observation with concrete parent_reference
+        parents = [
+            f["ownership_observation"]["parent_reference"]
+            for f in target_facts
+            if f.get("ownership_observation", {}).get("parent_reference")
+        ]
+        if not parents:
+            return ResolutionResult(
+                status="ownership_unresolved",
+                ownership_status="ownership_unresolved",
+                action_verdict="unassessed",
+                grants_write_authority=False,
+                reason="missing_parent_reference",
+                missing_evidence=["ksre:collector/inspect-resource-ownership"],
+                explanation=f"No concrete parent_reference found on ownership observation for {target.kind}/{target.name}.",
+            )
+        parent_ref = parents[0]
+        p_cluster = parent_ref.get("cluster") or target.cluster
+        p_namespace = parent_ref.get("namespace") or target.namespace
+        p_group = parent_ref.get("api_group", "")
+        p_kind = parent_ref["kind"]
+        p_name = parent_ref["name"]
+
+        # Find matching facts for concrete parent CR
+        parent_facts = [
+            f for f in facts if target_matches(f.get("target", {}), p_cluster, p_namespace, p_kind, p_name, p_group)
+        ]
+        if not parent_facts:
+            return ResolutionResult(
+                status="ownership_unresolved",
+                ownership_status="ownership_unresolved",
+                action_verdict="unassessed",
+                grants_write_authority=False,
+                reason="missing_parent_cr_evidence",
+                missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
+                explanation=f"Missing evidence linking {target.kind}/{target.name} to concrete parent CR {p_kind}/{p_name}.",
+            )
+
+        for pf in parent_facts:
+            p_valid, p_reason, p_missing, p_expl = check_fact_validity(pf, "gitops_binding")
+            if not p_valid:
                 return ResolutionResult(
                     status="ownership_unresolved",
+                    ownership_status="ownership_unresolved",
+                    action_verdict="unassessed",
                     grants_write_authority=False,
-                    reason="conflicting_reconciliation",
-                    missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
-                    explanation=f"Observed reconciling controller {c!r} conflicts with expected {expected_reconciler!r}.",
+                    reason=p_reason,
+                    missing_evidence=p_missing,
+                    explanation=p_expl,
                 )
 
-    if "OutOfSync" in sync_states:
-        return ResolutionResult(
-            status="ownership_unresolved",
-            grants_write_authority=False,
-            reason="gitops_out_of_sync",
-            missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
-            explanation="Target resource has OutOfSync state; live mutation path cannot be safely verified.",
-        )
+        p_git_sources = [
+            f["ownership_observation"]["git_source"]
+            for f in parent_facts
+            if f.get("ownership_observation", {}).get("git_source")
+        ]
+        if not p_git_sources:
+            return ResolutionResult(
+                status="ownership_unresolved",
+                ownership_status="ownership_unresolved",
+                action_verdict="unassessed",
+                grants_write_authority=False,
+                reason="missing_gitops_evidence",
+                missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
+                explanation=f"GitOps desired state sync evidence is missing for parent CR {p_kind}/{p_name}.",
+            )
+        if len(set(p_git_sources)) > 1:
+            return ResolutionResult(
+                status="ownership_unresolved",
+                ownership_status="ownership_unresolved",
+                action_verdict="unassessed",
+                grants_write_authority=False,
+                reason="conflicting_git_source",
+                missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
+                explanation=f"Conflicting Git sources observed for parent CR {p_kind}/{p_name}: {sorted(set(p_git_sources))}.",
+            )
+        observed_git_source = p_git_sources[0]
+        apps = [
+            f["ownership_observation"]["gitops_application"]
+            for f in parent_facts
+            if f.get("ownership_observation", {}).get("gitops_application")
+        ]
+        gitops_app_id = apps[0] if apps else None
+        ultimate_desired_state_owner = observed_git_source
 
-    # Check if GitOps upstream sync evidence exists across all provided facts
-    gitops_facts = [
-        f for f in facts
-        if f.get("ownership_observation", {}).get("git_source")
-        or f.get("evidence_ref", {}).get("collector_id") == "ksre:collector/inspect-argocd-sync-drift"
-    ]
-    if not gitops_facts:
-        return ResolutionResult(
-            status="ownership_unresolved",
-            grants_write_authority=False,
-            reason="missing_gitops_evidence",
-            missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
-            explanation="GitOps desired state sync evidence is missing from the fact record set.",
-        )
-
-    # If matched resource is found, trace ownership chain and invariants
-    invariants = invariants_by_target.get(matched_resource["id"], []) if matched_resource else []
+    # 3. Invariants evaluation and verdict determination
+    invariants = invariants_by_target.get(matched_resource["id"], [])
     violated_invariants = []
     prohibited_actions = []
+    violated_inv = None
     blocked = False
 
     for inv in invariants:
-        prohibited = inv.get("prohibited_actions", [])
-        if target.action and match_action(target.action, prohibited):
+        if is_operation_prohibited(target, inv):
             blocked = True
             violated_invariants.append(inv["id"])
-            prohibited_actions.extend(prohibited)
+            prohibited_actions.extend(inv.get("prohibited_actions", []))
+            if violated_inv is None:
+                violated_inv = inv
 
-    # Trace canonical safe change path up the hierarchy to gitops-source
-    canonical_path = "gitops_commit"
-    safe_target = "ksre:resource/gitops-kafka-repo"
+    action_verdict = "prohibited" if blocked else "unassessed"
+    prohibited_live_action = (
+        {"invariant_id": violated_inv["id"], "on_violation": violated_inv.get("on_violation", "")}
+        if violated_inv
+        else None
+    )
+    immediate_redirect = (
+        violated_inv.get("redirect_target")
+        if violated_inv and violated_inv.get("redirect_target")
+        else matched_resource.get("parent_resource")
+    )
 
-    curr = matched_resource
-    while curr and curr.get("parent_resource"):
-        parent_id = curr["parent_resource"]
-        curr = resources_by_id.get(parent_id)
-
-    if curr and curr.get("id"):
-        safe_target = curr["id"]
-        canonical_path = curr.get("canonical_mutation_path", "gitops_commit")
+    anc = matched_resource
+    while anc and anc.get("parent_resource") and anc["parent_resource"] in resources_by_id:
+        anc = resources_by_id[anc["parent_resource"]]
+    canonical_path = anc.get("canonical_mutation_path", "gitops_commit") if anc else "gitops_commit"
+    catalog_target = anc["id"] if anc else "ksre:resource/gitops-kafka-repo"
 
     explanation = (
         f"Resource {target.kind}/{target.name} is reconciled by {matched_resource.get('reconciled_by', 'controller')}."
     )
     if blocked:
-        explanation += f" Live action {target.action!r} is prohibited by {violated_invariants[0]}. Safe path is {canonical_path}."
+        explanation += f" Live action {target.action or target.verb!r} is prohibited by {violated_invariants[0]}. Safe path is {canonical_path}."
 
     return ResolutionResult(
         status="resolved",
-        grants_write_authority=False,  # strictly false
+        ownership_status="resolved",
+        action_verdict=action_verdict,
+        grants_write_authority=False,
         canonical_mutation_path=canonical_path,
-        safe_change_target=safe_target,
+        safe_change_target=catalog_target,
+        immediate_redirect=immediate_redirect,
+        ultimate_desired_state_owner=ultimate_desired_state_owner,
         blocked=blocked,
         invariants_violated=violated_invariants,
         prohibited_actions=prohibited_actions,
+        prohibited_live_action=prohibited_live_action,
+        missing_evidence=[],
         explanation=explanation,
     )

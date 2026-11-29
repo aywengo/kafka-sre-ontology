@@ -143,3 +143,118 @@ def test_collector_forbids_secrets(tmp_path):
     f.write_text(yaml.safe_dump(bad), encoding="utf-8")
     res = validate.run(DEFINITIONS, None, tmp_path)
     assert any("allows_secrets" in str(p) or "False" in str(p) or "false" in str(p) for p in res.problems)
+
+
+def test_malformed_rfc3339_observed_at_rejected(tmp_path):
+    bad = {
+        "version": "0.2.0",
+        "namespace": "ksre",
+        "facts": [
+            {
+                "id": "ksre:fact/bad-date",
+                "target": {"cluster": "c", "namespace": "n", "kind": "Pod", "name": "p"},
+                "claim": "Claim with bad date format.",
+                "applies_when": {"kafka_version_range": ">=3.7.0"},
+                "observed_at": "not-an-rfc3339-timestamp",
+                "max_age_seconds": 300,
+                "evidence_ref": {"collector_id": "ksre:collector/inspect-broker-health", "ref": "pod/p"},
+                "preconditions": [],
+                "contraindications": [],
+                "grants_write_authority": False,
+            }
+        ],
+    }
+    f = tmp_path / "bad_facts.yaml"
+    f.write_text(yaml.safe_dump(bad), encoding="utf-8")
+    res = validate.run(DEFINITIONS, None, tmp_path)
+    assert any("date-time" in str(p) for p in res.problems)
+
+
+def test_unrecognized_operational_shape_rejected(tmp_path):
+    unknown = {"version": "0.2.0", "custom_field": "unknown_shape"}
+    f = tmp_path / "unknown.yaml"
+    f.write_text(yaml.safe_dump(unknown), encoding="utf-8")
+    res = validate.run(DEFINITIONS, None, tmp_path)
+    assert any("unrecognized operational document shape" in str(p) for p in res.problems)
+
+
+def test_standalone_single_fact_accepted(tmp_path):
+    # Include collectors so collector reference resolves
+    (tmp_path / "collectors.yaml").write_text((OPERATIONAL / "collectors.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    single_fact = {
+        "id": "ksre:fact/standalone-pod-fact",
+        "target": {"cluster": "prod", "namespace": "kafka", "kind": "Pod", "name": "broker-0"},
+        "claim": "Standalone fact without wrapping document.",
+        "applies_when": {"kafka_version_range": ">=3.7.0"},
+        "observed_at": "2026-11-29T20:00:00Z",
+        "max_age_seconds": 600,
+        "evidence_ref": {"collector_id": "ksre:collector/inspect-broker-health", "ref": "pod/broker-0"},
+        "preconditions": [],
+        "contraindications": [],
+        "grants_write_authority": False,
+    }
+    f = tmp_path / "single_fact.yaml"
+    f.write_text(yaml.safe_dump(single_fact), encoding="utf-8")
+    res = validate.run(DEFINITIONS, None, tmp_path)
+    assert not res.problems, "\n".join(str(p) for p in res.problems)
+
+
+def test_fact_without_collector_catalog_rejected(tmp_path):
+    fact = {
+        "version": "0.2.0",
+        "namespace": "ksre",
+        "facts": [
+            {
+                "id": "ksre:fact/dangling-col",
+                "target": {"cluster": "prod", "namespace": "kafka", "kind": "Pod", "name": "broker-0"},
+                "claim": "References collector without catalog.",
+                "applies_when": {"kafka_version_range": ">=3.7.0"},
+                "observed_at": "2026-11-29T20:00:00Z",
+                "max_age_seconds": 600,
+                "evidence_ref": {"collector_id": "ksre:collector/inspect-broker-health", "ref": "pod/broker-0"},
+                "preconditions": [],
+                "contraindications": [],
+                "grants_write_authority": False,
+            }
+        ],
+    }
+    f = tmp_path / "facts.yaml"
+    f.write_text(yaml.safe_dump(fact), encoding="utf-8")
+    # Only facts.yaml is in tmp_path, no collectors.yaml
+    res = validate.run(DEFINITIONS, None, tmp_path)
+    assert any("unknown collector_id 'ksre:collector/inspect-broker-health'" in str(p) for p in res.problems)
+
+
+def test_rfc3339_strictness_and_global_isolation():
+    from jsonschema import FormatChecker
+    from ksre import schemas
+
+    # Ensure global jsonschema.FormatChecker does not have custom date-time mutation
+    global_fc = FormatChecker()
+    assert "date-time" not in global_fc.checkers
+
+    # Package-scoped checker
+    assert schemas.is_strict_rfc3339("2026-11-29T22:00:00Z") is True
+    assert schemas.is_strict_rfc3339("2026-11-29T22:00:00+00:00") is True
+    assert schemas.is_strict_rfc3339("2026-11-29T22:00:00.123Z") is True
+
+    # Rejection of compact dates, naive timestamps, date-only, invalid values
+    assert schemas.is_strict_rfc3339("20261129T000000Z") is False
+    assert schemas.is_strict_rfc3339("2026-11-29T22:00:00") is False
+    assert schemas.is_strict_rfc3339("2026-11-29") is False
+    assert schemas.is_strict_rfc3339("not-a-date") is False
+    assert schemas.is_strict_rfc3339("2026-02-31T22:00:00Z") is False
+
+
+def test_bundled_package_data_directories():
+    from ksre import schemas
+
+    s_dir = schemas.schema_dir()
+    assert (s_dir / schemas.DEFINITIONS).is_file()
+
+    o_dir = schemas.operational_dir()
+    assert (o_dir / "collectors.yaml").is_file()
+    assert (o_dir / "ownership.yaml").is_file()
+
+    d_dir = schemas.definitions_dir()
+    assert (d_dir / "safety.yaml").is_file()

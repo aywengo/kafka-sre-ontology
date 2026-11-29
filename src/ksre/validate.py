@@ -101,7 +101,16 @@ def schema_message(error: ValidationError) -> str:
 def schema_problems(path: Path, data: Any, schema_name: str) -> list[Problem]:
     validator = schemas.validator(schema_name)
     errors = sorted(validator.iter_errors(data), key=lambda e: list(map(str, e.absolute_path)))
-    return [Problem(str(path), location(e.absolute_path), schema_message(e)) for e in errors]
+    problems: list[Problem] = []
+    for e in errors:
+        if e.validator == "oneOf" and e.context:
+            deep_errors = [c for c in e.context if c.path]
+            if deep_errors:
+                for c in deep_errors:
+                    problems.append(Problem(str(path), location(c.absolute_path), schema_message(c)))
+                continue
+        problems.append(Problem(str(path), location(e.absolute_path), schema_message(e)))
+    return problems
 
 
 def as_list(value: Any) -> list[str]:
@@ -368,13 +377,29 @@ def check_collectors(path: Path, doc: dict[str, Any], known_action_classes: set[
 def check_facts(path: Path, facts: list[dict[str, Any]], known_collector_ids: set[str]) -> list[Problem]:
     problems: list[Problem] = []
     for fi, fact in enumerate(facts):
-        at = f"facts[{fi}]"
+        at = f"facts[{fi}]" if len(facts) > 1 else "facts[0]"
         col_id = fact.get("evidence_ref", {}).get("collector_id")
-        if known_collector_ids and col_id not in known_collector_ids:
+        if not col_id or col_id not in known_collector_ids:
             problems.append(
                 Problem(str(path), f"{at}.evidence_ref.collector_id", f"unknown collector_id {col_id!r}")
             )
     return problems
+
+
+def detect_operational_document_type(data: Any) -> str | None:
+    if not isinstance(data, dict):
+        return None
+    if "tiers" in data or "resources" in data:
+        return "ownership"
+    if "collectors" in data:
+        return "collectors"
+    if "facts" in data:
+        return "facts_bundle"
+    if "cases" in data:
+        return "multi_case"
+    if "target" in data and ("claim" in data or "observed_at" in data or "evidence_ref" in data or "id" in data):
+        return "single_fact"
+    return None
 
 
 # --- entry point -----------------------------------------------------------------
@@ -436,32 +461,48 @@ def run(definitions: Path, mappings: Path | None, operational: Path | None = Non
             if data is not None:
                 op_docs.append((path, data))
 
-        # First pass: validate schemas and collect collector IDs
+        # First pass: validate schemas and identify structurally valid documents
+        structurally_valid_docs: list[tuple[Path, dict[str, Any], str]] = []
         for path, data in op_docs:
-            if isinstance(data, dict) and "tiers" in data and "resources" in data:
-                found = schema_problems(path, data, schemas.OWNERSHIP)
-                problems.extend(found)
-                if not found:
+            doc_type = detect_operational_document_type(data)
+            if doc_type is None:
+                problems.append(
+                    Problem(
+                        str(path),
+                        "",
+                        "unrecognized operational document shape; expected ownership, collectors, or conditional-fact",
+                    )
+                )
+                continue
+
+            if doc_type == "ownership":
+                schema_name = schemas.OWNERSHIP
+            elif doc_type == "collectors":
+                schema_name = schemas.COLLECTOR
+            else:
+                schema_name = schemas.CONDITIONAL_FACT
+
+            found = schema_problems(path, data, schema_name)
+            problems.extend(found)
+            if not found:
+                structurally_valid_docs.append((path, data, doc_type))
+                if doc_type == "ownership":
                     problems.extend(check_ownership(path, data))
-            elif isinstance(data, dict) and "collectors" in data:
-                found = schema_problems(path, data, schemas.COLLECTOR)
-                problems.extend(found)
-                if not found:
+                elif doc_type == "collectors":
                     col_probs, col_ids = check_collectors(path, data, known_action_classes)
                     problems.extend(col_probs)
                     known_collector_ids.update(col_ids)
-            elif isinstance(data, dict) and ("facts" in data or "cases" in data):
-                found = schema_problems(path, data, schemas.CONDITIONAL_FACT)
-                problems.extend(found)
 
-        # Second pass: check fact references against known collectors
-        for path, data in op_docs:
-            if isinstance(data, dict) and "facts" in data:
-                problems.extend(check_facts(path, data["facts"], known_collector_ids))
-            elif isinstance(data, dict) and "cases" in data:
-                for case_val in data["cases"].values():
+        # Second pass: check fact references against known collectors on structurally valid docs
+        for path, data, doc_type in structurally_valid_docs:
+            if doc_type == "facts_bundle":
+                problems.extend(check_facts(path, data.get("facts", []), known_collector_ids))
+            elif doc_type == "multi_case":
+                for case_val in data.get("cases", {}).values():
                     if isinstance(case_val, dict) and "facts" in case_val:
                         problems.extend(check_facts(path, case_val["facts"], known_collector_ids))
+            elif doc_type == "single_fact":
+                problems.extend(check_facts(path, [data], known_collector_ids))
 
     if mappings is None:
         return result
