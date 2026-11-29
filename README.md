@@ -154,3 +154,7 @@ uv run pytest
 ```
 
 The tests use made-up servers, tools and a tiny fake classifier only.
+
+## Licence
+
+This repo is licensed under the Apache License 2.0. The full text is in [`LICENSE`](LICENSE).
