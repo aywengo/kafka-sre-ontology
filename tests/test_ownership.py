@@ -244,7 +244,7 @@ def test_typed_operation_matching_and_separated_verdict_fields(ownership_doc, kn
         "on_violation": "block_destructive",
     }
     assert result.immediate_redirect == "ksre:resource/strimzi-kafka-cr"
-    assert result.ultimate_desired_state_owner == "ksre:resource/gitops-kafka-repo"
+    assert result.ultimate_desired_state_owner == "https://github.com/example/kafka-gitops"
     assert result.canonical_mutation_path == "gitops_commit"
     assert result.grants_write_authority is False
 
@@ -264,5 +264,184 @@ def test_unassessed_verdict_for_non_prohibited_action(ownership_doc, known_owner
     assert result.blocked is False
     assert result.prohibited_live_action is None
     assert result.immediate_redirect == "ksre:resource/strimzi-kafka-cr"
-    assert result.ultimate_desired_state_owner == "ksre:resource/gitops-kafka-repo"
+    assert result.ultimate_desired_state_owner == "https://github.com/example/kafka-gitops"
     assert result.grants_write_authority is False
+
+
+def test_direct_kafka_cr_query_resolves(ownership_doc, known_owner_facts):
+    target = Target(
+        cluster="example-cluster",
+        namespace="kafka",
+        kind="Kafka",
+        name="example-cluster",
+        verb="patch",
+    )
+    result = resolve_ownership(ownership_doc, target, known_owner_facts, "2026-11-29T22:30:00Z")
+    assert result.status == "resolved"
+    assert result.ownership_status == "resolved"
+    assert result.action_verdict == "prohibited"
+    assert result.blocked is True
+    assert result.prohibited_live_action == {
+        "invariant_id": "ksre:ownership-invariant/R3",
+        "on_violation": "deny_and_redirect_to_gitops",
+    }
+    assert result.immediate_redirect == "ksre:resource/gitops-kafka-repo"
+    assert result.ultimate_desired_state_owner == "https://github.com/example/kafka-gitops"
+    assert result.canonical_mutation_path == "gitops_commit"
+    assert result.grants_write_authority is False
+
+
+def test_same_namespace_two_deployments_isolation(ownership_doc):
+    facts_a = [
+        {
+            "id": "ksre:fact/cluster-a-secret",
+            "target": {"cluster": "prod", "namespace": "kafka", "kind": "Secret", "name": "cluster-a-ca-cert"},
+            "claim": "CA Secret for cluster-a.",
+            "applies_when": {"kafka_version_range": ">=3.7.0"},
+            "observed_at": "2026-11-29T22:00:00Z",
+            "max_age_seconds": 3600,
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-resource-ownership", "ref": "secret/a"},
+            "ownership_observation": {
+                "reconciling_controller": "kafka.strimzi.io/cluster-operator",
+                "owned_live_resource": "ksre:resource/operator-ca-secret",
+                "parent_reference": {
+                    "cluster": "prod",
+                    "namespace": "kafka",
+                    "api_group": "kafka.strimzi.io",
+                    "kind": "Kafka",
+                    "name": "cluster-a",
+                },
+                "sync_state": "Synced",
+            },
+            "preconditions": [],
+            "contraindications": [],
+            "grants_write_authority": False,
+        },
+        {
+            "id": "ksre:fact/cluster-a-kafka",
+            "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "cluster-a"},
+            "claim": "Kafka CR for cluster-a.",
+            "applies_when": {"kafka_version_range": ">=3.7.0"},
+            "observed_at": "2026-11-29T22:00:00Z",
+            "max_age_seconds": 3600,
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-argocd-sync-drift", "ref": "app/a"},
+            "ownership_observation": {
+                "git_source": "https://github.com/example/gitops-a",
+                "gitops_application": "app/cluster-a",
+                "reconciling_controller": "argoproj.io/application",
+                "owned_live_resource": "ksre:resource/strimzi-kafka-cr",
+                "sync_state": "Synced",
+            },
+            "preconditions": [],
+            "contraindications": [],
+            "grants_write_authority": False,
+        },
+    ]
+
+    facts_b = [
+        {
+            "id": "ksre:fact/cluster-b-secret",
+            "target": {"cluster": "prod", "namespace": "kafka", "kind": "Secret", "name": "cluster-b-ca-cert"},
+            "claim": "CA Secret for cluster-b.",
+            "applies_when": {"kafka_version_range": ">=3.7.0"},
+            "observed_at": "2026-11-29T22:00:00Z",
+            "max_age_seconds": 3600,
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-resource-ownership", "ref": "secret/b"},
+            "ownership_observation": {
+                "reconciling_controller": "kafka.strimzi.io/cluster-operator",
+                "owned_live_resource": "ksre:resource/operator-ca-secret",
+                "parent_reference": {
+                    "cluster": "prod",
+                    "namespace": "kafka",
+                    "api_group": "kafka.strimzi.io",
+                    "kind": "Kafka",
+                    "name": "cluster-b",
+                },
+                "sync_state": "Synced",
+            },
+            "preconditions": [],
+            "contraindications": [],
+            "grants_write_authority": False,
+        },
+        {
+            "id": "ksre:fact/cluster-b-kafka",
+            "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "cluster-b"},
+            "claim": "Kafka CR for cluster-b.",
+            "applies_when": {"kafka_version_range": ">=3.7.0"},
+            "observed_at": "2026-11-29T22:00:00Z",
+            "max_age_seconds": 3600,
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-argocd-sync-drift", "ref": "app/b"},
+            "ownership_observation": {
+                "git_source": "https://github.com/example/gitops-b",
+                "gitops_application": "app/cluster-b",
+                "reconciling_controller": "argoproj.io/application",
+                "owned_live_resource": "ksre:resource/strimzi-kafka-cr",
+                "sync_state": "Synced",
+            },
+            "preconditions": [],
+            "contraindications": [],
+            "grants_write_authority": False,
+        },
+    ]
+
+    target_a = Target(cluster="prod", namespace="kafka", kind="Secret", name="cluster-a-ca-cert", verb="patch")
+
+    # 1. Target A with only A's facts
+    res_a_alone = resolve_ownership(ownership_doc, target_a, facts_a, "2026-11-29T22:30:00Z")
+    assert res_a_alone.status == "resolved"
+    assert res_a_alone.ultimate_desired_state_owner == "https://github.com/example/gitops-a"
+
+    # 2. Target A with both A's and B's facts present in the same namespace -> identical result
+    res_a_with_b = resolve_ownership(ownership_doc, target_a, facts_a + facts_b, "2026-11-29T22:30:00Z")
+    assert res_a_with_b == res_a_alone
+
+    # 3. Target A with only B's facts -> unresolved (cannot steal B's parent link)
+    res_a_without_a = resolve_ownership(ownership_doc, target_a, facts_b, "2026-11-29T22:30:00Z")
+    assert res_a_without_a.status == "ownership_unresolved"
+
+    # 4. Target A when A's parent CR fact is removed (even though B's full chain exists in same namespace) -> unresolved
+    res_a_no_parent = resolve_ownership(ownership_doc, target_a, [facts_a[0]] + facts_b, "2026-11-29T22:30:00Z")
+    assert res_a_no_parent.status == "ownership_unresolved"
+    assert res_a_no_parent.reason == "missing_parent_cr_evidence"
+
+
+def test_observed_sync_state_vs_applies_when_condition(ownership_doc, known_owner_facts):
+    target = Target(cluster="example-cluster", namespace="kafka", kind="Kafka", name="example-cluster")
+
+    # (a) applies_when.sync_state: "Synced" with ownership_observation.sync_state: "OutOfSync" -> unresolved
+    facts_outofsync = [
+        dict(
+            known_owner_facts[1],
+            applies_when={"kafka_version_range": ">=3.7.0", "sync_state": "Synced"},
+            ownership_observation=dict(known_owner_facts[1]["ownership_observation"], sync_state="OutOfSync"),
+        )
+    ]
+    res_a = resolve_ownership(ownership_doc, target, facts_outofsync, "2026-11-29T22:30:00Z")
+    assert res_a.status == "ownership_unresolved"
+    assert res_a.reason == "gitops_out_of_sync"
+
+    # (b) applies_when.sync_state: "Synced" with absent ownership_observation.sync_state -> unresolved
+    obs_no_sync = dict(known_owner_facts[1]["ownership_observation"])
+    obs_no_sync.pop("sync_state", None)
+    facts_no_sync = [
+        dict(
+            known_owner_facts[1],
+            applies_when={"kafka_version_range": ">=3.7.0", "sync_state": "Synced"},
+            ownership_observation=obs_no_sync,
+        )
+    ]
+    res_b = resolve_ownership(ownership_doc, target, facts_no_sync, "2026-11-29T22:30:00Z")
+    assert res_b.status == "ownership_unresolved"
+    assert res_b.reason == "gitops_out_of_sync"
+
+    # (c) fresh observed sync_state: "Synced" matching condition -> resolved
+    res_c = resolve_ownership(ownership_doc, target, [known_owner_facts[1]], "2026-11-29T22:30:00Z")
+    assert res_c.status == "resolved"
+
+
+def test_missing_collector_catalog_returns_unresolved(ownership_doc, known_owner_facts):
+    target = Target(cluster="example-cluster", namespace="kafka", kind="Secret", name="example-cluster-cluster-ca-cert")
+    empty_catalog_doc = {"version": "0.2.0", "namespace": "ksre", "collectors": []}
+    res = resolve_ownership(ownership_doc, target, known_owner_facts, "2026-11-29T22:30:00Z", collectors_doc=empty_catalog_doc)
+    assert res.status == "ownership_unresolved"
+    assert res.reason == "missing_collector_catalog"

@@ -24,6 +24,12 @@ facts:
     ownership_observation:
       reconciling_controller: kafka.strimzi.io/cluster-operator
       owned_live_resource: ksre:resource/operator-ca-secret
+      parent_reference:
+        cluster: example-cluster
+        namespace: kafka
+        api_group: kafka.strimzi.io
+        kind: Kafka
+        name: example-cluster
       sync_state: Synced
     preconditions: []
     contraindications:
@@ -50,6 +56,7 @@ facts:
       digest: sha256:e3b0c44298fc1c149afbf4c8996fb924
     ownership_observation:
       git_source: https://github.com/example/kafka-gitops
+      gitops_application: app/kafka-cluster-apps
       reconciling_controller: argoproj.io/application
       owned_live_resource: ksre:resource/strimzi-kafka-cr
       sync_state: Synced

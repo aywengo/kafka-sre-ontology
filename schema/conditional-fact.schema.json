@@ -56,13 +56,28 @@
         "digest": { "type": "string" }
       }
     },
+    "parent_reference": {
+      "type": "object",
+      "required": ["kind", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "cluster": { "$ref": "#/$defs/text" },
+        "namespace": { "$ref": "#/$defs/text" },
+        "api_group": { "type": "string" },
+        "kind": { "$ref": "#/$defs/text" },
+        "name": { "$ref": "#/$defs/text" },
+        "uid": { "type": "string" }
+      }
+    },
     "ownership_observation": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "git_source": { "type": "string" },
+        "gitops_application": { "type": "string" },
         "reconciling_controller": { "type": "string" },
         "owned_live_resource": { "type": "string" },
+        "parent_reference": { "$ref": "#/$defs/parent_reference" },
         "sync_state": { "type": "string", "enum": ["Synced", "OutOfSync", "Unknown"] }
       }
     },

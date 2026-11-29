@@ -223,3 +223,38 @@ def test_fact_without_collector_catalog_rejected(tmp_path):
     # Only facts.yaml is in tmp_path, no collectors.yaml
     res = validate.run(DEFINITIONS, None, tmp_path)
     assert any("unknown collector_id 'ksre:collector/inspect-broker-health'" in str(p) for p in res.problems)
+
+
+def test_rfc3339_strictness_and_global_isolation():
+    from jsonschema import FormatChecker
+    from ksre import schemas
+
+    # Ensure global jsonschema.FormatChecker does not have custom date-time mutation
+    global_fc = FormatChecker()
+    assert "date-time" not in global_fc.checkers
+
+    # Package-scoped checker
+    assert schemas.is_strict_rfc3339("2026-11-29T22:00:00Z") is True
+    assert schemas.is_strict_rfc3339("2026-11-29T22:00:00+00:00") is True
+    assert schemas.is_strict_rfc3339("2026-11-29T22:00:00.123Z") is True
+
+    # Rejection of compact dates, naive timestamps, date-only, invalid values
+    assert schemas.is_strict_rfc3339("20261129T000000Z") is False
+    assert schemas.is_strict_rfc3339("2026-11-29T22:00:00") is False
+    assert schemas.is_strict_rfc3339("2026-11-29") is False
+    assert schemas.is_strict_rfc3339("not-a-date") is False
+    assert schemas.is_strict_rfc3339("2026-02-31T22:00:00Z") is False
+
+
+def test_bundled_package_data_directories():
+    from ksre import schemas
+
+    s_dir = schemas.schema_dir()
+    assert (s_dir / schemas.DEFINITIONS).is_file()
+
+    o_dir = schemas.operational_dir()
+    assert (o_dir / "collectors.yaml").is_file()
+    assert (o_dir / "ownership.yaml").is_file()
+
+    d_dir = schemas.definitions_dir()
+    assert (d_dir / "safety.yaml").is_file()
