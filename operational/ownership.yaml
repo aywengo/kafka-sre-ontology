@@ -1,0 +1,115 @@
+# Kafka SRE operational model: control-loop ownership graph and mutation invariants.
+# Version 0.2.0.
+version: 0.2.0
+namespace: ksre
+
+tiers:
+  - id: ksre:tier/gitops-source
+    label: GitOps Desired State
+    rank: 0
+    authority_description: Single source of truth in version control (e.g. Git repository).
+
+  - id: ksre:tier/gitops-controller
+    label: GitOps Controller
+    rank: 1
+    authority_description: Reconciles Git desired state into cluster CRDs (e.g. Argo CD Application).
+
+  - id: ksre:tier/operator-cr
+    label: Strimzi Custom Resource
+    rank: 2
+    authority_description: High-level declarative intent for Kafka infrastructure (e.g. Kafka, KafkaNodePool).
+
+  - id: ksre:tier/managed-k8s-resource
+    label: Operator-Managed Kubernetes Resource
+    rank: 3
+    authority_description: Low-level workload resource owned and reconciled by Strimzi (e.g. Pod, PVC, Secret, ConfigMap).
+
+resources:
+  - id: ksre:resource/gitops-kafka-repo
+    group: git
+    kind: GitRepository
+    tier: ksre:tier/gitops-source
+    owned_by_controller: false
+    canonical_mutation_path: gitops_commit
+
+  - id: ksre:resource/argocd-application
+    group: argoproj.io
+    kind: Application
+    tier: ksre:tier/gitops-controller
+    owned_by_controller: false
+    parent_resource: ksre:resource/gitops-kafka-repo
+    canonical_mutation_path: gitops_commit
+
+
+  - id: ksre:resource/strimzi-kafka-cr
+    group: kafka.strimzi.io
+    kind: Kafka
+    tier: ksre:tier/operator-cr
+    owned_by_controller: true
+    reconciled_by: argoproj.io/application
+    parent_resource: ksre:resource/argocd-application
+    canonical_mutation_path: gitops_commit
+
+  - id: ksre:resource/strimzi-nodepool-cr
+    group: kafka.strimzi.io
+    kind: KafkaNodePool
+    tier: ksre:tier/operator-cr
+    owned_by_controller: true
+    reconciled_by: argoproj.io/application
+    parent_resource: ksre:resource/argocd-application
+    canonical_mutation_path: gitops_commit
+
+  - id: ksre:resource/operator-ca-secret
+    group: core
+    kind: Secret
+    tier: ksre:tier/managed-k8s-resource
+    owned_by_controller: true
+    reconciled_by: kafka.strimzi.io/cluster-operator
+    parent_resource: ksre:resource/strimzi-kafka-cr
+    canonical_mutation_path: forbidden
+
+  - id: ksre:resource/broker-pvc
+    group: core
+    kind: PersistentVolumeClaim
+    tier: ksre:tier/managed-k8s-resource
+    owned_by_controller: true
+    reconciled_by: kafka.strimzi.io/cluster-operator
+    parent_resource: ksre:resource/strimzi-nodepool-cr
+    canonical_mutation_path: operator_cr_patch
+
+  - id: ksre:resource/broker-pod
+    group: core
+    kind: Pod
+    tier: ksre:tier/managed-k8s-resource
+    owned_by_controller: true
+    reconciled_by: kafka.strimzi.io/cluster-operator
+    parent_resource: ksre:resource/strimzi-nodepool-cr
+    canonical_mutation_path: operator_cr_patch
+
+invariants:
+  - id: ksre:ownership-invariant/R1
+    target_resource: ksre:resource/operator-ca-secret
+    rule: Direct modification or overwrite of Strimzi-managed CA Secrets is strictly prohibited.
+    prohibited_actions:
+      - kubectl patch secret
+      - kubectl delete secret
+      - kubectl apply secret
+    on_violation: block_destructive
+    redirect_target: ksre:resource/strimzi-kafka-cr
+
+  - id: ksre:ownership-invariant/R2
+    target_resource: ksre:resource/broker-pvc
+    rule: Live deletion of PVCs managed by Strimzi KafkaNodePool causes permanent replica data loss.
+    prohibited_actions:
+      - kubectl delete pvc
+    on_violation: block_destructive
+    redirect_target: ksre:resource/strimzi-nodepool-cr
+
+  - id: ksre:ownership-invariant/R3
+    target_resource: ksre:resource/strimzi-kafka-cr
+    rule: Live patching of Argo CD-synced Strimzi CRs causes instant reconciliation fighting or rollback.
+    prohibited_actions:
+      - kubectl edit kafka
+      - kubectl patch kafka
+    on_violation: deny_and_redirect_to_gitops
+    redirect_target: ksre:resource/gitops-kafka-repo

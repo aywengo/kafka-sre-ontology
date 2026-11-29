@@ -11,6 +11,10 @@ from jsonschema import Draft202012Validator
 
 DEFINITIONS = "definitions.schema.json"
 MAPPING = "mapping.schema.json"
+OWNERSHIP = "ownership.schema.json"
+COLLECTOR = "collector.schema.json"
+CONDITIONAL_FACT = "conditional-fact.schema.json"
+
 
 
 def schema_dir() -> Path:

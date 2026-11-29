@@ -1,0 +1,66 @@
+# Kafka SRE operational model: capability-scoped diagnostic collector contracts.
+# Version 0.2.0.
+version: 0.2.0
+namespace: ksre
+
+collectors:
+  - id: ksre:collector/inspect-broker-health
+    intent: Gather broker pod phase, container restart counts, and readiness status without executing code or reading credentials.
+    action_class: ksre:action-class/read
+    target_scope:
+      requires_namespace: true
+      requires_cluster: true
+      allows_cross_namespace: false
+      allows_secrets: false
+    parameters:
+      broker_id:
+        type: integer
+        description: Optional broker ID within the cluster to filter status
+        required: false
+        minimum: 0
+    emits_telemetry_types:
+      - ksre:telemetry/pod-status
+      - ksre:telemetry/container-restarts
+    redaction_rules:
+      - Strip all environment variable values matching sensitive token patterns
+
+  - id: ksre:collector/inspect-storage-status
+    intent: Verify PVC capacity, VolumeExpansion flag on StorageClass, and broker disk utilization.
+    action_class: ksre:action-class/read
+    target_scope:
+      requires_namespace: true
+      requires_cluster: true
+      allows_cross_namespace: false
+      allows_secrets: false
+    parameters: {}
+    emits_telemetry_types:
+      - ksre:telemetry/pvc-capacity
+      - ksre:telemetry/storageclass-expansion-flag
+
+  - id: ksre:collector/inspect-tls-cert-metadata
+    intent: Inspect TLS certificate expiration, Issuer, Subject DN, and SANs from annotations/status without exposing private keys or Secret data.
+    action_class: ksre:action-class/read
+    target_scope:
+      requires_namespace: true
+      requires_cluster: true
+      allows_cross_namespace: false
+      allows_secrets: false
+    parameters: {}
+    emits_telemetry_types:
+      - ksre:telemetry/cert-expiration
+      - ksre:telemetry/cert-issuer-dn
+    redaction_rules:
+      - Omit all Secret data and stringData fields by schema definition
+
+  - id: ksre:collector/inspect-argocd-sync-drift
+    intent: Compare Git repository commit SHA against live cluster Strimzi CR status to verify whether GitOps sync is healthy or drifted.
+    action_class: ksre:action-class/read
+    target_scope:
+      requires_namespace: true
+      requires_cluster: true
+      allows_cross_namespace: false
+      allows_secrets: false
+    parameters: {}
+    emits_telemetry_types:
+      - ksre:telemetry/git-commit-hash
+      - ksre:telemetry/argocd-sync-status
