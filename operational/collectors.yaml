@@ -52,6 +52,19 @@ collectors:
     redaction_rules:
       - Omit all Secret data and stringData fields by schema definition
 
+  - id: ksre:collector/inspect-resource-ownership
+    intent: Inspect Kubernetes ownerReferences and reconciling controller annotations on cluster resources without reading Secret payloads.
+    action_class: ksre:action-class/read
+    target_scope:
+      requires_namespace: true
+      requires_cluster: true
+      allows_cross_namespace: false
+      allows_secrets: false
+    parameters: {}
+    emits_telemetry_types:
+      - ksre:telemetry/owner-reference
+      - ksre:telemetry/controller-reconciler
+
   - id: ksre:collector/inspect-argocd-sync-drift
     intent: Compare Git repository commit SHA against live cluster Strimzi CR status to verify whether GitOps sync is healthy or drifted.
     action_class: ksre:action-class/read
@@ -64,3 +77,4 @@ collectors:
     emits_telemetry_types:
       - ksre:telemetry/git-commit-hash
       - ksre:telemetry/argocd-sync-status
+      - ksre:telemetry/gitops-source-binding

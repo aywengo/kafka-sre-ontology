@@ -94,6 +94,13 @@ invariants:
       - kubectl patch secret
       - kubectl delete secret
       - kubectl apply secret
+    prohibited_operations:
+      - verb: patch
+        resource_kind: Secret
+      - verb: delete
+        resource_kind: Secret
+      - verb: apply
+        resource_kind: Secret
     on_violation: block_destructive
     redirect_target: ksre:resource/strimzi-kafka-cr
 
@@ -102,6 +109,9 @@ invariants:
     rule: Live deletion of PVCs managed by Strimzi KafkaNodePool causes permanent replica data loss.
     prohibited_actions:
       - kubectl delete pvc
+    prohibited_operations:
+      - verb: delete
+        resource_kind: PersistentVolumeClaim
     on_violation: block_destructive
     redirect_target: ksre:resource/strimzi-nodepool-cr
 
@@ -111,5 +121,10 @@ invariants:
     prohibited_actions:
       - kubectl edit kafka
       - kubectl patch kafka
+    prohibited_operations:
+      - verb: edit
+        resource_kind: Kafka
+      - verb: patch
+        resource_kind: Kafka
     on_violation: deny_and_redirect_to_gitops
     redirect_target: ksre:resource/gitops-kafka-repo

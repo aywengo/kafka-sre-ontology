@@ -18,7 +18,7 @@ facts:
     observed_at: "2026-11-29T22:00:00Z"
     max_age_seconds: 3600
     evidence_ref:
-      collector_id: ksre:collector/inspect-tls-cert-metadata
+      collector_id: ksre:collector/inspect-resource-ownership
       ref: secret/example-cluster-cluster-ca-cert
       digest: sha256:d41d8cd98f00b204e9800998ecf8427e
     ownership_observation:
