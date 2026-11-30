@@ -473,12 +473,24 @@ def evaluate_action_preconditions(
 
             fact_kind = fact_t.get("kind")
             fact_name = str(fact_t.get("name") or "").strip()
-            fact_kc = str(
-                fact.get("kafka_cluster")
-                or fact_t.get("kafka_cluster")
-                or (fact_name if fact_kind in ("Kafka", "KafkaCluster") else "")
-                or ""
-            ).strip()
+            raw_fact_kc = fact.get("kafka_cluster")
+            raw_target_kc = fact_t.get("kafka_cluster")
+
+            # Check internal consistency between fact top-level and fact.target fields
+            if raw_fact_kc is not None and raw_target_kc is not None:
+                if str(raw_fact_kc).strip() != str(raw_target_kc).strip():
+                    continue
+
+            # For Kafka CR observations (kind == "Kafka" / "KafkaCluster"):
+            # If both resource name and kafka_cluster are specified, they MUST match exactly.
+            explicit_kc = str(raw_fact_kc or raw_target_kc or "").strip()
+            if fact_kind in ("Kafka", "KafkaCluster"):
+                if explicit_kc and fact_name and explicit_kc != fact_name:
+                    # Internally inconsistent Kafka CR observation (e.g. name="analytics" and kafka_cluster="payments")
+                    continue
+                fact_kc = explicit_kc or fact_name
+            else:
+                fact_kc = explicit_kc
 
             if norm_target.kafka_cluster:
                 if fact_kind in ("Kafka", "KafkaCluster") or col_id in (
@@ -768,12 +780,8 @@ def _eval_delete_broker_pvc(
     unverified: list[str],
 ) -> None:
     # 0. Validate PVC -> broker -> Kafka CR target binding requirements
+    # Strictly require explicit non-empty kafka_cluster and non-null broker_id directly on target (NO name-suffix inference!)
     target_broker_id = target.broker_id
-    if target_broker_id is None and target.name:
-        m = re.search(r"-(\d+)$", target.name)
-        if m:
-            target_broker_id = int(m.group(1))
-
     binding_missing = False
     if target.kafka_cluster is None or not str(target.kafka_cluster).strip():
         unverified.append("Action delete-broker-pvc requires target with explicit non-empty kafka_cluster.")
@@ -782,8 +790,12 @@ def _eval_delete_broker_pvc(
         unverified.append("Action delete-broker-pvc requires target with explicit non-null broker_id.")
         binding_missing = True
 
-    # Validate confirmed PVC-to-broker binding via inspect-storage-status observation
+    # Validate confirmed PVC-to-broker binding across ALL fresh inspect-storage-status observations
+    # Reject conflicting bindings across all fresh observations in ANY input order!
     confirmed_pvc_binding = False
+    binding_conflict = False
+    pvc_storage_facts = []
+
     if not binding_missing:
         for f in facts:
             if f.get("evidence_ref", {}).get("collector_id") != "ksre:collector/inspect-storage-status":
@@ -791,24 +803,54 @@ def _eval_delete_broker_pvc(
             f_t = f.get("target", {})
             if f_t.get("kind") != "PersistentVolumeClaim" or f_t.get("name") != target.name:
                 continue
+            pvc_storage_facts.append(f)
 
-            f_bid = f.get("broker_id")
-            if f_bid is None:
-                f_bid = f.get("target_broker_id")
-            if f_bid is None:
-                f_bid = f_t.get("broker_id")
-            if f_bid is None and target.pvc_broker_binding:
-                if str(target_broker_id) in str(target.pvc_broker_binding):
-                    f_bid = target_broker_id
+        if not pvc_storage_facts:
+            unverified.append(
+                f"PVC to broker binding unconfirmed: missing inspect-storage-status evidence binding PVC {target.name} to broker {target_broker_id}."
+            )
+        else:
+            observed_bindings: set[tuple[str, str]] = set()
+            for f in pvc_storage_facts:
+                f_t = f.get("target", {})
+                # Resolve broker_id explicitly
+                f_bid = f.get("broker_id")
+                if f_bid is None:
+                    f_bid = f.get("target_broker_id")
+                if f_bid is None:
+                    f_bid = f_t.get("broker_id")
 
-            if f_bid is not None and target_broker_id is not None and str(f_bid) == str(target_broker_id):
-                confirmed_pvc_binding = True
-                break
+                # Resolve kafka_cluster explicitly
+                f_kc = f.get("kafka_cluster")
+                if f_kc is None:
+                    f_kc = f_t.get("kafka_cluster")
 
-    if not confirmed_pvc_binding and not binding_missing:
-        unverified.append(
-            f"PVC to broker binding unconfirmed: missing inspect-storage-status evidence binding PVC {target.name} to broker {target_broker_id}."
-        )
+                if f_bid is None or f_kc is None:
+                    # Missing explicit broker_id or kafka_cluster
+                    binding_conflict = True
+                    continue
+
+                observed_bindings.add((str(f_kc).strip(), str(f_bid).strip()))
+
+            if len(observed_bindings) > 1:
+                binding_conflict = True
+                unverified.append(
+                    f"Conflicting PVC to broker bindings for PVC {target.name}: {sorted(observed_bindings)}."
+                )
+            elif len(observed_bindings) == 1:
+                obs_kc, obs_bid = next(iter(observed_bindings))
+                if obs_kc == str(target.kafka_cluster).strip() and obs_bid == str(target_broker_id).strip():
+                    if not binding_conflict:
+                        confirmed_pvc_binding = True
+                else:
+                    binding_conflict = True
+                    unverified.append(
+                        f"PVC binding mismatch for PVC {target.name}: expected (kafka_cluster={target.kafka_cluster!r}, broker_id={target_broker_id!r}), got (kafka_cluster={obs_kc!r}, broker_id={obs_bid!r})."
+                    )
+            elif binding_conflict:
+                unverified.append(
+                    f"Incomplete or conflicting PVC storage telemetry for PVC {target.name}."
+                )
 
     # 1. UnderReplicatedPartitions across cluster == 0
     # Strict collector binding: ksre:collector/inspect-isr-status
@@ -970,7 +1012,8 @@ def _eval_delete_broker_pvc(
 
     # 3. Decommissioned check
     # Strict collector binding: ksre:collector/inspect-broker-health
-    # Strict target broker binding: pod or broker observation MUST match target broker 0, never broker 9!
+    # Strict target broker binding: pod or broker observation MUST declare explicit broker_id == target.broker_id
+    # AND explicit kafka_cluster == target.kafka_cluster! No name-suffix inference!
     if not confirmed_pvc_binding or target_broker_id is None:
         unverified.append("Broker decommissioned or replaced check unverified (unresolved PVC-to-broker binding).")
     else:
@@ -981,35 +1024,28 @@ def _eval_delete_broker_pvc(
                 continue
 
             f_t = f.get("target", {})
-            f_name = f_t.get("name", "")
             f_bid = f.get("broker_id")
             if f_bid is None:
                 f_bid = f.get("target_broker_id")
             if f_bid is None:
                 f_bid = f_t.get("broker_id")
 
-            # Check if observation belongs to target broker or a peer broker
-            is_target_broker = False
-            is_peer_broker = False
+            f_kc = f.get("kafka_cluster")
+            if f_kc is None:
+                f_kc = f_t.get("kafka_cluster")
 
-            if f_bid is not None:
-                if str(f_bid) == str(target_broker_id):
-                    is_target_broker = True
-                else:
-                    is_peer_broker = True
-            elif f_name:
-                m = re.search(r"-(\d+)$", f_name)
-                if m:
-                    if int(m.group(1)) == int(target_broker_id):
-                        is_target_broker = True
-                    else:
-                        is_peer_broker = True
-                elif f_name == f"broker-{target_broker_id}":
-                    is_target_broker = True
+            # Must have explicit broker_id and kafka_cluster matching target
+            if f_bid is None or f_kc is None:
+                continue
 
-            if is_target_broker and not is_peer_broker:
-                if "decommissioned" in f and isinstance(f["decommissioned"], bool):
-                    decom_values.add(f["decommissioned"])
+            if str(f_kc).strip() != str(target.kafka_cluster).strip():
+                continue
+
+            if str(f_bid).strip() != str(target_broker_id).strip():
+                continue
+
+            if "decommissioned" in f and isinstance(f["decommissioned"], bool):
+                decom_values.add(f["decommissioned"])
 
         if len(decom_values) > 1:
             unverified.append(f"Contradictory observations for broker decommissioned status: {sorted(decom_values)}")
