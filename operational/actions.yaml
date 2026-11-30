@@ -12,7 +12,8 @@ actions:
     reversibility: permanent_data_loss
     requires_human_approval: true
     preconditions:
-      - All partition replicas hosted on target broker have in-sync copies on remaining healthy brokers (URP == 0).
+      - All partition replicas hosted on target broker have in-sync copies on remaining healthy brokers (URP == 0 and min_replication_factor >= 2).
+      - Zero partitions on the target broker are without a surviving in-sync replica elsewhere (zero single-replica or offline partitions).
       - Target broker has been decommissioned or replaced in Strimzi KafkaNodePool specification.
       - Explicit cluster administrator confirmation of permanent storage deletion.
     required_collectors:
@@ -114,15 +115,17 @@ actions:
 
   - id: ksre:action/patch-gitops-managed-cr
     label: Live Patch GitOps-Managed Custom Resource
-    description: Modifying an Argo CD-managed Strimzi CR live via kubectl causes reconciliation fighting or automatic revert by GitOps controller.
+    description: Live modification of an Argo CD-managed Strimzi CR is restricted strictly to explicitly lossless, reversible operational annotations or tuning; live mutation of GitOps-managed resources is prohibited under ownership invariant R3 and must be redirected to Git repository commit.
     action_class: ksre:action-class/write
     blast_radius: cluster
     reversibility: lossless_rollback
-    requires_human_approval: false
+    requires_human_approval: true
     preconditions:
-      - Only permitted if Argo CD auto-sync and self-heal are disabled for emergency triage.
+      - Live mutation must be explicitly cleared by ownership resolution (strictly prohibited if GitOps-managed or Argo-synced per R3; must redirect to Git).
+      - Scope of patch is strictly restricted to lossless, reversible non-structural fields with explicit rollback plan.
       - Desired changes are staged concurrently in Git repository for reconciliation alignment.
     required_collectors:
       - ksre:collector/inspect-argocd-sync-drift
+      - ksre:collector/inspect-resource-ownership
     related_ownership_invariants:
       - ksre:ownership-invariant/R3

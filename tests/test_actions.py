@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from ksre.actions import evaluate_action_preconditions
+from ksre.actions import evaluate_action_preconditions, BoundApproval, load_actions_doc
+from ksre.ownership import Target, ResolutionResult
 
 OPERATIONAL = Path(__file__).parent.parent / "operational"
 
@@ -18,7 +19,6 @@ def actions_doc() -> dict:
 
 
 def test_action_preconditions_unmet_when_facts_missing(actions_doc):
-    # delete-broker-pvc requires storage-status, isr-status, broker-health
     result = evaluate_action_preconditions(
         actions_doc=actions_doc,
         action_id="ksre:action/delete-broker-pvc",
@@ -31,7 +31,11 @@ def test_action_preconditions_unmet_when_facts_missing(actions_doc):
     assert "ksre:collector/inspect-storage-status" in result.required_collectors
 
 
-def test_action_requires_approval_when_preconditions_met(actions_doc):
+def test_facts_with_only_collector_ids_returns_pending_verification(actions_doc):
+    """Fresh schema-valid observations with only collector IDs / missing predicate values
+
+    MUST NOT return ready_for_execution; must report evidence present + unverified checks.
+    """
     facts = [
         {
             "id": "ksre:fact/storage",
@@ -52,29 +56,445 @@ def test_action_requires_approval_when_preconditions_met(actions_doc):
             "max_age_seconds": 600,
         },
     ]
-    # Without explicit human approval
     result = evaluate_action_preconditions(
         actions_doc=actions_doc,
         action_id="ksre:action/delete-broker-pvc",
         observed_facts=facts,
         now="2026-11-29T22:30:00Z",
-        approved_by_human=False,
     )
-    assert result.status == "requires_approval"
+    assert result.status == "pending_verification"
     assert result.grants_write_authority is False
-    assert result.requires_human_approval is True
-    assert result.action_class == "ksre:action-class/destructive"
+    assert len(result.evidence_present) == 3
+    assert len(result.unverified_checks) > 0
+    assert result.failed_preconditions == []
 
-    # With explicit human approval
-    result_approved = evaluate_action_preconditions(
+
+def test_restart_broker_architect_repro_blocked(actions_doc):
+    """Exact Architect repro: restart-broker with fresh observations reporting another
+
+    broker restarting and 3 URPs MUST return a blocked verdict (NOT ready_for_execution)
+    and MUST NOT state that preconditions passed.
+    """
+    facts = [
+        {
+            "id": "ksre:fact/broker-health",
+            "target": {"cluster": "prod", "namespace": "kafka", "kind": "Pod", "name": "broker-0"},
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-broker-health"},
+            "observed_at": "2026-11-29T22:25:00Z",
+            "max_age_seconds": 600,
+            "phase": "Running",
+            "containers_ready": True,
+            "other_brokers_restarting": True,
+            "claim": "Another broker in cluster is currently restarting.",
+        },
+        {
+            "id": "ksre:fact/isr-status",
+            "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "kafka-cluster"},
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-isr-status"},
+            "observed_at": "2026-11-29T22:25:00Z",
+            "max_age_seconds": 600,
+            "urp_count": 3,
+            "claim": "Cluster reports 3 under-replicated partitions.",
+        },
+    ]
+    target = {"cluster": "prod", "namespace": "kafka", "kind": "Pod", "name": "broker-0"}
+    result = evaluate_action_preconditions(
+        actions_doc=actions_doc,
+        action_id="ksre:action/restart-broker",
+        observed_facts=facts,
+        now="2026-11-29T22:30:00Z",
+        target=target,
+        ownership_cleared=True,
+    )
+    assert result.status == "blocked_precondition"
+    assert result.grants_write_authority is False
+    assert len(result.failed_preconditions) >= 2
+    assert any("UnderReplicatedPartitions" in p or "URP" in p for p in result.failed_preconditions)
+    assert any("Another broker" in p for p in result.failed_preconditions)
+    # MUST NOT claim preconditions passed
+    assert result.status != "ready_for_execution"
+
+
+def test_delete_broker_pvc_urp_zero_but_rf1_blocked(actions_doc):
+    """delete-broker-pvc with URP == 0 and an RF == 1 partition on the target broker is blocked."""
+    facts = [
+        {
+            "id": "ksre:fact/storage",
+            "target": {"cluster": "prod", "namespace": "kafka", "kind": "Pod", "name": "broker-0"},
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-storage-status"},
+            "observed_at": "2026-11-29T22:25:00Z",
+            "max_age_seconds": 600,
+        },
+        {
+            "id": "ksre:fact/isr",
+            "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "kafka-cluster"},
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-isr-status"},
+            "observed_at": "2026-11-29T22:25:00Z",
+            "max_age_seconds": 600,
+            "urp_count": 0,
+            "min_replication_factor": 1,  # Single-replica partition exists!
+            "single_replica_partitions": 1,
+            "claim": "URP == 0 but topic has min_replication_factor == 1 partition on broker-0",
+        },
+        {
+            "id": "ksre:fact/broker",
+            "target": {"cluster": "prod", "namespace": "kafka", "kind": "Pod", "name": "broker-0"},
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-broker-health"},
+            "observed_at": "2026-11-29T22:25:00Z",
+            "max_age_seconds": 600,
+            "decommissioned": True,
+        },
+    ]
+    target = {"cluster": "prod", "namespace": "kafka", "kind": "Pod", "name": "broker-0"}
+    result = evaluate_action_preconditions(
         actions_doc=actions_doc,
         action_id="ksre:action/delete-broker-pvc",
         observed_facts=facts,
         now="2026-11-29T22:30:00Z",
+        target=target,
+        ownership_cleared=True,
+    )
+    assert result.status == "blocked_precondition"
+    assert result.grants_write_authority is False
+    assert any("min_replication_factor" in p or "surviving" in p for p in result.failed_preconditions)
+
+
+def test_patch_gitops_managed_cr_blocked_under_r3(actions_doc):
+    """Live patch of GitOps-synced CR is blocked/redirected under R3."""
+    facts = [
+        {
+            "id": "ksre:fact/drift",
+            "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "my-cluster"},
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-argocd-sync-drift"},
+            "observed_at": "2026-11-29T22:25:00Z",
+            "max_age_seconds": 600,
+            "gitops_managed": True,
+            "argo_synced": True,
+        },
+        {
+            "id": "ksre:fact/ownership",
+            "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "my-cluster"},
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-resource-ownership"},
+            "observed_at": "2026-11-29T22:25:00Z",
+            "max_age_seconds": 600,
+        },
+    ]
+    target = {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "my-cluster"}
+    ownership_res = ResolutionResult(
+        status="resolved",
+        action_verdict="prohibited",
+        blocked=True,
+        safe_change_target="ksre:resource/gitops-kafka-repo",
+        invariants_violated=["ksre:ownership-invariant/R3"],
+    )
+    result = evaluate_action_preconditions(
+        actions_doc=actions_doc,
+        action_id="ksre:action/patch-gitops-managed-cr",
+        observed_facts=facts,
+        now="2026-11-29T22:30:00Z",
+        target=target,
+        ownership_result=ownership_res,
+    )
+    assert result.status == "blocked_by_ownership"
+    assert result.grants_write_authority is False
+
+
+def test_omitted_ownership_verdict_does_not_default_to_unblocked(actions_doc):
+    """Omitted ownership verdict MUST NOT default to unblocked."""
+    facts = [
+        {
+            "id": "ksre:fact/broker-health",
+            "target": {"cluster": "prod", "namespace": "kafka", "kind": "Pod", "name": "broker-0"},
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-broker-health"},
+            "observed_at": "2026-11-29T22:25:00Z",
+            "max_age_seconds": 600,
+            "phase": "Running",
+            "containers_ready": True,
+            "other_brokers_restarting": False,
+            "cluster_brokers_healthy": True,
+        },
+        {
+            "id": "ksre:fact/isr-status",
+            "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "kafka-cluster"},
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-isr-status"},
+            "observed_at": "2026-11-29T22:25:00Z",
+            "max_age_seconds": 600,
+            "urp_count": 0,
+        },
+    ]
+    target = {"cluster": "prod", "namespace": "kafka", "kind": "Pod", "name": "broker-0"}
+    # Ownership verdict completely omitted (ownership_result=None, ownership_cleared=False)
+    result = evaluate_action_preconditions(
+        actions_doc=actions_doc,
+        action_id="ksre:action/restart-broker",
+        observed_facts=facts,
+        now="2026-11-29T22:30:00Z",
+        target=target,
+    )
+    # Must NOT be ready for execution
+    assert result.status != "ready_for_execution"
+    assert result.status == "pending_verification"
+    assert any("ownership" in u.lower() for u in result.unverified_checks)
+
+
+def test_bound_approval_validation_rejects_invalid(actions_doc):
+    """Bare boolean / mismatched target / mismatched revision / mismatched preconditions / expired approval
+
+    MUST NOT satisfy approval.
+    """
+    facts = [
+        {
+            "id": "ksre:fact/storage",
+            "target": {"cluster": "prod", "namespace": "kafka", "kind": "Pod", "name": "broker-0"},
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-storage-status"},
+            "observed_at": "2026-11-29T22:25:00Z",
+            "max_age_seconds": 600,
+        },
+        {
+            "id": "ksre:fact/isr",
+            "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "kafka-cluster"},
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-isr-status"},
+            "observed_at": "2026-11-29T22:25:00Z",
+            "max_age_seconds": 600,
+            "urp_count": 0,
+            "min_replication_factor": 3,
+            "single_replica_partitions": 0,
+            "offline_partitions": 0,
+        },
+        {
+            "id": "ksre:fact/broker",
+            "target": {"cluster": "prod", "namespace": "kafka", "kind": "Pod", "name": "broker-0"},
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-broker-health"},
+            "observed_at": "2026-11-29T22:25:00Z",
+            "max_age_seconds": 600,
+            "decommissioned": True,
+        },
+    ]
+    target = {"cluster": "prod", "namespace": "kafka", "kind": "Pod", "name": "broker-0"}
+    eval_time = "2026-11-29T22:30:00Z"
+
+    # 1. Bare boolean approved_by_human=True rejected
+    res1 = evaluate_action_preconditions(
+        actions_doc=actions_doc,
+        action_id="ksre:action/delete-broker-pvc",
+        observed_facts=facts,
+        now=eval_time,
+        target=target,
+        ownership_cleared=True,
         approved_by_human=True,
     )
-    assert result_approved.status == "ready_for_execution"
-    assert result_approved.grants_write_authority is False
+    assert res1.status == "requires_approval"
+
+    # 2. Bare boolean approval=True rejected
+    res2 = evaluate_action_preconditions(
+        actions_doc=actions_doc,
+        action_id="ksre:action/delete-broker-pvc",
+        observed_facts=facts,
+        now=eval_time,
+        target=target,
+        ownership_cleared=True,
+        approval=True,
+    )
+    assert res2.status == "requires_approval"
+
+    verified = res1.verified_preconditions
+
+    # 3. Mismatched target in BoundApproval
+    bad_target_approval = BoundApproval(
+        target={"cluster": "prod", "namespace": "kafka", "kind": "Pod", "name": "broker-99"},
+        plan_revision="rev-1",
+        preconditions=verified,
+        expires_at="2026-11-29T23:00:00Z",
+    )
+    res3 = evaluate_action_preconditions(
+        actions_doc=actions_doc,
+        action_id="ksre:action/delete-broker-pvc",
+        observed_facts=facts,
+        now=eval_time,
+        target=target,
+        ownership_cleared=True,
+        approval=bad_target_approval,
+    )
+    assert res3.status == "requires_approval"
+
+    # 4. Mismatched plan_revision
+    bad_rev_approval = BoundApproval(
+        target=target,
+        plan_revision="rev-999",
+        preconditions=verified,
+        expires_at="2026-11-29T23:00:00Z",
+    )
+    res4 = evaluate_action_preconditions(
+        actions_doc=actions_doc,
+        action_id="ksre:action/delete-broker-pvc",
+        observed_facts=facts,
+        now=eval_time,
+        target=target,
+        ownership_cleared=True,
+        approval=bad_rev_approval,
+        plan_revision="rev-1",
+    )
+    assert res4.status == "requires_approval"
+
+    # 5. Mismatched preconditions
+    bad_precond_approval = BoundApproval(
+        target=target,
+        plan_revision="rev-1",
+        preconditions=["unrelated precondition"],
+        expires_at="2026-11-29T23:00:00Z",
+    )
+    res5 = evaluate_action_preconditions(
+        actions_doc=actions_doc,
+        action_id="ksre:action/delete-broker-pvc",
+        observed_facts=facts,
+        now=eval_time,
+        target=target,
+        ownership_cleared=True,
+        approval=bad_precond_approval,
+    )
+    assert res5.status == "requires_approval"
+
+    # 6. Expired approval
+    expired_approval = BoundApproval(
+        target=target,
+        plan_revision="rev-1",
+        preconditions=verified,
+        expires_at="2026-11-29T21:00:00Z",  # in the past
+    )
+    res6 = evaluate_action_preconditions(
+        actions_doc=actions_doc,
+        action_id="ksre:action/delete-broker-pvc",
+        observed_facts=facts,
+        now=eval_time,
+        target=target,
+        ownership_cleared=True,
+        approval=expired_approval,
+    )
+    assert res6.status == "requires_approval"
+
+
+def test_positive_path_with_valid_bound_approval_ready(actions_doc):
+    """Positive path with fresh target-bound passing predicates + explicit cleared ownership
+
+    + valid non-expired bound approval works and keeps grants_write_authority=False.
+    """
+    facts = [
+        {
+            "id": "ksre:fact/storage",
+            "target": {"cluster": "prod", "namespace": "kafka", "kind": "Pod", "name": "broker-0"},
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-storage-status"},
+            "observed_at": "2026-11-29T22:25:00Z",
+            "max_age_seconds": 600,
+        },
+        {
+            "id": "ksre:fact/isr",
+            "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "kafka-cluster"},
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-isr-status"},
+            "observed_at": "2026-11-29T22:25:00Z",
+            "max_age_seconds": 600,
+            "urp_count": 0,
+            "min_replication_factor": 3,
+            "single_replica_partitions": 0,
+            "offline_partitions": 0,
+        },
+        {
+            "id": "ksre:fact/broker",
+            "target": {"cluster": "prod", "namespace": "kafka", "kind": "Pod", "name": "broker-0"},
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-broker-health"},
+            "observed_at": "2026-11-29T22:25:00Z",
+            "max_age_seconds": 600,
+            "decommissioned": True,
+        },
+    ]
+    target = {"cluster": "prod", "namespace": "kafka", "kind": "Pod", "name": "broker-0"}
+    eval_time = "2026-11-29T22:30:00Z"
+
+    # First evaluate without approval to inspect verified_preconditions
+    pre_res = evaluate_action_preconditions(
+        actions_doc=actions_doc,
+        action_id="ksre:action/delete-broker-pvc",
+        observed_facts=facts,
+        now=eval_time,
+        target=target,
+        ownership_cleared=True,
+    )
+    assert pre_res.status == "requires_approval"
+    assert len(pre_res.verified_preconditions) >= 2
+
+    # Provide valid bound approval
+    valid_approval = BoundApproval(
+        target=target,
+        plan_revision="rev-1",
+        preconditions=pre_res.verified_preconditions,
+        expires_at="2026-11-29T23:00:00Z",
+        approved_by="sre-commander",
+    )
+    result = evaluate_action_preconditions(
+        actions_doc=actions_doc,
+        action_id="ksre:action/delete-broker-pvc",
+        observed_facts=facts,
+        now=eval_time,
+        target=target,
+        ownership_cleared=True,
+        approval=valid_approval,
+    )
+    assert result.status == "ready_for_execution"
+    assert result.grants_write_authority is False
+
+
+def test_positive_path_lossless_action_ready_without_approval(actions_doc):
+    """Positive path for lossless action (restart-broker) with all passing predicates."""
+    facts = [
+        {
+            "id": "ksre:fact/broker-health",
+            "target": {"cluster": "prod", "namespace": "kafka", "kind": "Pod", "name": "broker-0"},
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-broker-health"},
+            "observed_at": "2026-11-29T22:25:00Z",
+            "max_age_seconds": 600,
+            "phase": "Running",
+            "containers_ready": True,
+            "other_brokers_restarting": False,
+            "cluster_brokers_healthy": True,
+        },
+        {
+            "id": "ksre:fact/isr-status",
+            "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "kafka-cluster"},
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-isr-status"},
+            "observed_at": "2026-11-29T22:25:00Z",
+            "max_age_seconds": 600,
+            "urp_count": 0,
+        },
+    ]
+    target = {"cluster": "prod", "namespace": "kafka", "kind": "Pod", "name": "broker-0"}
+    result = evaluate_action_preconditions(
+        actions_doc=actions_doc,
+        action_id="ksre:action/restart-broker",
+        observed_facts=facts,
+        now="2026-11-29T22:30:00Z",
+        target=target,
+        ownership_cleared=True,
+    )
+    assert result.status == "ready_for_execution"
+    assert result.grants_write_authority is False
+    assert len(result.verified_preconditions) == 3
+
+
+def test_duplicate_action_id_raises_value_error():
+    bad_doc = {
+        "version": "0.2.0",
+        "namespace": "ksre",
+        "actions": [
+            {"id": "ksre:action/restart-broker", "action_class": "ksre:action-class/write"},
+            {"id": "ksre:action/restart-broker", "action_class": "ksre:action-class/destructive"},
+        ],
+    }
+    with pytest.raises(ValueError, match="Duplicate action id"):
+        evaluate_action_preconditions(
+            actions_doc=bad_doc,
+            action_id="ksre:action/restart-broker",
+            observed_facts=[],
+            now="2026-11-29T22:30:00Z",
+        )
 
 
 def test_action_blocked_by_ownership(actions_doc):
@@ -119,4 +539,3 @@ def test_evaluate_action_with_bundled_model():
     assert result.action_id == "ksre:action/restart-broker"
     assert result.status == "preconditions_unmet"
     assert "ksre:collector/inspect-broker-health" in result.required_collectors
-

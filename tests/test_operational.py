@@ -374,3 +374,98 @@ def test_causal_graph_cycle_rejected(tmp_path):
     f.write_text(yaml.safe_dump(bad), encoding="utf-8")
     res = validate.run(DEFINITIONS, None, tmp_path)
     assert any("cycle detected in causal graph" in str(p) for p in res.problems)
+
+
+def test_standalone_actions_unknown_collector_exits_2(tmp_path, capsys):
+    bad = {
+        "version": "0.2.0",
+        "namespace": "ksre",
+        "actions": [
+            {
+                "id": "ksre:action/test-action",
+                "label": "Test Action",
+                "description": "Desc.",
+                "action_class": "ksre:action-class/read",
+                "blast_radius": "broker",
+                "reversibility": "lossless_rollback",
+                "requires_human_approval": False,
+                "preconditions": ["Check precondition."],
+                "required_collectors": ["ksre:collector/non-existent-collector"],
+            }
+        ],
+    }
+    act_file = tmp_path / "actions.yaml"
+    act_file.write_text(yaml.safe_dump(bad), encoding="utf-8")
+    code = cli.main(["validate", "--definitions", str(DEFINITIONS), "--operational", str(act_file)])
+    out = capsys.readouterr().out
+    assert code == 2
+    assert "unknown required_collector 'ksre:collector/non-existent-collector'" in out
+
+
+def test_standalone_causal_unknown_action_exits_2(tmp_path, capsys):
+    bad = {
+        "version": "0.2.0",
+        "namespace": "ksre",
+        "symptoms": [{"id": "ksre:symptom/sym", "label": "S", "description": "D"}],
+        "intermediate_states": [{"id": "ksre:state/st", "label": "ST", "description": "D"}],
+        "root_causes": [{"id": "ksre:root-cause/rc", "label": "R", "description": "D"}],
+        "edges": [
+            {
+                "from": "ksre:root-cause/rc",
+                "to": "ksre:state/st",
+                "condition": "C1",
+                "verification_collector": "ksre:collector/inspect-broker-health",
+                "prohibited_premature_actions": ["ksre:action/non-existent-action"],
+            },
+            {
+                "from": "ksre:state/st",
+                "to": "ksre:symptom/sym",
+                "condition": "C2",
+                "verification_collector": "ksre:collector/inspect-broker-health",
+            },
+        ],
+    }
+    causal_file = tmp_path / "causal.yaml"
+    causal_file.write_text(yaml.safe_dump(bad), encoding="utf-8")
+    code = cli.main(["validate", "--definitions", str(DEFINITIONS), "--operational", str(causal_file)])
+    out = capsys.readouterr().out
+    assert code == 2
+    assert "unknown prohibited_premature_action 'ksre:action/non-existent-action'" in out
+
+
+def test_bundle_with_duplicate_action_ids_exits_2(tmp_path, capsys):
+    bad = {
+        "version": "0.2.0",
+        "namespace": "ksre",
+        "actions": [
+            {
+                "id": "ksre:action/restart-broker",
+                "label": "Restart Broker",
+                "description": "Desc.",
+                "action_class": "ksre:action-class/write",
+                "blast_radius": "broker",
+                "reversibility": "lossless_rollback",
+                "requires_human_approval": False,
+                "preconditions": ["Broker is healthy."],
+                "required_collectors": ["ksre:collector/inspect-broker-health"],
+            },
+            {
+                "id": "ksre:action/restart-broker",
+                "label": "Duplicate Restart Broker",
+                "description": "Desc.",
+                "action_class": "ksre:action-class/write",
+                "blast_radius": "broker",
+                "reversibility": "lossless_rollback",
+                "requires_human_approval": False,
+                "preconditions": ["Broker is healthy."],
+                "required_collectors": ["ksre:collector/inspect-broker-health"],
+            },
+        ],
+    }
+    act_file = tmp_path / "actions.yaml"
+    act_file.write_text(yaml.safe_dump(bad), encoding="utf-8")
+    code = cli.main(["validate", "--definitions", str(DEFINITIONS), "--operational", str(act_file)])
+    out = capsys.readouterr().out
+    assert code == 2
+    assert "duplicate action id 'ksre:action/restart-broker'" in out
+
