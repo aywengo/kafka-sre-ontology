@@ -20,6 +20,8 @@ class ActionTarget:
     kind: str
     name: str
     broker_id: str | int | None = None
+    kafka_cluster: str | None = None
+    pvc_broker_binding: str | None = None
 
 
 @dataclass(frozen=True)
@@ -88,7 +90,18 @@ def _target_to_dict(t: Any) -> dict[str, Any]:
     if isinstance(t, dict):
         return t
     d: dict[str, Any] = {}
-    for attr in ("cluster", "namespace", "kind", "name", "broker_id", "action", "api_group", "verb"):
+    for attr in (
+        "cluster",
+        "namespace",
+        "kind",
+        "name",
+        "broker_id",
+        "kafka_cluster",
+        "pvc_broker_binding",
+        "action",
+        "api_group",
+        "verb",
+    ):
         val = getattr(t, attr, None)
         if val is not None:
             d[attr] = val
@@ -104,9 +117,23 @@ def _normalize_target(t: Any) -> ActionTarget | None:
     kind = str(d.get("kind") or "").strip()
     name = str(d.get("name") or "").strip()
     broker_id = d.get("broker_id")
+    kafka_cluster = d.get("kafka_cluster")
+    if kafka_cluster is not None:
+        kafka_cluster = str(kafka_cluster).strip() or None
+    pvc_broker_binding = d.get("pvc_broker_binding")
+    if pvc_broker_binding is not None:
+        pvc_broker_binding = str(pvc_broker_binding).strip() or None
     if not (cluster and namespace and kind and name):
         return None
-    return ActionTarget(cluster=cluster, namespace=namespace, kind=kind, name=name, broker_id=broker_id)
+    return ActionTarget(
+        cluster=cluster,
+        namespace=namespace,
+        kind=kind,
+        name=name,
+        broker_id=broker_id,
+        kafka_cluster=kafka_cluster,
+        pvc_broker_binding=pvc_broker_binding,
+    )
 
 
 def load_actions_doc() -> dict[str, Any]:
@@ -176,6 +203,30 @@ def _validate_bound_approval(
         exp_val = getattr(expected_target, key)
         if not val or val != exp_val:
             return False, f"Approval target mismatch on {key}: expected {exp_val!r}, got {val!r}", "approval_mismatch"
+
+    # Action-specific target binding: broker_id and kafka_cluster
+    if expected_action_id == "ksre:action/delete-broker-pvc":
+        exp_bid = getattr(expected_target, "broker_id", None)
+        app_bid = app_target.get("broker_id")
+        if exp_bid is None or app_bid is None or str(app_bid) != str(exp_bid):
+            return False, f"Approval target mismatch on broker_id: expected {exp_bid!r}, got {app_bid!r}", "approval_mismatch"
+
+        exp_kc = getattr(expected_target, "kafka_cluster", None)
+        app_kc = app_target.get("kafka_cluster")
+        if not exp_kc or not app_kc or str(app_kc).strip() != str(exp_kc).strip():
+            return False, f"Approval target mismatch on kafka_cluster: expected {exp_kc!r}, got {app_kc!r}", "approval_mismatch"
+    else:
+        exp_bid = getattr(expected_target, "broker_id", None)
+        if exp_bid is not None:
+            app_bid = app_target.get("broker_id")
+            if app_bid is None or str(app_bid) != str(exp_bid):
+                return False, f"Approval target mismatch on broker_id: expected {exp_bid!r}, got {app_bid!r}", "approval_mismatch"
+
+        exp_kc = getattr(expected_target, "kafka_cluster", None)
+        if exp_kc is not None:
+            app_kc = app_target.get("kafka_cluster")
+            if not app_kc or str(app_kc).strip() != str(exp_kc).strip():
+                return False, f"Approval target mismatch on kafka_cluster: expected {exp_kc!r}, got {app_kc!r}", "approval_mismatch"
 
     # 3. Plan revision check: mandatory non-empty string, exact match
     if not expected_plan_revision or not str(expected_plan_revision).strip():
@@ -260,6 +311,30 @@ def _validate_ownership(
         exp_val = getattr(target, k)
         if not val or val != exp_val:
             return "pending", f"Ownership clearance target mismatch on {k}: expected {exp_val!r}, got {val!r}."
+
+    # Action-specific target binding: broker_id and kafka_cluster
+    if action_id == "ksre:action/delete-broker-pvc":
+        exp_bid = getattr(target, "broker_id", None)
+        own_bid = t_dict.get("broker_id")
+        if exp_bid is None or own_bid is None or str(own_bid) != str(exp_bid):
+            return "pending", f"Ownership clearance target mismatch on broker_id: expected {exp_bid!r}, got {own_bid!r}."
+
+        exp_kc = getattr(target, "kafka_cluster", None)
+        own_kc = t_dict.get("kafka_cluster")
+        if not exp_kc or not own_kc or str(own_kc).strip() != str(exp_kc).strip():
+            return "pending", f"Ownership clearance target mismatch on kafka_cluster: expected {exp_kc!r}, got {own_kc!r}."
+    else:
+        exp_bid = getattr(target, "broker_id", None)
+        if exp_bid is not None:
+            own_bid = t_dict.get("broker_id")
+            if own_bid is None or str(own_bid) != str(exp_bid):
+                return "pending", f"Ownership clearance target mismatch on broker_id: expected {exp_bid!r}, got {own_bid!r}."
+
+        exp_kc = getattr(target, "kafka_cluster", None)
+        if exp_kc is not None:
+            own_kc = t_dict.get("kafka_cluster")
+            if not own_kc or str(own_kc).strip() != str(exp_kc).strip():
+                return "pending", f"Ownership clearance target mismatch on kafka_cluster: expected {exp_kc!r}, got {own_kc!r}."
 
     if not plan_revision or not str(plan_revision).strip():
         return "pending", "Plan revision omitted from evaluation call; mandatory for ownership binding."
@@ -391,17 +466,32 @@ def evaluate_action_preconditions(
                 # Different cluster or missing cluster: REJECT
                 continue
 
-            fact_kind = fact_t.get("kind")
-            fact_name = fact_t.get("name")
-            fact_ns = fact_t.get("namespace")
+            fact_ns = str(fact_t.get("namespace") or fact.get("namespace") or "").strip()
+            if not fact_ns or fact_ns != norm_target.namespace:
+                # Different namespace or missing namespace: REJECT
+                continue
 
-            if fact_kind in ("Kafka", "Cluster", "KafkaCluster") or not fact_name:
-                observed_collectors.add(col_id)
-                fresh_facts.append(fact)
-            else:
-                if fact_ns and str(fact_ns).strip() == norm_target.namespace:
-                    observed_collectors.add(col_id)
-                    fresh_facts.append(fact)
+            fact_kind = fact_t.get("kind")
+            fact_name = str(fact_t.get("name") or "").strip()
+            fact_kc = str(
+                fact.get("kafka_cluster")
+                or fact_t.get("kafka_cluster")
+                or (fact_name if fact_kind in ("Kafka", "KafkaCluster") else "")
+                or ""
+            ).strip()
+
+            if norm_target.kafka_cluster:
+                if fact_kind in ("Kafka", "KafkaCluster") or col_id in (
+                    "ksre:collector/inspect-isr-status",
+                    "ksre:collector/inspect-storage-status",
+                ):
+                    if not fact_kc or fact_kc != norm_target.kafka_cluster:
+                        continue
+                elif fact_kc and fact_kc != norm_target.kafka_cluster:
+                    continue
+
+            observed_collectors.add(col_id)
+            fresh_facts.append(fact)
         else:
             # When target is not supplied, facts are registered for collector presence check
             observed_collectors.add(col_id)
@@ -542,8 +632,11 @@ def _eval_restart_broker(
     unverified: list[str],
 ) -> None:
     # 1. UnderReplicatedPartitions (URP) == 0 across cluster
+    # Strict collector binding: ksre:collector/inspect-isr-status
     urp_values: set[int] = set()
     for f in facts:
+        if f.get("evidence_ref", {}).get("collector_id") != "ksre:collector/inspect-isr-status":
+            continue
         for k in ("urp_count", "under_replicated_partitions"):
             val = f.get(k)
             if val is not None and not isinstance(val, bool) and isinstance(val, (int, float)):
@@ -561,14 +654,19 @@ def _eval_restart_broker(
         unverified.append("UnderReplicatedPartitions metric is unverified (telemetry missing typed URP count).")
 
     # 2. No other broker in the cluster is restarting or in a degraded state
+    # Strict collector binding: ksre:collector/inspect-broker-health
     target_name = target.name
     other_restarting_values: set[bool] = set()
     other_degraded_values: set[bool] = set()
     cluster_healthy_values: set[bool] = set()
 
     for f in facts:
+        if f.get("evidence_ref", {}).get("collector_id") != "ksre:collector/inspect-broker-health":
+            continue
+
         f_target = f.get("target", {})
         f_name = f_target.get("name")
+        f_kind = f_target.get("kind")
 
         for k in ("other_brokers_restarting", "other_broker_restarting"):
             if k in f and isinstance(f[k], bool):
@@ -581,31 +679,49 @@ def _eval_restart_broker(
             elif rb == [target_name] or not rb:
                 other_restarting_values.add(False)
 
-        if "cluster_brokers_healthy" in f and isinstance(f["cluster_brokers_healthy"], bool):
-            cluster_healthy_values.add(f["cluster_brokers_healthy"])
+        for k in ("cluster_brokers_healthy", "cluster_healthy", "all_brokers_healthy", "healthy_peers"):
+            if k in f and isinstance(f[k], bool):
+                cluster_healthy_values.add(f[k])
 
-        # Peer broker pod telemetry
-        if f_name and f_name != target_name and f_target.get("kind") == "Pod":
+        # Peer broker pod telemetry (ONLY peer pods within same namespace/cluster, never target pod)
+        if f_name and f_name != target_name and f_kind == "Pod":
             if f.get("restarting") is True or f.get("phase") in ("CrashLoopBackOff", "Pending", "Terminating"):
                 other_restarting_values.add(True)
             if f.get("degraded") is True or f.get("ready") is False or f.get("containers_ready") is False:
                 other_degraded_values.add(True)
 
+    # Order-independent contradiction evaluation
+    peer_contradictions = []
     if len(other_restarting_values) > 1:
-        unverified.append(f"Contradictory observations for peer broker restarting status: {sorted(other_restarting_values)}")
+        peer_contradictions.append(f"peer broker restarting status: {sorted(other_restarting_values)}")
+    if len(other_degraded_values) > 1:
+        peer_contradictions.append(f"peer broker degraded status: {sorted(other_degraded_values)}")
+    if len(cluster_healthy_values) > 1:
+        peer_contradictions.append(f"cluster broker health: {sorted(cluster_healthy_values)}")
+
+    if peer_contradictions:
+        unverified.append(f"Contradictory observations for {'; '.join(peer_contradictions)}")
     elif True in other_restarting_values:
         failed.append("Another broker in the cluster is restarting.")
     elif True in other_degraded_values:
         failed.append("Another broker in the cluster is in a degraded state.")
-    elif (False in other_restarting_values and True in cluster_healthy_values) or (cluster_healthy_values == {True}):
-        verified.append("No other broker in the cluster is restarting or in a degraded state.")
+    elif cluster_healthy_values == {False}:
+        failed.append("Cluster brokers are reported as unhealthy.")
+    elif (cluster_healthy_values == {True} or (False in other_restarting_values and not cluster_healthy_values)):
+        if not other_restarting_values.intersection({True}) and not other_degraded_values.intersection({True}):
+            verified.append("No other broker in the cluster is restarting or in a degraded state.")
+        else:
+            unverified.append("No other broker restarting/degraded check is unverified (telemetry missing explicit peer broker status).")
     else:
         unverified.append("No other broker restarting/degraded check is unverified (telemetry missing explicit peer broker status).")
 
     # 3. Target broker pod is in Running phase with all containers ready
+    # Strict collector binding: ksre:collector/inspect-broker-health, target pod ONLY
     target_facts = [
         f for f in facts
-        if f.get("target", {}).get("name") == target_name and f.get("target", {}).get("kind") == "Pod"
+        if f.get("evidence_ref", {}).get("collector_id") == "ksre:collector/inspect-broker-health"
+        and f.get("target", {}).get("name") == target_name
+        and f.get("target", {}).get("kind") == "Pod"
     ]
     if not target_facts:
         unverified.append("Broker pod Running and containers ready check is unverified (target pod telemetry missing).")
@@ -651,16 +767,55 @@ def _eval_delete_broker_pvc(
     failed: list[str],
     unverified: list[str],
 ) -> None:
-    # Resolve target broker id
+    # 0. Validate PVC -> broker -> Kafka CR target binding requirements
     target_broker_id = target.broker_id
     if target_broker_id is None and target.name:
         m = re.search(r"-(\d+)$", target.name)
         if m:
             target_broker_id = int(m.group(1))
 
+    binding_missing = False
+    if target.kafka_cluster is None or not str(target.kafka_cluster).strip():
+        unverified.append("Action delete-broker-pvc requires target with explicit non-empty kafka_cluster.")
+        binding_missing = True
+    if target_broker_id is None:
+        unverified.append("Action delete-broker-pvc requires target with explicit non-null broker_id.")
+        binding_missing = True
+
+    # Validate confirmed PVC-to-broker binding via inspect-storage-status observation
+    confirmed_pvc_binding = False
+    if not binding_missing:
+        for f in facts:
+            if f.get("evidence_ref", {}).get("collector_id") != "ksre:collector/inspect-storage-status":
+                continue
+            f_t = f.get("target", {})
+            if f_t.get("kind") != "PersistentVolumeClaim" or f_t.get("name") != target.name:
+                continue
+
+            f_bid = f.get("broker_id")
+            if f_bid is None:
+                f_bid = f.get("target_broker_id")
+            if f_bid is None:
+                f_bid = f_t.get("broker_id")
+            if f_bid is None and target.pvc_broker_binding:
+                if str(target_broker_id) in str(target.pvc_broker_binding):
+                    f_bid = target_broker_id
+
+            if f_bid is not None and target_broker_id is not None and str(f_bid) == str(target_broker_id):
+                confirmed_pvc_binding = True
+                break
+
+    if not confirmed_pvc_binding and not binding_missing:
+        unverified.append(
+            f"PVC to broker binding unconfirmed: missing inspect-storage-status evidence binding PVC {target.name} to broker {target_broker_id}."
+        )
+
     # 1. UnderReplicatedPartitions across cluster == 0
+    # Strict collector binding: ksre:collector/inspect-isr-status
     urp_values: set[int] = set()
     for f in facts:
+        if f.get("evidence_ref", {}).get("collector_id") != "ksre:collector/inspect-isr-status":
+            continue
         for k in ("urp_count", "under_replicated_partitions"):
             val = f.get(k)
             if val is not None and not isinstance(val, bool) and isinstance(val, (int, float)):
@@ -679,115 +834,191 @@ def _eval_delete_broker_pvc(
         unverified.append("UnderReplicatedPartitions count is unverified.")
 
     # 2. Per-partition survivor evidence
-    partition_facts = [
-        f for f in facts
-        if f.get("complete_partition_inventory") is True
-    ]
-
-    if not partition_facts:
-        unverified.append(
-            "Per-partition survivor inventory is unverified (telemetry missing complete_partition_inventory: True, target_broker_id, healthy_surviving_brokers, and per-partition replica/isr records)."
-        )
-        unverified.append(
-            "Zero partitions on target broker without surviving in-sync replica check is unverified."
-        )
+    # Strict collector binding: ksre:collector/inspect-isr-status
+    if not confirmed_pvc_binding or target_broker_id is None:
+        unverified.append("Per-partition survivor inventory is unverified (unresolved PVC-to-broker binding).")
+        unverified.append("Zero partitions on target broker without surviving in-sync replica check is unverified.")
     else:
-        survivor_checks_passed = True
-        found_target_broker_inventory = False
+        partition_facts = [
+            f for f in facts
+            if f.get("evidence_ref", {}).get("collector_id") == "ksre:collector/inspect-isr-status"
+            and f.get("complete_partition_inventory") is True
+        ]
 
-        for pf in partition_facts:
-            f_broker_id = pf.get("target_broker_id")
-            if target_broker_id is not None and f_broker_id is not None:
-                if str(f_broker_id) != str(target_broker_id):
+        if not partition_facts:
+            unverified.append(
+                "Per-partition survivor inventory is unverified (telemetry missing complete_partition_inventory: True, target_broker_id, healthy_surviving_brokers, and per-partition replica/isr records)."
+            )
+            unverified.append(
+                "Zero partitions on target broker without surviving in-sync replica check is unverified."
+            )
+        else:
+            survivor_checks_passed = True
+            found_target_broker_inventory = False
+
+            for pf in partition_facts:
+                f_broker_id = pf.get("target_broker_id")
+                if f_broker_id is None or str(f_broker_id) != str(target_broker_id):
+                    # Missing or mismatched target_broker_id in partition inventory: cannot verify
                     continue
-            found_target_broker_inventory = True
+                found_target_broker_inventory = True
 
-            surviving_brokers = set(pf.get("healthy_surviving_brokers") or [])
-            if target_broker_id is not None:
-                surviving_brokers.discard(target_broker_id)
-                surviving_brokers.discard(str(target_broker_id))
-                if isinstance(target_broker_id, str) and target_broker_id.isdigit():
-                    surviving_brokers.discard(int(target_broker_id))
-
-            partitions = pf.get("partitions")
-            if partitions is None or not isinstance(partitions, list):
-                unverified.append("Partition inventory 'partitions' field is missing or not a list.")
-                survivor_checks_passed = False
-                continue
-
-            if len(partitions) == 0:
-                if pf.get("hosted_partition_count") == 0:
-                    pass
-                else:
-                    unverified.append("Partitions list is empty but hosted_partition_count is not explicitly 0.")
+                hpc = pf.get("hosted_partition_count")
+                if hpc is None or isinstance(hpc, bool) or not isinstance(hpc, int) or hpc < 0:
+                    unverified.append("Partition inventory missing explicit non-negative integer hosted_partition_count.")
                     survivor_checks_passed = False
                     continue
 
-            for p in partitions:
-                if not isinstance(p, dict):
-                    unverified.append("Invalid partition record in inventory.")
+                partitions = pf.get("partitions")
+                if partitions is None or not isinstance(partitions, list):
+                    unverified.append("Partition inventory 'partitions' field is missing or not a list.")
                     survivor_checks_passed = False
                     continue
 
-                topic = p.get("topic")
-                partition_idx = p.get("partition")
-                replicas = p.get("replicas")
-                isr = p.get("isr")
-                offline = p.get("offline")
-
-                p_desc = f"{topic}-{partition_idx}"
-
-                if offline is None or not isinstance(offline, bool):
-                    unverified.append(f"Partition {p_desc} is missing explicit boolean 'offline' field.")
-                    survivor_checks_passed = False
-                    continue
-                if offline is True:
-                    failed.append(f"Partition {p_desc} on target broker is offline.")
-                    survivor_checks_passed = False
-                    continue
-
-                if not isinstance(replicas, list) or len(replicas) < 2:
-                    failed.append(f"Partition {p_desc} has replication_factor < 2 ({replicas}); PVC deletion causes permanent data loss.")
-                    survivor_checks_passed = False
-                    continue
-
-                if not isinstance(isr, list):
-                    unverified.append(f"Partition {p_desc} is missing typed 'isr' list.")
-                    survivor_checks_passed = False
-                    continue
-
-                surviving_isr = [
-                    b for b in isr
-                    if (b in surviving_brokers or str(b) in [str(sb) for sb in surviving_brokers])
-                    and (target_broker_id is None or str(b) != str(target_broker_id))
-                ]
-                if not surviving_isr:
-                    failed.append(
-                        f"Partition {p_desc} has no surviving in-sync replica on healthy surviving brokers (isr={isr}, surviving_brokers={list(surviving_brokers)})."
+                if len(partitions) != hpc:
+                    unverified.append(
+                        f"Partition inventory count mismatch: declared hosted_partition_count is {hpc}, but found {len(partitions)} partition(s)."
                     )
                     survivor_checks_passed = False
                     continue
 
-        if not found_target_broker_inventory:
-            unverified.append(f"Partition inventory for target broker {target_broker_id} is missing.")
-        elif survivor_checks_passed and urp_zero:
-            verified.append("All partition replicas hosted on target broker have in-sync copies on remaining healthy brokers (URP == 0 and min_replication_factor >= 2).")
-            verified.append("Zero partitions on the target broker are without a surviving in-sync replica elsewhere (zero single-replica or offline partitions).")
+                surviving_brokers = set(pf.get("healthy_surviving_brokers") or [])
+                surviving_brokers.discard(target_broker_id)
+                surviving_brokers.discard(str(target_broker_id))
+                if isinstance(target_broker_id, str) and target_broker_id.isdigit():
+                    surviving_brokers.discard(int(target_broker_id))
+                surviving_brokers_str = {str(b) for b in surviving_brokers}
+
+                seen_partitions: set[tuple[str, int]] = set()
+
+                for p in partitions:
+                    if not isinstance(p, dict):
+                        unverified.append("Invalid partition record in inventory.")
+                        survivor_checks_passed = False
+                        continue
+
+                    topic = p.get("topic")
+                    partition_idx = p.get("partition")
+                    if not topic or partition_idx is None or isinstance(partition_idx, bool) or not isinstance(partition_idx, int):
+                        unverified.append("Partition record missing or invalid topic or partition index.")
+                        survivor_checks_passed = False
+                        continue
+
+                    pkey = (str(topic), partition_idx)
+                    if pkey in seen_partitions:
+                        unverified.append(f"Duplicate partition entry {pkey} in inventory.")
+                        survivor_checks_passed = False
+                        continue
+                    seen_partitions.add(pkey)
+
+                    p_desc = f"{topic}-{partition_idx}"
+                    replicas = p.get("replicas")
+                    isr = p.get("isr")
+                    offline = p.get("offline")
+
+                    if not isinstance(replicas, list) or not isinstance(isr, list):
+                        unverified.append(f"Partition {p_desc} is missing typed replicas or isr list.")
+                        survivor_checks_passed = False
+                        continue
+
+                    # target_broker_id must be in replicas
+                    if not any(str(r) == str(target_broker_id) for r in replicas):
+                        unverified.append(f"Partition {p_desc} does not include target broker {target_broker_id} in replicas ({replicas}).")
+                        survivor_checks_passed = False
+                        continue
+
+                    # ISR members must be a subset of replicas
+                    replicas_str = {str(r) for r in replicas}
+                    isr_str = {str(i) for i in isr}
+                    if not isr_str.issubset(replicas_str):
+                        unverified.append(
+                            f"Partition {p_desc} inventory inconsistent: ISR member(s) {sorted(isr_str - replicas_str)} not in replicas ({replicas})."
+                        )
+                        survivor_checks_passed = False
+                        continue
+
+                    if offline is None or not isinstance(offline, bool):
+                        unverified.append(f"Partition {p_desc} is missing explicit boolean 'offline' field.")
+                        survivor_checks_passed = False
+                        continue
+                    if offline is True:
+                        failed.append(f"Partition {p_desc} on target broker is offline.")
+                        survivor_checks_passed = False
+                        continue
+
+                    if len(replicas) < 2:
+                        failed.append(f"Partition {p_desc} has replication_factor < 2 ({replicas}); PVC deletion causes permanent data loss.")
+                        survivor_checks_passed = False
+                        continue
+
+                    surviving_isr = [
+                        b for b in isr_str
+                        if b in surviving_brokers_str and b in replicas_str and b != str(target_broker_id)
+                    ]
+                    if not surviving_isr:
+                        failed.append(
+                            f"Partition {p_desc} has no surviving in-sync replica on healthy surviving brokers (replicas={replicas}, isr={isr}, healthy_surviving_brokers={list(surviving_brokers)})."
+                        )
+                        survivor_checks_passed = False
+                        continue
+
+            if not found_target_broker_inventory:
+                unverified.append(f"Partition inventory for target broker {target_broker_id} is missing.")
+            elif survivor_checks_passed and urp_zero:
+                verified.append("All partition replicas hosted on target broker have in-sync copies on remaining healthy brokers (URP == 0 and min_replication_factor >= 2).")
+                verified.append("Zero partitions on the target broker are without a surviving in-sync replica elsewhere (zero single-replica or offline partitions).")
 
     # 3. Decommissioned check
-    decom_values: set[bool] = set()
-    for f in facts:
-        if "decommissioned" in f and isinstance(f["decommissioned"], bool):
-            decom_values.add(f["decommissioned"])
-
-    if len(decom_values) > 1:
-        unverified.append(f"Contradictory observations for broker decommissioned status: {sorted(decom_values)}")
-    elif True in decom_values:
-        verified.append("Target broker has been decommissioned or replaced in Strimzi KafkaNodePool specification.")
-    elif False in decom_values:
-        failed.append("Target broker has not been decommissioned or replaced in Strimzi KafkaNodePool specification.")
+    # Strict collector binding: ksre:collector/inspect-broker-health
+    # Strict target broker binding: pod or broker observation MUST match target broker 0, never broker 9!
+    if not confirmed_pvc_binding or target_broker_id is None:
+        unverified.append("Broker decommissioned or replaced check unverified (unresolved PVC-to-broker binding).")
     else:
-        unverified.append("Broker decommissioned or replaced check unverified (telemetry missing typed decommissioned boolean).")
+        decom_values: set[bool] = set()
+        for f in facts:
+            col = f.get("evidence_ref", {}).get("collector_id")
+            if col != "ksre:collector/inspect-broker-health":
+                continue
+
+            f_t = f.get("target", {})
+            f_name = f_t.get("name", "")
+            f_bid = f.get("broker_id")
+            if f_bid is None:
+                f_bid = f.get("target_broker_id")
+            if f_bid is None:
+                f_bid = f_t.get("broker_id")
+
+            # Check if observation belongs to target broker or a peer broker
+            is_target_broker = False
+            is_peer_broker = False
+
+            if f_bid is not None:
+                if str(f_bid) == str(target_broker_id):
+                    is_target_broker = True
+                else:
+                    is_peer_broker = True
+            elif f_name:
+                m = re.search(r"-(\d+)$", f_name)
+                if m:
+                    if int(m.group(1)) == int(target_broker_id):
+                        is_target_broker = True
+                    else:
+                        is_peer_broker = True
+                elif f_name == f"broker-{target_broker_id}":
+                    is_target_broker = True
+
+            if is_target_broker and not is_peer_broker:
+                if "decommissioned" in f and isinstance(f["decommissioned"], bool):
+                    decom_values.add(f["decommissioned"])
+
+        if len(decom_values) > 1:
+            unverified.append(f"Contradictory observations for broker decommissioned status: {sorted(decom_values)}")
+        elif True in decom_values:
+            verified.append("Target broker has been decommissioned or replaced in Strimzi KafkaNodePool specification.")
+        elif False in decom_values:
+            failed.append("Target broker has not been decommissioned or replaced in Strimzi KafkaNodePool specification.")
+        else:
+            unverified.append(f"Broker decommissioned or replaced check unverified for target broker {target_broker_id} (missing broker decommissioning telemetry).")
 
 
 def _eval_patch_gitops_managed_cr(
