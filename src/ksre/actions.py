@@ -477,9 +477,12 @@ def evaluate_action_preconditions(
             raw_target_kc = fact_t.get("kafka_cluster")
 
             # Check internal consistency between fact top-level and fact.target fields
-            if raw_fact_kc is not None and raw_target_kc is not None:
-                if str(raw_fact_kc).strip() != str(raw_target_kc).strip():
-                    continue
+            # Note: For inspect-storage-status, do NOT drop the record here so that
+            # _eval_delete_broker_pvc can evaluate internal contradictions and poison the binding.
+            if col_id != "ksre:collector/inspect-storage-status":
+                if raw_fact_kc is not None and raw_target_kc is not None:
+                    if str(raw_fact_kc).strip() != str(raw_target_kc).strip():
+                        continue
 
             # For Kafka CR observations (kind == "Kafka" / "KafkaCluster"):
             # If both resource name and kafka_cluster are specified, they MUST match exactly.
@@ -493,9 +496,16 @@ def evaluate_action_preconditions(
                 fact_kc = explicit_kc
 
             if norm_target.kafka_cluster:
-                if fact_kind in ("Kafka", "KafkaCluster") or col_id in (
+                if col_id == "ksre:collector/inspect-storage-status":
+                    # For storage status:
+                    # If this record targets our PVC (PersistentVolumeClaim with matching name),
+                    # do NOT pre-filter by kafka_cluster here! Let _eval_delete_broker_pvc
+                    # collect ALL records for this exact PVC to detect cross-deployment conflicts.
+                    # Records for DIFFERENT PVC names will still be passed through to fresh_facts
+                    # (where _eval_delete_broker_pvc ignores them by pvc_name != target.name).
+                    pass
+                elif fact_kind in ("Kafka", "KafkaCluster") or col_id in (
                     "ksre:collector/inspect-isr-status",
-                    "ksre:collector/inspect-storage-status",
                 ):
                     if not fact_kc or fact_kc != norm_target.kafka_cluster:
                         continue
@@ -812,25 +822,49 @@ def _eval_delete_broker_pvc(
         else:
             observed_bindings: set[tuple[str, str]] = set()
             for f in pvc_storage_facts:
-                f_t = f.get("target", {})
-                # Resolve broker_id explicitly
-                f_bid = f.get("broker_id")
-                if f_bid is None:
-                    f_bid = f.get("target_broker_id")
-                if f_bid is None:
-                    f_bid = f_t.get("broker_id")
+                f_t = f.get("target") if isinstance(f.get("target"), dict) else {}
+                f_facts = f.get("facts") if isinstance(f.get("facts"), dict) else {}
+                f_payload = f.get("payload") if isinstance(f.get("payload"), dict) else {}
 
-                # Resolve kafka_cluster explicitly
-                f_kc = f.get("kafka_cluster")
-                if f_kc is None:
-                    f_kc = f_t.get("kafka_cluster")
+                # 1. Resolve and check broker_id across all locations within this single record
+                bid_locations: list[Any] = []
+                for source in (f, f_t, f_facts, f_payload):
+                    for k in ("broker_id", "target_broker_id"):
+                        if k in source and source[k] is not None:
+                            bid_locations.append(source[k])
+
+                # Check for internal contradiction within this record for broker_id
+                distinct_bids = {str(b).strip() for b in bid_locations}
+                if len(distinct_bids) > 1:
+                    binding_conflict = True
+                    unverified.append(
+                        f"Internal broker_id contradiction in storage record {f.get('id')!r}: {sorted(distinct_bids)}."
+                    )
+                    continue
+                f_bid = next(iter(distinct_bids)) if distinct_bids else None
+
+                # 2. Resolve and check kafka_cluster across all locations within this single record
+                kc_locations: list[Any] = []
+                for source in (f, f_t, f_facts, f_payload):
+                    for k in ("kafka_cluster", "cluster_name"):
+                        if k in source and source[k] is not None:
+                            kc_locations.append(source[k])
+
+                distinct_kcs = {str(k).strip() for k in kc_locations}
+                if len(distinct_kcs) > 1:
+                    binding_conflict = True
+                    unverified.append(
+                        f"Internal kafka_cluster contradiction in storage record {f.get('id')!r}: {sorted(distinct_kcs)}."
+                    )
+                    continue
+                f_kc = next(iter(distinct_kcs)) if distinct_kcs else None
 
                 if f_bid is None or f_kc is None:
                     # Missing explicit broker_id or kafka_cluster
                     binding_conflict = True
                     continue
 
-                observed_bindings.add((str(f_kc).strip(), str(f_bid).strip()))
+                observed_bindings.add((f_kc, f_bid))
 
             if len(observed_bindings) > 1:
                 binding_conflict = True
@@ -1023,16 +1057,33 @@ def _eval_delete_broker_pvc(
             if col != "ksre:collector/inspect-broker-health":
                 continue
 
-            f_t = f.get("target", {})
-            f_bid = f.get("broker_id")
-            if f_bid is None:
-                f_bid = f.get("target_broker_id")
-            if f_bid is None:
-                f_bid = f_t.get("broker_id")
+            f_t = f.get("target") if isinstance(f.get("target"), dict) else {}
+            f_facts = f.get("facts") if isinstance(f.get("facts"), dict) else {}
+            f_payload = f.get("payload") if isinstance(f.get("payload"), dict) else {}
 
-            f_kc = f.get("kafka_cluster")
-            if f_kc is None:
-                f_kc = f_t.get("kafka_cluster")
+            # Check internal consistency for broker_id
+            bid_locs = []
+            for src in (f, f_t, f_facts, f_payload):
+                for k in ("broker_id", "target_broker_id"):
+                    if k in src and src[k] is not None:
+                        bid_locs.append(src[k])
+            distinct_bids = {str(b).strip() for b in bid_locs}
+            if len(distinct_bids) > 1:
+                # Internally contradictory broker_id
+                continue
+            f_bid = next(iter(distinct_bids)) if distinct_bids else None
+
+            # Check internal consistency for kafka_cluster
+            kc_locs = []
+            for src in (f, f_t, f_facts, f_payload):
+                for k in ("kafka_cluster", "cluster_name"):
+                    if k in src and src[k] is not None:
+                        kc_locs.append(src[k])
+            distinct_kcs = {str(k).strip() for k in kc_locs}
+            if len(distinct_kcs) > 1:
+                # Internally contradictory kafka_cluster
+                continue
+            f_kc = next(iter(distinct_kcs)) if distinct_kcs else None
 
             # Must have explicit broker_id and kafka_cluster matching target
             if f_bid is None or f_kc is None:

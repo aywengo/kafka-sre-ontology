@@ -1924,3 +1924,295 @@ def test_omitted_broker_id_on_action_target_leaves_unverified(actions_doc):
     assert any("Action delete-broker-pvc requires target with explicit non-null broker_id" in u for u in res.unverified_checks)
 
 
+def test_conflicting_kafka_deployments_on_same_pvc_both_orders(actions_doc):
+    """Two fresh storage records for exact same PVC and broker 0 naming payments vs analytics leave predicates unverified in both orders."""
+    target = ActionTarget(
+        cluster="prod",
+        namespace="kafka",
+        kind="PersistentVolumeClaim",
+        name="data-broker-0",
+        broker_id=0,
+        kafka_cluster="payments",
+    )
+    storage_payments = {
+        "id": "ksre:fact/storage-payments",
+        "target": {"cluster": "prod", "namespace": "kafka", "kind": "PersistentVolumeClaim", "name": "data-broker-0"},
+        "evidence_ref": {"collector_id": "ksre:collector/inspect-storage-status"},
+        "observed_at": "2026-11-29T22:25:00Z",
+        "max_age_seconds": 600,
+        "broker_id": 0,
+        "kafka_cluster": "payments",
+    }
+    storage_analytics = {
+        "id": "ksre:fact/storage-analytics",
+        "target": {"cluster": "prod", "namespace": "kafka", "kind": "PersistentVolumeClaim", "name": "data-broker-0"},
+        "evidence_ref": {"collector_id": "ksre:collector/inspect-storage-status"},
+        "observed_at": "2026-11-29T22:26:00Z",
+        "max_age_seconds": 600,
+        "broker_id": 0,
+        "kafka_cluster": "analytics",
+    }
+    isr_fact = {
+        "id": "ksre:fact/isr",
+        "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "payments"},
+        "evidence_ref": {"collector_id": "ksre:collector/inspect-isr-status"},
+        "observed_at": "2026-11-29T22:25:00Z",
+        "max_age_seconds": 600,
+        "kafka_cluster": "payments",
+        "urp_count": 0,
+        "complete_partition_inventory": True,
+        "target_broker_id": 0,
+        "hosted_partition_count": 1,
+        "healthy_surviving_brokers": [1, 2],
+        "partitions": [
+            {"topic": "orders", "partition": 0, "replicas": [0, 1], "isr": [0, 1], "offline": False},
+        ],
+    }
+    broker_fact = {
+        "id": "ksre:fact/broker",
+        "target": {"cluster": "prod", "namespace": "kafka", "kind": "Pod", "name": "broker-0"},
+        "evidence_ref": {"collector_id": "ksre:collector/inspect-broker-health"},
+        "observed_at": "2026-11-29T22:25:00Z",
+        "max_age_seconds": 600,
+        "broker_id": 0,
+        "kafka_cluster": "payments",
+        "decommissioned": True,
+    }
+
+    # Order 1: [storage_payments, storage_analytics]
+    res1 = evaluate_action_preconditions(
+        actions_doc=actions_doc,
+        action_id="ksre:action/delete-broker-pvc",
+        observed_facts=[storage_payments, storage_analytics, isr_fact, broker_fact],
+        now="2026-11-29T22:30:00Z",
+        target=target,
+    )
+    # Order 2: [storage_analytics, storage_payments]
+    res2 = evaluate_action_preconditions(
+        actions_doc=actions_doc,
+        action_id="ksre:action/delete-broker-pvc",
+        observed_facts=[storage_analytics, storage_payments, isr_fact, broker_fact],
+        now="2026-11-29T22:30:00Z",
+        target=target,
+    )
+
+    assert res1.status == res2.status == "pending_gateway_verification"
+    assert res1.verified_preconditions == res2.verified_preconditions == []
+    assert any("Conflicting PVC to broker bindings" in u for u in res1.unverified_checks)
+    assert any("Conflicting PVC to broker bindings" in u for u in res2.unverified_checks)
+    assert any("unresolved PVC-to-broker binding" in u for u in res1.unverified_checks)
+    assert any("unresolved PVC-to-broker binding" in u for u in res2.unverified_checks)
+
+
+def test_single_storage_record_with_internal_broker_id_conflict(actions_doc):
+    """Single storage record with internal broker_id conflict (top-level vs target) poisons binding."""
+    target = ActionTarget(
+        cluster="prod",
+        namespace="kafka",
+        kind="PersistentVolumeClaim",
+        name="data-broker-0",
+        broker_id=0,
+        kafka_cluster="payments",
+    )
+    isr_fact = {
+        "id": "ksre:fact/isr",
+        "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "payments"},
+        "evidence_ref": {"collector_id": "ksre:collector/inspect-isr-status"},
+        "observed_at": "2026-11-29T22:25:00Z",
+        "max_age_seconds": 600,
+        "kafka_cluster": "payments",
+        "urp_count": 0,
+        "complete_partition_inventory": True,
+        "target_broker_id": 0,
+        "hosted_partition_count": 1,
+        "healthy_surviving_brokers": [1, 2],
+        "partitions": [
+            {"topic": "orders", "partition": 0, "replicas": [0, 1], "isr": [0, 1], "offline": False},
+        ],
+    }
+    broker_fact = {
+        "id": "ksre:fact/broker",
+        "target": {"cluster": "prod", "namespace": "kafka", "kind": "Pod", "name": "broker-0"},
+        "evidence_ref": {"collector_id": "ksre:collector/inspect-broker-health"},
+        "observed_at": "2026-11-29T22:25:00Z",
+        "max_age_seconds": 600,
+        "broker_id": 0,
+        "kafka_cluster": "payments",
+        "decommissioned": True,
+    }
+
+    # Case A: top-level broker_id=0 vs target.broker_id=9
+    storage_conflict_a = {
+        "id": "ksre:fact/storage-conflict-a",
+        "target": {"cluster": "prod", "namespace": "kafka", "kind": "PersistentVolumeClaim", "name": "data-broker-0", "broker_id": 9},
+        "evidence_ref": {"collector_id": "ksre:collector/inspect-storage-status"},
+        "observed_at": "2026-11-29T22:25:00Z",
+        "max_age_seconds": 600,
+        "broker_id": 0,
+        "kafka_cluster": "payments",
+    }
+    res_a = evaluate_action_preconditions(
+        actions_doc=actions_doc,
+        action_id="ksre:action/delete-broker-pvc",
+        observed_facts=[storage_conflict_a, isr_fact, broker_fact],
+        now="2026-11-29T22:30:00Z",
+        target=target,
+    )
+    assert res_a.status == "pending_gateway_verification"
+    assert res_a.verified_preconditions == []
+    assert any("Internal broker_id contradiction" in u for u in res_a.unverified_checks)
+    assert any("unresolved PVC-to-broker binding" in u for u in res_a.unverified_checks)
+
+    # Case B: top-level broker_id=9 vs target.broker_id=0
+    storage_conflict_b = {
+        "id": "ksre:fact/storage-conflict-b",
+        "target": {"cluster": "prod", "namespace": "kafka", "kind": "PersistentVolumeClaim", "name": "data-broker-0", "broker_id": 0},
+        "evidence_ref": {"collector_id": "ksre:collector/inspect-storage-status"},
+        "observed_at": "2026-11-29T22:25:00Z",
+        "max_age_seconds": 600,
+        "broker_id": 9,
+        "kafka_cluster": "payments",
+    }
+    res_b = evaluate_action_preconditions(
+        actions_doc=actions_doc,
+        action_id="ksre:action/delete-broker-pvc",
+        observed_facts=[storage_conflict_b, isr_fact, broker_fact],
+        now="2026-11-29T22:30:00Z",
+        target=target,
+    )
+    assert res_b.status == "pending_gateway_verification"
+    assert res_b.verified_preconditions == []
+    assert any("Internal broker_id contradiction" in u for u in res_b.unverified_checks)
+    assert any("unresolved PVC-to-broker binding" in u for u in res_b.unverified_checks)
+
+    # Case C: conflicting kafka_cluster at top-level vs target
+    storage_conflict_kc = {
+        "id": "ksre:fact/storage-conflict-kc",
+        "target": {"cluster": "prod", "namespace": "kafka", "kind": "PersistentVolumeClaim", "name": "data-broker-0", "kafka_cluster": "analytics"},
+        "evidence_ref": {"collector_id": "ksre:collector/inspect-storage-status"},
+        "observed_at": "2026-11-29T22:25:00Z",
+        "max_age_seconds": 600,
+        "broker_id": 0,
+        "kafka_cluster": "payments",
+    }
+    res_kc = evaluate_action_preconditions(
+        actions_doc=actions_doc,
+        action_id="ksre:action/delete-broker-pvc",
+        observed_facts=[storage_conflict_kc, isr_fact, broker_fact],
+        now="2026-11-29T22:30:00Z",
+        target=target,
+    )
+    assert res_kc.status == "pending_gateway_verification"
+    assert res_kc.verified_preconditions == []
+    assert any("Internal kafka_cluster contradiction" in u for u in res_kc.unverified_checks)
+    assert any("unresolved PVC-to-broker binding" in u for u in res_kc.unverified_checks)
+
+
+def test_unrelated_pvc_storage_record_does_not_break_positive_case(actions_doc):
+    """Adding a fresh storage record for a different PVC in the same namespace leaves the positive case passing."""
+    target = ActionTarget(
+        cluster="prod",
+        namespace="kafka",
+        kind="PersistentVolumeClaim",
+        name="data-broker-0",
+        broker_id=0,
+        kafka_cluster="payments",
+    )
+    # Valid storage record for target PVC
+    target_pvc_storage = {
+        "id": "ksre:fact/storage-target",
+        "target": {"cluster": "prod", "namespace": "kafka", "kind": "PersistentVolumeClaim", "name": "data-broker-0"},
+        "evidence_ref": {"collector_id": "ksre:collector/inspect-storage-status"},
+        "observed_at": "2026-11-29T22:25:00Z",
+        "max_age_seconds": 600,
+        "broker_id": 0,
+        "kafka_cluster": "payments",
+    }
+    # Unrelated storage record for a different PVC in same namespace
+    unrelated_pvc_storage = {
+        "id": "ksre:fact/storage-unrelated",
+        "target": {"cluster": "prod", "namespace": "kafka", "kind": "PersistentVolumeClaim", "name": "data-analytics-0"},
+        "evidence_ref": {"collector_id": "ksre:collector/inspect-storage-status"},
+        "observed_at": "2026-11-29T22:25:00Z",
+        "max_age_seconds": 600,
+        "broker_id": 0,
+        "kafka_cluster": "analytics",
+    }
+    isr_fact = {
+        "id": "ksre:fact/isr",
+        "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "payments"},
+        "evidence_ref": {"collector_id": "ksre:collector/inspect-isr-status"},
+        "observed_at": "2026-11-29T22:25:00Z",
+        "max_age_seconds": 600,
+        "kafka_cluster": "payments",
+        "urp_count": 0,
+        "complete_partition_inventory": True,
+        "target_broker_id": 0,
+        "hosted_partition_count": 2,
+        "healthy_surviving_brokers": [1, 2],
+        "partitions": [
+            {"topic": "orders", "partition": 0, "replicas": [0, 1, 2], "isr": [0, 1, 2], "offline": False},
+            {"topic": "users", "partition": 0, "replicas": [0, 1], "isr": [0, 1], "offline": False},
+        ],
+    }
+    broker_fact = {
+        "id": "ksre:fact/broker",
+        "target": {"cluster": "prod", "namespace": "kafka", "kind": "Pod", "name": "broker-0"},
+        "evidence_ref": {"collector_id": "ksre:collector/inspect-broker-health"},
+        "observed_at": "2026-11-29T22:25:00Z",
+        "max_age_seconds": 600,
+        "broker_id": 0,
+        "kafka_cluster": "payments",
+        "decommissioned": True,
+    }
+    ownership_cleared = OwnershipClearance(
+        action_id="ksre:action/delete-broker-pvc",
+        target=target,
+        plan_revision="rev-1",
+        verdict="cleared",
+        verified_by_gateway=True,
+    )
+
+    all_facts = [target_pvc_storage, unrelated_pvc_storage, isr_fact, broker_fact]
+
+    # Pre-check without approval
+    res_pre = evaluate_action_preconditions(
+        actions_doc=actions_doc,
+        action_id="ksre:action/delete-broker-pvc",
+        observed_facts=all_facts,
+        now="2026-11-29T22:30:00Z",
+        target=target,
+        ownership=ownership_cleared,
+        plan_revision="rev-1",
+    )
+    assert res_pre.status == "requires_approval"
+    assert len(res_pre.verified_preconditions) >= 2
+    assert "All partition replicas hosted on target broker have in-sync copies on remaining healthy brokers (URP == 0 and min_replication_factor >= 2)." in res_pre.verified_preconditions
+    assert "Zero partitions on the target broker are without a surviving in-sync replica elsewhere (zero single-replica or offline partitions)." in res_pre.verified_preconditions
+    assert "Target broker has been decommissioned or replaced in Strimzi KafkaNodePool specification." in res_pre.verified_preconditions
+
+    # Positive check with valid BoundApproval
+    approval = BoundApproval(
+        action_id="ksre:action/delete-broker-pvc",
+        target=target,
+        plan_revision="rev-1",
+        preconditions=res_pre.verified_preconditions,
+        expires_at="2026-11-29T23:00:00Z",
+        approver="sre-commander",
+        verified_by_gateway=True,
+    )
+    res = evaluate_action_preconditions(
+        actions_doc=actions_doc,
+        action_id="ksre:action/delete-broker-pvc",
+        observed_facts=all_facts,
+        now="2026-11-29T22:30:00Z",
+        target=target,
+        ownership=ownership_cleared,
+        approval=approval,
+        plan_revision="rev-1",
+    )
+    assert res.status == "ready_for_execution"
+    assert res.grants_write_authority is False
+
+
+
