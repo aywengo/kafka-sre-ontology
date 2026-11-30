@@ -526,3 +526,210 @@ def test_conflicting_git_sources_returns_unresolved(ownership_doc, known_owner_f
     assert res_child.reason == "conflicting_git_source"
     assert "ksre:collector/inspect-argocd-sync-drift" in res_child.missing_evidence
 
+
+def test_conflicting_parents_returns_unresolved_in_both_orders(ownership_doc, known_owner_facts):
+    secret_target = Target(
+        cluster="example-cluster",
+        namespace="kafka",
+        kind="Secret",
+        name="example-cluster-cluster-ca-cert",
+    )
+    base_secret_fact = known_owner_facts[0]
+    cr_fact_a = known_owner_facts[1]
+    cr_fact_b = dict(
+        known_owner_facts[1],
+        id="ksre:fact/kafka-cr-cluster-b",
+        target=dict(known_owner_facts[1]["target"], name="cluster-b"),
+    )
+
+    # Observation A names parent Kafka cluster "example-cluster"
+    obs_a = dict(
+        base_secret_fact,
+        id="ksre:fact/secret-parent-a",
+        ownership_observation=dict(
+            base_secret_fact["ownership_observation"],
+            parent_reference={
+                "cluster": "example-cluster",
+                "namespace": "kafka",
+                "api_group": "kafka.strimzi.io",
+                "kind": "Kafka",
+                "name": "example-cluster",
+            },
+        ),
+    )
+
+    # Observation B names parent Kafka cluster "cluster-b"
+    obs_b = dict(
+        base_secret_fact,
+        id="ksre:fact/secret-parent-b",
+        ownership_observation=dict(
+            base_secret_fact["ownership_observation"],
+            parent_reference={
+                "cluster": "example-cluster",
+                "namespace": "kafka",
+                "api_group": "kafka.strimzi.io",
+                "kind": "Kafka",
+                "name": "cluster-b",
+            },
+        ),
+    )
+
+    # 1. Order [obs_a, obs_b]
+    res_ab = resolve_ownership(
+        ownership_doc,
+        secret_target,
+        [obs_a, obs_b, cr_fact_a, cr_fact_b],
+        "2026-11-29T22:30:00Z",
+    )
+    assert res_ab.status == "ownership_unresolved"
+    assert res_ab.ownership_status == "ownership_unresolved"
+    assert res_ab.action_verdict == "unassessed"
+    assert res_ab.grants_write_authority is False
+    assert res_ab.canonical_mutation_path is None
+    assert res_ab.safe_change_target is None
+    assert res_ab.immediate_redirect is None
+    assert res_ab.ultimate_desired_state_owner is None
+    assert res_ab.reason == "conflicting_parent_references"
+    assert res_ab.missing_evidence == ["ksre:collector/inspect-resource-ownership"]
+
+    # 2. Order [obs_b, obs_a]
+    res_ba = resolve_ownership(
+        ownership_doc,
+        secret_target,
+        [obs_b, obs_a, cr_fact_a, cr_fact_b],
+        "2026-11-29T22:30:00Z",
+    )
+    assert res_ba.status == "ownership_unresolved"
+    assert res_ba.ownership_status == "ownership_unresolved"
+    assert res_ba.action_verdict == "unassessed"
+    assert res_ba.grants_write_authority is False
+    assert res_ba.canonical_mutation_path is None
+    assert res_ba.safe_change_target is None
+    assert res_ba.immediate_redirect is None
+    assert res_ba.ultimate_desired_state_owner is None
+    assert res_ba.reason == "conflicting_parent_references"
+    assert res_ba.missing_evidence == ["ksre:collector/inspect-resource-ownership"]
+
+
+def test_missing_or_conflicting_gitops_application(ownership_doc, known_owner_facts):
+    cr_target = Target(cluster="example-cluster", namespace="kafka", kind="Kafka", name="example-cluster")
+    secret_target = Target(
+        cluster="example-cluster",
+        namespace="kafka",
+        kind="Secret",
+        name="example-cluster-cluster-ca-cert",
+    )
+    secret_fact = known_owner_facts[0]
+    cr_fact_base = known_owner_facts[1]
+
+    # 1. Direct Kafka CR query omitting gitops_application -> ownership_unresolved
+    obs_no_app = dict(cr_fact_base["ownership_observation"])
+    obs_no_app.pop("gitops_application", None)
+    cr_fact_no_app = dict(cr_fact_base, ownership_observation=obs_no_app)
+
+    res_cr_no_app = resolve_ownership(ownership_doc, cr_target, [cr_fact_no_app], "2026-11-29T22:30:00Z")
+    assert res_cr_no_app.status == "ownership_unresolved"
+    assert res_cr_no_app.reason == "missing_gitops_application"
+    assert res_cr_no_app.canonical_mutation_path is None
+    assert res_cr_no_app.safe_change_target is None
+    assert res_cr_no_app.immediate_redirect is None
+    assert res_cr_no_app.ultimate_desired_state_owner is None
+    assert res_cr_no_app.grants_write_authority is False
+    assert "ksre:collector/inspect-argocd-sync-drift" in res_cr_no_app.missing_evidence
+
+    # 2. Child Secret query whose parent Kafka CR fact omits gitops_application -> ownership_unresolved
+    res_child_no_app = resolve_ownership(
+        ownership_doc,
+        secret_target,
+        [secret_fact, cr_fact_no_app],
+        "2026-11-29T22:30:00Z",
+    )
+    assert res_child_no_app.status == "ownership_unresolved"
+    assert res_child_no_app.reason == "missing_gitops_application"
+    assert res_child_no_app.canonical_mutation_path is None
+    assert res_child_no_app.safe_change_target is None
+    assert res_child_no_app.immediate_redirect is None
+    assert res_child_no_app.ultimate_desired_state_owner is None
+    assert res_child_no_app.grants_write_authority is False
+    assert "ksre:collector/inspect-argocd-sync-drift" in res_child_no_app.missing_evidence
+
+    # 3. Two different gitops_application names pointing at the same git_source
+    cr_fact_app_1 = dict(
+        cr_fact_base,
+        id="ksre:fact/kafka-cr-app-1",
+        ownership_observation=dict(cr_fact_base["ownership_observation"], gitops_application="app/kafka-app-1"),
+    )
+    cr_fact_app_2 = dict(
+        cr_fact_base,
+        id="ksre:fact/kafka-cr-app-2",
+        ownership_observation=dict(cr_fact_base["ownership_observation"], gitops_application="app/kafka-app-2"),
+    )
+
+    # 3a. Direct Kafka CR query with conflicting apps in both orders
+    res_cr_apps_12 = resolve_ownership(
+        ownership_doc, cr_target, [cr_fact_app_1, cr_fact_app_2], "2026-11-29T22:30:00Z"
+    )
+    assert res_cr_apps_12.status == "ownership_unresolved"
+    assert res_cr_apps_12.reason == "conflicting_gitops_application"
+    assert res_cr_apps_12.canonical_mutation_path is None
+    assert res_cr_apps_12.safe_change_target is None
+    assert res_cr_apps_12.immediate_redirect is None
+    assert res_cr_apps_12.ultimate_desired_state_owner is None
+    assert res_cr_apps_12.grants_write_authority is False
+    assert "ksre:collector/inspect-argocd-sync-drift" in res_cr_apps_12.missing_evidence
+
+    res_cr_apps_21 = resolve_ownership(
+        ownership_doc, cr_target, [cr_fact_app_2, cr_fact_app_1], "2026-11-29T22:30:00Z"
+    )
+    assert res_cr_apps_21.status == "ownership_unresolved"
+    assert res_cr_apps_21.reason == "conflicting_gitops_application"
+    assert res_cr_apps_21.canonical_mutation_path is None
+    assert res_cr_apps_21.safe_change_target is None
+    assert res_cr_apps_21.immediate_redirect is None
+    assert res_cr_apps_21.ultimate_desired_state_owner is None
+    assert res_cr_apps_21.grants_write_authority is False
+    assert "ksre:collector/inspect-argocd-sync-drift" in res_cr_apps_21.missing_evidence
+
+    # 3b. Child Secret query with conflicting apps on parent in both orders
+    res_child_apps_12 = resolve_ownership(
+        ownership_doc, secret_target, [secret_fact, cr_fact_app_1, cr_fact_app_2], "2026-11-29T22:30:00Z"
+    )
+    assert res_child_apps_12.status == "ownership_unresolved"
+    assert res_child_apps_12.reason == "conflicting_gitops_application"
+    assert res_child_apps_12.canonical_mutation_path is None
+    assert res_child_apps_12.safe_change_target is None
+    assert res_child_apps_12.immediate_redirect is None
+    assert res_child_apps_12.ultimate_desired_state_owner is None
+    assert res_child_apps_12.grants_write_authority is False
+    assert "ksre:collector/inspect-argocd-sync-drift" in res_child_apps_12.missing_evidence
+
+    res_child_apps_21 = resolve_ownership(
+        ownership_doc, secret_target, [secret_fact, cr_fact_app_2, cr_fact_app_1], "2026-11-29T22:30:00Z"
+    )
+    assert res_child_apps_21.status == "ownership_unresolved"
+    assert res_child_apps_21.reason == "conflicting_gitops_application"
+    assert res_child_apps_21.canonical_mutation_path is None
+    assert res_child_apps_21.safe_change_target is None
+    assert res_child_apps_21.immediate_redirect is None
+    assert res_child_apps_21.ultimate_desired_state_owner is None
+    assert res_child_apps_21.grants_write_authority is False
+    assert "ksre:collector/inspect-argocd-sync-drift" in res_child_apps_21.missing_evidence
+
+    # 4. Duplicate identical observations of the same complete chain -> still resolved!
+    dup_secret_fact_1 = dict(secret_fact, id="ksre:fact/secret-dup-1")
+    dup_secret_fact_2 = dict(secret_fact, id="ksre:fact/secret-dup-2")
+    dup_cr_fact_1 = dict(cr_fact_base, id="ksre:fact/cr-dup-1")
+    dup_cr_fact_2 = dict(cr_fact_base, id="ksre:fact/cr-dup-2")
+
+    res_dup_chain = resolve_ownership(
+        ownership_doc,
+        secret_target,
+        [dup_secret_fact_1, dup_secret_fact_2, dup_cr_fact_1, dup_cr_fact_2],
+        "2026-11-29T22:30:00Z",
+    )
+    assert res_dup_chain.status == "resolved"
+    assert res_dup_chain.ownership_status == "resolved"
+    assert res_dup_chain.grants_write_authority is False
+    assert res_dup_chain.ultimate_desired_state_owner == "https://github.com/example/kafka-gitops"
+
+
