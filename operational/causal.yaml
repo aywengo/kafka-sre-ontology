@@ -1,0 +1,168 @@
+# Kafka SRE operational model: causal fault-propagation graph.
+# Version 0.2.0.
+version: 0.2.0
+namespace: ksre
+
+symptoms:
+  - id: ksre:symptom/urp-spike
+    label: Under-Replicated Partitions Spike
+    description: Partition replica count in ISR drops below the configured replication factor.
+
+  - id: ksre:symptom/consumer-lag-spike
+    label: Consumer Group Lag Spike
+    description: Consumer offsets lag significantly behind partition log end offsets.
+
+  - id: ksre:symptom/tls-handshake-failure
+    label: TLS Handshake Failure
+    description: Broker or client connections fail during SSL/TLS certificate verification.
+
+  - id: ksre:symptom/broker-crashloop
+    label: Broker CrashLoopBackOff
+    description: Kafka broker pod repeatedly crashes or fails liveness/readiness probes.
+
+  - id: ksre:symptom/producer-serialization-error
+    label: Producer Serialization Error
+    description: Producer client fails to serialize message key or value against Schema Registry.
+
+intermediate_states:
+  - id: ksre:state/follower-fetch-timeout
+    label: Follower Replica Fetch Timeout
+    description: Follower replicas fail to fetch data from partition leader within replica.lag.time.max.ms.
+
+  - id: ksre:state/cfs-cpu-throttling
+    label: CFS CPU Quota Throttling
+    description: Container CFS scheduler throttles broker process threads due to CPU limits.
+
+  - id: ksre:state/disk-io-bottleneck
+    label: Disk I/O Saturation
+    description: Storage volume write latency spikes, causing broker append thread queue buildup.
+
+  - id: ksre:state/storage-exhaustion
+    label: Persistent Volume Capacity Full
+    description: Storage volume usage reaches 100%, causing log appender to halt.
+
+  - id: ksre:state/rebalance-storm
+    label: Consumer Group Rebalance Storm
+    description: Frequent heartbeat timeouts or partition assignment churn prevent steady consumption.
+
+  - id: ksre:state/cert-verification-rejected
+    label: Certificate Verification Rejected
+    description: Client or broker truststore cannot verify peer certificate chain or expiry.
+
+root_causes:
+  - id: ksre:root-cause/cfs-quota-too-low
+    label: Container CFS CPU Quota Constrained
+    description: Kubernetes resource limit for CPU is insufficient for peak broker replication traffic.
+
+  - id: ksre:root-cause/disk-iops-exhausted
+    label: Storage IOPS or Throughput Limit Exceeded
+    description: Underlying cloud volume or disk throughput ceiling reached by high producer throughput or compaction.
+
+  - id: ksre:root-cause/storage-resize-not-supported
+    label: Volume Expansion Not Supported on StorageClass
+    description: Persistent volume capacity is exhausted and StorageClass lacks allowVolumeExpansion.
+
+  - id: ksre:root-cause/ca-cert-expired
+    label: Cluster CA Certificate Expired or Untrusted
+    description: Strimzi cluster CA certificate has expired or client truststore contains wrong CA.
+
+  - id: ksre:root-cause/slow-message-processing
+    label: Slow Consumer Processing Loop
+    description: Application consumer poll interval exceeded max.poll.interval.ms due to slow processing.
+
+  - id: ksre:root-cause/schema-incompatible-wire-format
+    label: Schema Registry Compatibility Incompatibility
+    description: Producer schema evolution violates registered subject compatibility level or wire-format magic byte.
+
+edges:
+  # Fault chain 1: CPU throttling -> Follower fetch timeout -> URP spike
+  - from: ksre:root-cause/cfs-quota-too-low
+    to: ksre:state/cfs-cpu-throttling
+    condition: Container throttled periods exceed 20% of total schedule periods
+    verification_collector: ksre:collector/inspect-cfs-cpu-throttling
+    prohibited_premature_actions:
+      - ksre:action/restart-broker
+      - ksre:action/enable-unclean-leader-election
+
+  - from: ksre:state/cfs-cpu-throttling
+    to: ksre:state/follower-fetch-timeout
+    condition: Throttled replica fetcher thread fails to meet replica.lag.time.max.ms
+    verification_collector: ksre:collector/inspect-cfs-cpu-throttling
+    prohibited_premature_actions:
+      - ksre:action/restart-broker
+
+  - from: ksre:state/follower-fetch-timeout
+    to: ksre:symptom/urp-spike
+    condition: Leader shrinks ISR list when follower fetch exceeds timeout
+    verification_collector: ksre:collector/inspect-isr-status
+    prohibited_premature_actions:
+      - ksre:action/enable-unclean-leader-election
+      - ksre:action/restart-broker
+
+  # Fault chain 2: Disk IOPS bottleneck -> Disk saturation -> Follower timeout
+  - from: ksre:root-cause/disk-iops-exhausted
+    to: ksre:state/disk-io-bottleneck
+    condition: Disk write latency exceeds 100ms and disk wait time spikes
+    verification_collector: ksre:collector/inspect-cfs-cpu-throttling
+    prohibited_premature_actions:
+      - ksre:action/restart-broker
+
+  - from: ksre:state/disk-io-bottleneck
+    to: ksre:state/follower-fetch-timeout
+    condition: Append latency on follower exceeds replica fetch timeout
+    verification_collector: ksre:collector/inspect-cfs-cpu-throttling
+    prohibited_premature_actions:
+      - ksre:action/restart-broker
+
+  # Fault chain 3: Storage volume full -> Crashloop
+  - from: ksre:root-cause/storage-resize-not-supported
+    to: ksre:state/storage-exhaustion
+    condition: StorageClass volume expansion is disabled and volume usage reaches 100%
+    verification_collector: ksre:collector/inspect-storage-status
+    prohibited_premature_actions:
+      - ksre:action/delete-broker-pvc
+
+  - from: ksre:state/storage-exhaustion
+    to: ksre:symptom/broker-crashloop
+    condition: Broker process exits on java.io.IOException No space left on device
+    verification_collector: ksre:collector/inspect-broker-health
+    prohibited_premature_actions:
+      - ksre:action/delete-broker-pvc
+
+  # Fault chain 4: CA expired / mismatch -> Handshake failure
+  - from: ksre:root-cause/ca-cert-expired
+    to: ksre:state/cert-verification-rejected
+    condition: Current time exceeds certificate notAfter or Subject Key Identifier does not match truststore
+    verification_collector: ksre:collector/inspect-tls-cert-metadata
+    prohibited_premature_actions:
+      - ksre:action/overwrite-ca-secret
+
+  - from: ksre:state/cert-verification-rejected
+    to: ksre:symptom/tls-handshake-failure
+    condition: Client or broker closes channel on SSLHandshakeException
+    verification_collector: ksre:collector/inspect-tls-cert-metadata
+    prohibited_premature_actions:
+      - ksre:action/overwrite-ca-secret
+
+  # Fault chain 5: Slow processing -> Rebalance storm -> Consumer lag spike
+  - from: ksre:root-cause/slow-message-processing
+    to: ksre:state/rebalance-storm
+    condition: Consumer processing time exceeds max.poll.interval.ms triggering member eviction
+    verification_collector: ksre:collector/inspect-consumer-group-state
+    prohibited_premature_actions:
+      - ksre:action/reset-consumer-offsets
+
+  - from: ksre:state/rebalance-storm
+    to: ksre:symptom/consumer-lag-spike
+    condition: Partition consumption halted during continuous rebalance phases
+    verification_collector: ksre:collector/inspect-consumer-group-state
+    prohibited_premature_actions:
+      - ksre:action/reset-consumer-offsets
+
+  # Fault chain 6: Schema Registry compatibility mismatch -> Producer error
+  - from: ksre:root-cause/schema-incompatible-wire-format
+    to: ksre:symptom/producer-serialization-error
+    condition: Registered schema rejects field type alteration under BACKWARD or FULL compatibility
+    verification_collector: ksre:collector/inspect-schema-compatibility
+    prohibited_premature_actions:
+      - ksre:action/restart-broker

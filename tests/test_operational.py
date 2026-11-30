@@ -17,7 +17,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 def test_shipped_operational_files_are_clean():
     res = validate.run(DEFINITIONS, None, OPERATIONAL)
     assert not res.problems, "\n".join(str(p) for p in res.problems)
-    assert res.operational_files == 2
+    assert res.operational_files == 4
 
 
 def test_definitions_0_1_0_compat_fixture_is_accepted():
@@ -34,7 +34,8 @@ def test_cli_validate_with_operational(capsys):
     assert ret == 0
     out = capsys.readouterr().out
     assert "7 terms" in out
-    assert "2 operational file(s)" in out
+    assert "4 operational file(s)" in out
+
 
 
 def test_ownership_dangling_tier_rejected(tmp_path):
@@ -255,6 +256,216 @@ def test_bundled_package_data_directories():
     o_dir = schemas.operational_dir()
     assert (o_dir / "collectors.yaml").is_file()
     assert (o_dir / "ownership.yaml").is_file()
+    assert (o_dir / "actions.yaml").is_file()
+    assert (o_dir / "causal.yaml").is_file()
 
     d_dir = schemas.definitions_dir()
     assert (d_dir / "safety.yaml").is_file()
+
+
+def test_action_permanent_data_loss_cannot_be_write(tmp_path):
+    bad = {
+        "version": "0.2.0",
+        "namespace": "ksre",
+        "actions": [
+            {
+                "id": "ksre:action/bad-write",
+                "label": "Bad Write",
+                "description": "Claims to be write but causes permanent data loss.",
+                "action_class": "ksre:action-class/write",
+                "blast_radius": "topic",
+                "reversibility": "permanent_data_loss",
+                "requires_human_approval": False,
+                "preconditions": ["Always check."],
+                "required_collectors": ["ksre:collector/inspect-storage-status"],
+            }
+        ],
+    }
+    f = tmp_path / "actions.yaml"
+    f.write_text(yaml.safe_dump(bad), encoding="utf-8")
+    res = validate.run(DEFINITIONS, None, tmp_path)
+    assert any("must have action_class: ksre:action-class/destructive" in str(p) for p in res.problems)
+
+
+def test_destructive_action_must_require_human_approval(tmp_path):
+    bad = {
+        "version": "0.2.0",
+        "namespace": "ksre",
+        "actions": [
+            {
+                "id": "ksre:action/unapproved-destructive",
+                "label": "Unapproved Destructive",
+                "description": "Destructive action without human approval.",
+                "action_class": "ksre:action-class/destructive",
+                "blast_radius": "broker",
+                "reversibility": "permanent_data_loss",
+                "requires_human_approval": False,
+                "preconditions": ["Always check."],
+                "required_collectors": ["ksre:collector/inspect-storage-status"],
+            }
+        ],
+    }
+    f = tmp_path / "actions.yaml"
+    f.write_text(yaml.safe_dump(bad), encoding="utf-8")
+    res = validate.run(DEFINITIONS, None, tmp_path)
+    assert any("must have requires_human_approval: true" in str(p) for p in res.problems)
+
+
+def test_action_dangling_collector_ref_rejected(tmp_path):
+    (tmp_path / "collectors.yaml").write_text((OPERATIONAL / "collectors.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    bad = {
+        "version": "0.2.0",
+        "namespace": "ksre",
+        "actions": [
+            {
+                "id": "ksre:action/dangling-col",
+                "label": "Dangling Collector",
+                "description": "References unknown collector.",
+                "action_class": "ksre:action-class/destructive",
+                "blast_radius": "cluster",
+                "reversibility": "permanent_data_loss",
+                "requires_human_approval": True,
+                "preconditions": ["Check."],
+                "required_collectors": ["ksre:collector/non-existent"],
+            }
+        ],
+    }
+    f = tmp_path / "actions.yaml"
+    f.write_text(yaml.safe_dump(bad), encoding="utf-8")
+    res = validate.run(DEFINITIONS, None, tmp_path)
+    assert any("unknown required_collector 'ksre:collector/non-existent'" in str(p) for p in res.problems)
+
+
+def test_causal_graph_cycle_rejected(tmp_path):
+    bad = {
+        "version": "0.2.0",
+        "namespace": "ksre",
+        "symptoms": [
+            {"id": "ksre:symptom/s1", "label": "S1", "description": "D"}
+        ],
+        "intermediate_states": [
+            {"id": "ksre:state/s2", "label": "S2", "description": "D"}
+        ],
+        "root_causes": [
+            {"id": "ksre:root-cause/r1", "label": "R1", "description": "D"}
+        ],
+        "edges": [
+            {
+                "from": "ksre:root-cause/r1",
+                "to": "ksre:state/s2",
+                "condition": "C1",
+                "verification_collector": "ksre:collector/inspect-broker-health",
+            },
+            {
+                "from": "ksre:state/s2",
+                "to": "ksre:symptom/s1",
+                "condition": "C2",
+                "verification_collector": "ksre:collector/inspect-broker-health",
+            },
+            {
+                "from": "ksre:symptom/s1",
+                "to": "ksre:root-cause/r1",
+                "condition": "Cycle edge",
+                "verification_collector": "ksre:collector/inspect-broker-health",
+            },
+        ],
+    }
+    f = tmp_path / "causal.yaml"
+    f.write_text(yaml.safe_dump(bad), encoding="utf-8")
+    res = validate.run(DEFINITIONS, None, tmp_path)
+    assert any("cycle detected in causal graph" in str(p) for p in res.problems)
+
+
+def test_standalone_actions_unknown_collector_exits_2(tmp_path, capsys):
+    bad = {
+        "version": "0.2.0",
+        "namespace": "ksre",
+        "actions": [
+            {
+                "id": "ksre:action/test-action",
+                "label": "Test Action",
+                "description": "Desc.",
+                "action_class": "ksre:action-class/read",
+                "blast_radius": "broker",
+                "reversibility": "lossless_rollback",
+                "requires_human_approval": False,
+                "preconditions": ["Check precondition."],
+                "required_collectors": ["ksre:collector/non-existent-collector"],
+            }
+        ],
+    }
+    act_file = tmp_path / "actions.yaml"
+    act_file.write_text(yaml.safe_dump(bad), encoding="utf-8")
+    code = cli.main(["validate", "--definitions", str(DEFINITIONS), "--operational", str(act_file)])
+    out = capsys.readouterr().out
+    assert code == 2
+    assert "unknown required_collector 'ksre:collector/non-existent-collector'" in out
+
+
+def test_standalone_causal_unknown_action_exits_2(tmp_path, capsys):
+    bad = {
+        "version": "0.2.0",
+        "namespace": "ksre",
+        "symptoms": [{"id": "ksre:symptom/sym", "label": "S", "description": "D"}],
+        "intermediate_states": [{"id": "ksre:state/st", "label": "ST", "description": "D"}],
+        "root_causes": [{"id": "ksre:root-cause/rc", "label": "R", "description": "D"}],
+        "edges": [
+            {
+                "from": "ksre:root-cause/rc",
+                "to": "ksre:state/st",
+                "condition": "C1",
+                "verification_collector": "ksre:collector/inspect-broker-health",
+                "prohibited_premature_actions": ["ksre:action/non-existent-action"],
+            },
+            {
+                "from": "ksre:state/st",
+                "to": "ksre:symptom/sym",
+                "condition": "C2",
+                "verification_collector": "ksre:collector/inspect-broker-health",
+            },
+        ],
+    }
+    causal_file = tmp_path / "causal.yaml"
+    causal_file.write_text(yaml.safe_dump(bad), encoding="utf-8")
+    code = cli.main(["validate", "--definitions", str(DEFINITIONS), "--operational", str(causal_file)])
+    out = capsys.readouterr().out
+    assert code == 2
+    assert "unknown prohibited_premature_action 'ksre:action/non-existent-action'" in out
+
+
+def test_bundle_with_duplicate_action_ids_exits_2(tmp_path, capsys):
+    bad = {
+        "version": "0.2.0",
+        "namespace": "ksre",
+        "actions": [
+            {
+                "id": "ksre:action/restart-broker",
+                "label": "Restart Broker",
+                "description": "Desc.",
+                "action_class": "ksre:action-class/write",
+                "blast_radius": "broker",
+                "reversibility": "lossless_rollback",
+                "requires_human_approval": False,
+                "preconditions": ["Broker is healthy."],
+                "required_collectors": ["ksre:collector/inspect-broker-health"],
+            },
+            {
+                "id": "ksre:action/restart-broker",
+                "label": "Duplicate Restart Broker",
+                "description": "Desc.",
+                "action_class": "ksre:action-class/write",
+                "blast_radius": "broker",
+                "reversibility": "lossless_rollback",
+                "requires_human_approval": False,
+                "preconditions": ["Broker is healthy."],
+                "required_collectors": ["ksre:collector/inspect-broker-health"],
+            },
+        ],
+    }
+    act_file = tmp_path / "actions.yaml"
+    act_file.write_text(yaml.safe_dump(bad), encoding="utf-8")
+    code = cli.main(["validate", "--definitions", str(DEFINITIONS), "--operational", str(act_file)])
+    out = capsys.readouterr().out
+    assert code == 2
+    assert "duplicate action id 'ksre:action/restart-broker'" in out
+

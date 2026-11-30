@@ -326,13 +326,85 @@ def check_parent_cycles(resources: list[dict[str, Any]], path: Path) -> list[Pro
     return problems
 
 
-def check_ownership(path: Path, doc: dict[str, Any]) -> list[Problem]:
+def _load_bundled_collector_ids() -> set[str]:
+    try:
+        import yaml
+        p = schemas.operational_dir() / "collectors.yaml"
+        if p.is_file():
+            with open(p, encoding="utf-8") as f:
+                doc = yaml.safe_load(f) or {}
+                return {c["id"] for c in doc.get("collectors", []) if "id" in c}
+    except Exception:
+        pass
+    return set()
+
+
+def _load_bundled_invariant_ids() -> set[str]:
+    try:
+        import yaml
+        p = schemas.operational_dir() / "ownership.yaml"
+        if p.is_file():
+            with open(p, encoding="utf-8") as f:
+                doc = yaml.safe_load(f) or {}
+                return {i["id"] for i in doc.get("invariants", []) if "id" in i}
+    except Exception:
+        pass
+    return set()
+
+
+def _load_bundled_action_ids() -> set[str]:
+    try:
+        import yaml
+        p = schemas.operational_dir() / "actions.yaml"
+        if p.is_file():
+            with open(p, encoding="utf-8") as f:
+                doc = yaml.safe_load(f) or {}
+                return {a["id"] for a in doc.get("actions", []) if "id" in a}
+    except Exception:
+        pass
+    return set()
+
+
+def _load_bundled_action_classes() -> set[str]:
+    try:
+        import yaml
+        p = schemas.definitions_dir() / "safety.yaml"
+        if p.is_file():
+            with open(p, encoding="utf-8") as f:
+                doc = yaml.safe_load(f) or {}
+                for term in doc.get("terms", []):
+                    if term.get("id") == "ksre:action-class":
+                        tid = term["id"]
+                        return {f"{tid}/{m}" for m in term.get("members", [])}
+    except Exception:
+        pass
+    return set()
+
+
+def check_ownership(
+    path: Path,
+    doc: dict[str, Any],
+    seen_resource_ids: set[str] | None = None,
+    seen_invariant_ids: set[str] | None = None,
+) -> list[Problem]:
     problems: list[Problem] = []
     tier_ids = {t["id"] for t in doc.get("tiers", [])}
     resource_ids = {r["id"] for r in doc.get("resources", [])}
 
+    if seen_resource_ids is None:
+        seen_resource_ids = set()
+    if seen_invariant_ids is None:
+        seen_invariant_ids = set()
+
     for ri, res in enumerate(doc.get("resources", [])):
         at = f"resources[{ri}]"
+        rid = res.get("id")
+        if rid:
+            if rid in seen_resource_ids:
+                problems.append(Problem(str(path), f"{at}.id", f"duplicate resource id {rid!r}"))
+            else:
+                seen_resource_ids.add(rid)
+
         if res.get("tier") not in tier_ids:
             problems.append(Problem(str(path), f"{at}.tier", f"unknown tier {res.get('tier')!r}"))
         parent = res.get("parent_resource")
@@ -343,6 +415,13 @@ def check_ownership(path: Path, doc: dict[str, Any]) -> list[Problem]:
 
     for ii, inv in enumerate(doc.get("invariants", [])):
         at = f"invariants[{ii}]"
+        iid = inv.get("id")
+        if iid:
+            if iid in seen_invariant_ids:
+                problems.append(Problem(str(path), f"{at}.id", f"duplicate invariant id {iid!r}"))
+            else:
+                seen_invariant_ids.add(iid)
+
         if inv.get("target_resource") not in resource_ids:
             problems.append(
                 Problem(str(path), f"{at}.target_resource", f"unknown target_resource {inv.get('target_resource')!r}")
@@ -356,12 +435,26 @@ def check_ownership(path: Path, doc: dict[str, Any]) -> list[Problem]:
     return problems
 
 
-def check_collectors(path: Path, doc: dict[str, Any], known_action_classes: set[str]) -> tuple[list[Problem], set[str]]:
+def check_collectors(
+    path: Path,
+    doc: dict[str, Any],
+    known_action_classes: set[str],
+    seen_collector_ids: set[str] | None = None,
+) -> tuple[list[Problem], set[str]]:
     problems: list[Problem] = []
     collector_ids: set[str] = set()
+    if seen_collector_ids is None:
+        seen_collector_ids = set()
+
     for ci, col in enumerate(doc.get("collectors", [])):
         at = f"collectors[{ci}]"
-        collector_ids.add(col["id"])
+        cid = col["id"]
+        if cid in seen_collector_ids:
+            problems.append(Problem(str(path), f"{at}.id", f"duplicate collector id {cid!r}"))
+        else:
+            seen_collector_ids.add(cid)
+        collector_ids.add(cid)
+
         act_class = col.get("action_class")
         if known_action_classes and act_class not in known_action_classes:
             problems.append(
@@ -393,6 +486,10 @@ def detect_operational_document_type(data: Any) -> str | None:
         return "ownership"
     if "collectors" in data:
         return "collectors"
+    if "actions" in data:
+        return "actions"
+    if "symptoms" in data and "edges" in data:
+        return "causal"
     if "facts" in data:
         return "facts_bundle"
     if "cases" in data:
@@ -400,6 +497,180 @@ def detect_operational_document_type(data: Any) -> str | None:
     if "target" in data and ("claim" in data or "observed_at" in data or "evidence_ref" in data or "id" in data):
         return "single_fact"
     return None
+
+
+def check_actions(
+    path: Path,
+    doc: dict[str, Any],
+    known_action_classes: set[str],
+    known_collector_ids: set[str],
+    known_invariant_ids: set[str],
+    seen_action_ids: set[str] | None = None,
+) -> tuple[list[Problem], set[str]]:
+    problems: list[Problem] = []
+    action_ids: set[str] = set()
+    if seen_action_ids is None:
+        seen_action_ids = set()
+
+    for ai, action in enumerate(doc.get("actions", [])):
+        at = f"actions[{ai}]"
+        aid = action["id"]
+        if aid in seen_action_ids:
+            problems.append(Problem(str(path), f"{at}.id", f"duplicate action id {aid!r}"))
+        else:
+            seen_action_ids.add(aid)
+        action_ids.add(aid)
+        act_class = action.get("action_class")
+
+        if known_action_classes and act_class not in known_action_classes:
+            problems.append(
+                Problem(
+                    str(path),
+                    f"{at}.action_class",
+                    f"action_class {act_class!r} is not a valid member of ksre:action-class",
+                )
+            )
+
+        # Destructive approval invariant
+        if act_class == "ksre:action-class/destructive" and not action.get("requires_human_approval"):
+            problems.append(
+                Problem(
+                    str(path),
+                    f"{at}.requires_human_approval",
+                    f"destructive action {aid!r} must have requires_human_approval: true",
+                )
+            )
+
+        # Lossless write vs destructive reversibility invariant (R5)
+        rev = action.get("reversibility")
+        if rev in ("requires_backup_restore", "permanent_data_loss") and act_class != "ksre:action-class/destructive":
+            problems.append(
+                Problem(
+                    str(path),
+                    f"{at}.reversibility",
+                    f"action {aid!r} with reversibility {rev!r} must have action_class: ksre:action-class/destructive (got {act_class!r})",
+                )
+            )
+
+        for ci, col in enumerate(action.get("required_collectors", [])):
+            if col not in known_collector_ids:
+                problems.append(
+                    Problem(
+                        str(path),
+                        f"{at}.required_collectors[{ci}]",
+                        f"unknown required_collector {col!r}",
+                    )
+                )
+
+        for ii, inv in enumerate(action.get("related_ownership_invariants", [])):
+            if inv not in known_invariant_ids:
+                problems.append(
+                    Problem(
+                        str(path),
+                        f"{at}.related_ownership_invariants[{ii}]",
+                        f"unknown related_ownership_invariant {inv!r}",
+                    )
+                )
+
+    return problems, action_ids
+
+
+def check_causal(
+    path: Path,
+    doc: dict[str, Any],
+    known_collector_ids: set[str],
+    known_action_ids: set[str],
+    seen_node_ids: set[str] | None = None,
+) -> list[Problem]:
+    problems: list[Problem] = []
+    if seen_node_ids is None:
+        seen_node_ids = set()
+
+    symptom_ids: set[str] = set()
+    for si, s in enumerate(doc.get("symptoms", [])):
+        sid = s["id"]
+        if sid in seen_node_ids:
+            problems.append(Problem(str(path), f"symptoms[{si}].id", f"duplicate node id {sid!r}"))
+        else:
+            seen_node_ids.add(sid)
+        symptom_ids.add(sid)
+
+    state_ids: set[str] = set()
+    for sti, st in enumerate(doc.get("intermediate_states", [])):
+        stid = st["id"]
+        if stid in seen_node_ids:
+            problems.append(Problem(str(path), f"intermediate_states[{sti}].id", f"duplicate node id {stid!r}"))
+        else:
+            seen_node_ids.add(stid)
+        state_ids.add(stid)
+
+    root_cause_ids: set[str] = set()
+    for ri, r in enumerate(doc.get("root_causes", [])):
+        rid = r["id"]
+        if rid in seen_node_ids:
+            problems.append(Problem(str(path), f"root_causes[{ri}].id", f"duplicate node id {rid!r}"))
+        else:
+            seen_node_ids.add(rid)
+        root_cause_ids.add(rid)
+
+    all_node_ids = symptom_ids | state_ids | root_cause_ids
+
+    # Validate edges
+    adj: dict[str, list[str]] = {nid: [] for nid in all_node_ids}
+
+    for ei, edge in enumerate(doc.get("edges", [])):
+        at = f"edges[{ei}]"
+        src = edge.get("from")
+        dst = edge.get("to")
+        if src not in all_node_ids:
+            problems.append(Problem(str(path), f"{at}.from", f"unknown node {src!r}"))
+        if dst not in all_node_ids:
+            problems.append(Problem(str(path), f"{at}.to", f"unknown node {dst!r}"))
+
+        if src in all_node_ids and dst in all_node_ids:
+            adj[src].append(dst)
+
+        col = edge.get("verification_collector")
+        if col and col not in known_collector_ids:
+            problems.append(
+                Problem(str(path), f"{at}.verification_collector", f"unknown verification_collector {col!r}")
+            )
+
+        for ai, act in enumerate(edge.get("prohibited_premature_actions", [])):
+            if act not in known_action_ids:
+                problems.append(
+                    Problem(
+                        str(path),
+                        f"{at}.prohibited_premature_actions[{ai}]",
+                        f"unknown prohibited_premature_action {act!r}",
+                    )
+                )
+
+    # DAG cycle check via DFS
+    visited: dict[str, int] = {}  # 0 = unvisited, 1 = visiting, 2 = visited
+
+    def dfs(node: str, stack: list[str]) -> bool:
+        visited[node] = 1
+        stack.append(node)
+        for neighbor in adj.get(node, []):
+            if visited.get(neighbor) == 1:
+                cycle_path = " -> ".join(stack[stack.index(neighbor):] + [neighbor])
+                problems.append(
+                    Problem(str(path), "edges", f"cycle detected in causal graph: {cycle_path}")
+                )
+                return True
+            if visited.get(neighbor, 0) == 0:
+                if dfs(neighbor, stack):
+                    return True
+        stack.pop()
+        visited[node] = 2
+        return False
+
+    for node_id in all_node_ids:
+        if visited.get(node_id, 0) == 0:
+            dfs(node_id, [])
+
+    return problems
 
 
 # --- entry point -----------------------------------------------------------------
@@ -442,6 +713,14 @@ def run(definitions: Path, mappings: Path | None, operational: Path | None = Non
         known_action_classes = {f"{act_term.id}/{m}" for m in act_term.members}
 
     known_collector_ids: set[str] = set()
+    known_invariant_ids: set[str] = set()
+    known_action_ids: set[str] = set()
+
+    seen_action_ids: set[str] = set()
+    seen_collector_ids: set[str] = set()
+    seen_resource_ids: set[str] = set()
+    seen_invariant_ids: set[str] = set()
+    seen_causal_nodes: set[str] = set()
 
     if operational is not None:
         if operational.is_dir():
@@ -470,7 +749,7 @@ def run(definitions: Path, mappings: Path | None, operational: Path | None = Non
                     Problem(
                         str(path),
                         "",
-                        "unrecognized operational document shape; expected ownership, collectors, or conditional-fact",
+                        "unrecognized operational document shape; expected ownership, collectors, actions, causal, or conditional-fact",
                     )
                 )
                 continue
@@ -479,6 +758,10 @@ def run(definitions: Path, mappings: Path | None, operational: Path | None = Non
                 schema_name = schemas.OWNERSHIP
             elif doc_type == "collectors":
                 schema_name = schemas.COLLECTOR
+            elif doc_type == "actions":
+                schema_name = schemas.ACTIONS
+            elif doc_type == "causal":
+                schema_name = schemas.CAUSAL
             else:
                 schema_name = schemas.CONDITIONAL_FACT
 
@@ -487,15 +770,44 @@ def run(definitions: Path, mappings: Path | None, operational: Path | None = Non
             if not found:
                 structurally_valid_docs.append((path, data, doc_type))
                 if doc_type == "ownership":
-                    problems.extend(check_ownership(path, data))
+                    problems.extend(check_ownership(path, data, seen_resource_ids, seen_invariant_ids))
+                    known_invariant_ids.update(inv["id"] for inv in data.get("invariants", []) if "id" in inv)
                 elif doc_type == "collectors":
-                    col_probs, col_ids = check_collectors(path, data, known_action_classes)
+                    col_probs, col_ids = check_collectors(path, data, known_action_classes, seen_collector_ids)
                     problems.extend(col_probs)
                     known_collector_ids.update(col_ids)
+                elif doc_type == "actions":
+                    known_action_ids.update(a["id"] for a in data.get("actions", []) if "id" in a)
 
-        # Second pass: check fact references against known collectors on structurally valid docs
+        # Fallback to bundled package catalogs for cross-reference validation if not supplied
+        if not known_action_classes:
+            known_action_classes.update(_load_bundled_action_classes())
+
+        effective_collector_ids = set(known_collector_ids)
+        if not effective_collector_ids:
+            effective_collector_ids.update(_load_bundled_collector_ids())
+
+        effective_invariant_ids = set(known_invariant_ids)
+        if not effective_invariant_ids:
+            effective_invariant_ids.update(_load_bundled_invariant_ids())
+
+        effective_action_ids = set(known_action_ids)
+        if not effective_action_ids:
+            effective_action_ids.update(_load_bundled_action_ids())
+
+        # Second pass: cross-reference checks on structurally valid docs
         for path, data, doc_type in structurally_valid_docs:
-            if doc_type == "facts_bundle":
+            if doc_type == "actions":
+                act_probs, _ = check_actions(
+                    path, data, known_action_classes, effective_collector_ids, effective_invariant_ids, seen_action_ids
+                )
+                problems.extend(act_probs)
+            elif doc_type == "causal":
+                causal_probs = check_causal(
+                    path, data, effective_collector_ids, effective_action_ids, seen_causal_nodes
+                )
+                problems.extend(causal_probs)
+            elif doc_type == "facts_bundle":
                 problems.extend(check_facts(path, data.get("facts", []), known_collector_ids))
             elif doc_type == "multi_case":
                 for case_val in data.get("cases", {}).values():
@@ -503,6 +815,7 @@ def run(definitions: Path, mappings: Path | None, operational: Path | None = Non
                         problems.extend(check_facts(path, case_val["facts"], known_collector_ids))
             elif doc_type == "single_fact":
                 problems.extend(check_facts(path, [data], known_collector_ids))
+
 
     if mappings is None:
         return result

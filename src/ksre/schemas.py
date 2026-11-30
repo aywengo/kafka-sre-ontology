@@ -16,6 +16,9 @@ MAPPING = "mapping.schema.json"
 OWNERSHIP = "ownership.schema.json"
 COLLECTOR = "collector.schema.json"
 CONDITIONAL_FACT = "conditional-fact.schema.json"
+ACTIONS = "actions.schema.json"
+CAUSAL = "causal.schema.json"
+
 
 _RFC3339_REGEX = re.compile(
     r"^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])"

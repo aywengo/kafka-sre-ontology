@@ -48,7 +48,7 @@ uv run ksre validate --definitions definitions/ --mappings path/to/mappings/
 ```
 
 `--definitions` takes a file or a directory of `.yaml` files. `--operational` takes an operational
-model file or directory (`operational/ownership.yaml`, `operational/collectors.yaml`). `--mappings`
+model file or directory (`operational/ownership.yaml`, `operational/collectors.yaml`, `operational/actions.yaml`, `operational/causal.yaml`). `--mappings`
 takes a directory of mapping files. The command checks the files against the JSON Schemas in
 [`schema/`](schema/), then checks what a schema cannot:
 
@@ -63,6 +63,8 @@ takes a directory of mapping files. The command checks the files against the JSO
 - every operational resource tier and parent resource resolves, with no cycles in parent chains;
 - every invariant targets a valid resource and names a valid redirect target;
 - every diagnostic collector specifies `ksre:action-class/read` and excludes credential access;
+- every action satisfies safety invariants (reversibility vs action class, destructive actions require human approval, required collectors and invariants resolve);
+- every causal DAG edge points to valid nodes, edge collectors resolve, and the fault propagation graph contains no cycles;
 - every conditional fact's evidence reference resolves to a known collector.
 
 It exits 0 when everything is clean, and 2 with one line per problem otherwise.
@@ -76,9 +78,17 @@ The `operational/` directory contains machine-checkable models of control loops 
   operator-managed CA secrets must never be patched live; Argo CD-synced CRs redirect live mutations to Git).
 - [`operational/collectors.yaml`](operational/collectors.yaml): Capability-scoped read-only diagnostic
   collector contracts that forbid credential access and cross-namespace reads by construction.
+- [`operational/actions.yaml`](operational/actions.yaml): High-risk operational action taxonomy specifying
+  action classes, blast radius (`pod`, `broker`, `topic`, `cluster`), reversibility, human approval
+  requirements, and required diagnostic collectors.
+- [`operational/causal.yaml`](operational/causal.yaml): Directed acyclic fault-propagation graph linking visible
+  symptoms through intermediate states to root causes, paired with verification collectors and prohibited premature
+  remediation actions.
 
-`ksre.ownership.resolve_ownership` provides a deterministic resolver that evaluates proposed live actions
-against conditional fact records and ownership invariants.
+Programmatic evaluation helpers:
+- `ksre.ownership.resolve_ownership`: Evaluates proposed live actions against conditional fact records and ownership invariants.
+- `ksre.actions.evaluate_action_preconditions`: Pure deterministic gate evaluating precondition freshness, ownership invariants, and approval requirements.
+- `ksre.causal.plan_diagnostic_investigation`: Pure deterministic diagnostic planner mapping an observed symptom to root-cause investigation paths, ordered collectors, and premature actions to avoid.
 
 
 ## Write a mapping for your repo
