@@ -16,7 +16,7 @@
   },
   "$defs": {
     "text": { "type": "string", "minLength": 1 },
-    "scalar": { "type": ["string", "integer", "boolean"] },
+    "scalar": { "type": ["string", "number", "boolean"] },
     "verdict": { "type": "string", "enum": ["pass", "escalate", "repair", "block"] },
     "gate_context": { "type": "string", "enum": ["tool-execution", "proposal"] },
     "scalar_map": { "type": "object", "additionalProperties": { "$ref": "#/$defs/scalar" } },
@@ -25,13 +25,8 @@
       "pattern": "^[a-z][a-z0-9-]*:[A-Za-z0-9][A-Za-z0-9-]*(/[A-Za-z0-9][A-Za-z0-9-]*)+$"
     },
     "config_input": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "config": { "$ref": "#/$defs/scalar_map" },
-        "context": { "$ref": "#/$defs/scalar_map" },
-        "flags": { "type": "array", "items": { "type": "string" } }
-      }
+      "description": "Any object. An input of the wrong shape is a case too: the evaluation fails closed.",
+      "type": "object"
     },
     "reply_input": {
       "description": "Either a reply, which may be any JSON value, or a failure of the transport.",
@@ -40,7 +35,8 @@
       "oneOf": [{ "required": ["reply"] }, { "required": ["failure"] }],
       "properties": {
         "reply": {},
-        "failure": { "type": "string", "enum": ["timeout", "verifier-unreachable"] }
+        "failure": { "type": "string", "enum": ["timeout", "verifier-unreachable"] },
+        "expected_digest": { "description": "A bundle digest the harness pinned. A reply without it, or with another one, is unknown-schema-or-version.", "type": "string" }
       }
     },
     "operation_input": {
@@ -48,8 +44,8 @@
       "additionalProperties": false,
       "properties": {
         "forbidden_operations": { "type": "array", "items": { "type": "string" } },
-        "on_violation": { "type": ["string", "null"] },
-        "redirect_target": { "type": ["string", "null"] }
+        "on_violation": { "description": "Any JSON value. Anything that is not null and not a known word blocks." },
+        "redirect_target": { "description": "Any JSON value." }
       }
     },
     "judge_input": {
@@ -65,10 +61,10 @@
     "expect": {
       "type": "object",
       "additionalProperties": false,
-      "anyOf": [{ "required": ["verdict", "violation_codes"] }, { "required": ["rejected"] }],
+      "anyOf": [{ "required": ["verdict"] }, { "required": ["rejected"] }],
       "properties": {
         "verdict": { "$ref": "#/$defs/verdict" },
-        "violation_codes": { "description": "The distinct violation codes, sorted.", "type": "array", "items": { "$ref": "#/$defs/full_id" } },
+        "violation_codes": { "description": "The distinct violation codes, sorted. Not used by judge cases.", "type": "array", "items": { "$ref": "#/$defs/full_id" } },
         "claim_status": { "const": "unverified" },
         "quarantined": { "type": "boolean" },
         "failure_mode": {
@@ -85,7 +81,7 @@
       "properties": {
         "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*:parity/[a-z0-9]+(-[a-z0-9]+)*$" },
         "kind": { "type": "string", "enum": ["config", "verifier-reply", "operation", "judge"] },
-        "gate_context": { "$ref": "#/$defs/gate_context" },
+        "gate_context": { "description": "Any string. A value that is not a member of ksre:gate-context is handled as tool-execution.", "type": "string" },
         "description": { "$ref": "#/$defs/text" },
         "input": { "type": "object" },
         "expect": { "$ref": "#/$defs/expect" }

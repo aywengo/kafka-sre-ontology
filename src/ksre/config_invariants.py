@@ -8,6 +8,7 @@ things.
 from __future__ import annotations
 
 import copy
+import math
 import operator
 import re
 from collections.abc import Callable, Mapping
@@ -49,22 +50,40 @@ def load_rules(path: str | Path | None = None) -> list[dict[str, Any]]:
 
 
 # --- reading values --------------------------------------------------------------------
+#
+# The reading rules are the same in every language. Trimming removes space, tab, CR and LF only.
+# An integer is a number with no fractional part and an absolute value of at most
+# 9007199254740991 (so 3 and 3.0 are both 3; 3.5, NaN and infinities are not integers), or a
+# string that, after trimming, is an optional sign and digits with a value inside the same bound.
+# A boolean is a bool, or the string true or false in any letter case. A string is a string
+# (trimmed), or an integral number or a bool rendered as Kafka writes it. A boolean is never an
+# integer. A larger magnitude is unknown and is never compared.
+
+MAX_INTEGER = 9007199254740991
+TRIM = " \t\n\r"
 
 
 def read_integer(value: Any) -> int | None:
-    """An int that is not a bool, or a string of digits with an optional sign. Else None."""
+    """An integer as defined above, or None."""
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
-        return value
-    if isinstance(value, str):
-        text = value.strip()
-        if _INTEGER.fullmatch(text):
-            try:
-                return int(text)
-            except ValueError:  # more digits than Python converts
-                return None
-    return None
+        number = value
+    elif isinstance(value, float):
+        if not math.isfinite(value) or value != math.floor(value):
+            return None
+        number = int(value)
+    elif isinstance(value, str):
+        text = value.strip(TRIM)
+        if not _INTEGER.fullmatch(text):
+            return None
+        digits = text.lstrip("+-").lstrip("0") or "0"
+        if len(digits) > len(str(MAX_INTEGER)):
+            return None
+        number = -int(digits) if text.startswith("-") else int(digits)
+    else:
+        return None
+    return number if abs(number) <= MAX_INTEGER else None
 
 
 def read_boolean(value: Any) -> bool | None:
@@ -72,7 +91,7 @@ def read_boolean(value: Any) -> bool | None:
     if isinstance(value, bool):
         return value
     if isinstance(value, str):
-        text = value.strip().lower()
+        text = value.strip(TRIM).lower()
         if text == "true":
             return True
         if text == "false":
@@ -81,13 +100,14 @@ def read_boolean(value: Any) -> bool | None:
 
 
 def read_string(value: Any) -> str | None:
-    """A string (stripped), or an int or bool written as Kafka writes it. Else None."""
+    """A string (trimmed), or an integral number or a bool written as Kafka writes it. Else None."""
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, int):
-        return str(value)
+    if isinstance(value, (int, float)):
+        number = read_integer(value)
+        return None if number is None else str(number)
     if isinstance(value, str):
-        return value.strip()
+        return value.strip(TRIM)
     return None
 
 
@@ -161,6 +181,10 @@ def evaluate_condition(cond: Mapping[str, Any], config: Mapping[str, Any], conte
     if cond["key"] not in subject_map:
         return None if cond.get("required") is True else False
     subject = reader(subject_map[cond["key"]])
+    if subject is not None and "domain" in cond:
+        # A value outside the domain is not understood, so the condition is unknown, not false.
+        if subject not in {_declared({"value": d, "type": cond["type"]}, reader) for d in cond["domain"]}:
+            return None
 
     if op == "in":
         if subject is None:
@@ -203,13 +227,15 @@ def _split_inputs(inputs: Any) -> tuple[Mapping[str, Any], Mapping[str, Any], li
         raise ValueError("config must be a mapping")
     if not isinstance(context, Mapping):
         raise ValueError("context must be a mapping")
+    if not all(isinstance(k, str) for k in config) or not all(isinstance(k, str) for k in context):
+        raise ValueError("config and context keys must be strings")
     if not isinstance(flags, list) or not all(isinstance(f, str) for f in flags):
         raise ValueError("flags must be a list of strings")
     return config, context, flags
 
 
 def evaluate_rule(rule: Mapping[str, Any], inputs: Any) -> str:
-    """violation, no-violation or indeterminate. Raises ValueError for invalid inputs."""
+    """violation, no-violation or indeterminate. Raises ValueError for inputs of the wrong shape."""
     config, context, flags = _split_inputs(inputs)
     result = _rule_result(rule, config, context, flags)
     if result is True:
@@ -220,9 +246,24 @@ def evaluate_rule(rule: Mapping[str, Any], inputs: Any) -> str:
 
 
 def evaluate_config(inputs: Any, gate_context: Any, rules: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """Evaluate every rule and return the result in the verdict payload shape."""
-    config, context, flags = _split_inputs(inputs)
+    """Evaluate every rule and return the result in the verdict payload shape.
+
+    An input that does not have the documented shape fails closed (ksre:violation-category/R4): one
+    missing-precondition violation, block on tool-execution and repair on proposal, claims unverified.
+    """
     gate = verdicts.resolve_gate_context(gate_context)
+    try:
+        config, context, flags = _split_inputs(inputs)
+    except ValueError as exc:
+        verdict = verdicts.MISSING_PRECONDITION_VERDICT[gate]
+        return {
+            "contract_version": verdicts.contract_version(),
+            "gate_context": gate,
+            "deterministic_verdict": verdict,
+            "verdict": verdict,
+            "violations": [{"code": MISSING_PRECONDITION, "category": MISSING_PRECONDITION, "message": f"cannot evaluate: {exc}"}],
+            "claim_status": verdicts.UNVERIFIED,
+        }
     if rules is None:
         rules = list(_vocabulary.shipped_rules())
     unreadable = verdicts.MISSING_PRECONDITION_VERDICT[gate]

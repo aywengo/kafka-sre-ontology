@@ -21,6 +21,16 @@ BY_ID = {c["id"]: c for c in CASES}
 CONTEXTS = ("tool-execution", "proposal")
 
 
+# Cases whose gate context is not a member. They are handled as tool-execution (R8) and are not paired.
+UNKNOWN_GATE_CASES = {
+    "ksre:parity/unknown-gate-context-config-isr-exceeds": "http",
+    "ksre:parity/unknown-gate-context-config-isr-unknown-replication-factor": "",
+    "ksre:parity/unknown-gate-context-reply-failure-timeout": "http",
+    "ksre:parity/unknown-gate-context-reply-valid-pass": "http",
+    "ksre:parity/unknown-gate-context-reply-names-the-unknown-context": "http",
+}
+
+
 def base_name(case_id: str) -> str:
     for gate in CONTEXTS:
         if case_id.endswith("-" + gate):
@@ -38,6 +48,9 @@ def test_case_ids_are_unique_and_keyed_by_gate_context_not_transport():
     assert len(ids) == len(set(ids))
     for case in CASES:
         assert case["id"].startswith("ksre:parity/")
+        if case["id"] in UNKNOWN_GATE_CASES:
+            assert case["gate_context"] == UNKNOWN_GATE_CASES[case["id"]]
+            continue
         assert case["id"].endswith("-" + case["gate_context"])
         assert case["gate_context"] in CONTEXTS
         for transport in ("stdio", "http", "hook", "mcp"):
@@ -93,6 +106,8 @@ def test_every_case_exists_for_both_gate_contexts():
     # Wherever the two verdicts of a rule differ (block against repair) a pair is needed; every case is paired.
     groups: dict[str, set[str]] = {}
     for case in CASES:
+        if case["id"] in UNKNOWN_GATE_CASES:
+            continue
         groups.setdefault(base_name(case["id"]), set()).add(case["gate_context"])
     assert all(gates == set(CONTEXTS) for gates in groups.values()), {k: v for k, v in groups.items() if v != set(CONTEXTS)}
 
@@ -113,6 +128,8 @@ def test_every_failure_mode_is_expected_somewhere_with_the_right_quarantine():
     seen: dict[tuple[str, str], bool] = {}
     for case in CASES:
         expect = case["expect"]
+        if case["gate_context"] not in CONTEXTS:
+            continue
         if "failure_mode" in expect:
             seen[(expect["failure_mode"], case["gate_context"])] = expect["quarantined"]
     assert seen == {
@@ -140,7 +157,7 @@ def test_the_judge_table_has_the_expected_verdicts():
                 case = BY_ID[f"ksre:parity/judge-{det}-{action}-{gate}"]
                 assert case["kind"] == "judge"
                 assert case["input"] == {"deterministic_verdict": det, "judge_action": None if action == "none" else action}
-                assert case["expect"] == {"verdict": verdict, "violation_codes": []}
+                assert case["expect"] == {"verdict": verdict}
 
 
 def test_refused_judge_actions_are_covered():
@@ -187,7 +204,7 @@ def test_wrong_codes_and_extra_keys_are_reported():
 def test_a_refused_action_is_compared():
     case = copy.deepcopy(BY_ID["ksre:parity/judge-block-refused-pass-tool-execution"])
     assert parity.run_case(case) == {"rejected": True}
-    case["expect"] = {"verdict": "block", "violation_codes": []}
+    case["expect"] = {"verdict": "block"}
     assert parity.check_case(case)
     accepted = copy.deepcopy(BY_ID["ksre:parity/judge-block-none-tool-execution"])
     accepted["expect"] = {"rejected": True}
@@ -233,7 +250,7 @@ def write_parity(tmp_path: Path, cases: list[dict[str, Any]]) -> Path:
 def test_shipped_parity_file_is_clean_under_validate():
     res = validate.run(DEFINITIONS, None, OPERATIONAL, CONFORMANCE)
     assert not res.problems, "\n".join(str(p) for p in res.problems)
-    assert res.parity_cases == len(CASES) == 176
+    assert res.parity_cases == len(CASES) == 301
 
 
 def test_validate_run_without_conformance_still_works():
@@ -245,12 +262,12 @@ def test_validate_run_without_conformance_still_works():
 def test_cli_summary_counts_parity_cases(capsys):
     args = ["validate", "--definitions", str(DEFINITIONS), "--operational", str(OPERATIONAL), "--conformance", str(CONFORMANCE)]
     assert cli.main(args) == 0
-    assert capsys.readouterr().out.strip() == "ok: 12 terms in 2 definitions file(s); 5 operational file(s); 176 parity case(s)"
+    assert capsys.readouterr().out.strip() == "ok: 12 terms in 2 definitions file(s); 5 operational file(s); 301 parity case(s)"
 
 
 def test_cli_conformance_accepts_a_single_file(capsys):
     assert cli.main(["validate", "--definitions", str(DEFINITIONS), "--conformance", str(PARITY_FILE)]) == 0
-    assert "176 parity case(s)" in capsys.readouterr().out
+    assert "301 parity case(s)" in capsys.readouterr().out
 
 
 def test_duplicate_case_id_is_a_problem(tmp_path):
@@ -289,7 +306,7 @@ def test_unsorted_codes_are_a_problem(tmp_path):
     "mutate",
     [
         lambda c: c["expect"].update(verdict="unverified"),
-        lambda c: c.update(gate_context="http"),
+        lambda c: c.update(gate_context=5),
         lambda c: c["expect"].update(failure_mode="exploded"),
         lambda c: c["expect"].update(claim_status="observed"),
         lambda c: c.update(kind="mystery"),
@@ -316,3 +333,78 @@ def test_judge_input_words_are_checked_against_the_verdict_term(tmp_path):
 def test_a_missing_conformance_path_is_a_problem(tmp_path):
     assert validate.run(DEFINITIONS, None, None, tmp_path / "nope").problems
     assert validate.run(DEFINITIONS, None, None, tmp_path).problems  # an empty directory
+
+
+# --- slice 4 ----------------------------------------------------------------------------------------------------
+
+SLICE4_NAMES = [
+    "reply-weak-repair-zookeeper-flag", "reply-weak-escalate-zookeeper-flag", "reply-weak-repair-strimzi",
+    "reply-weak-escalate-strimzi", "reply-weak-repair-missing-precondition", "reply-weak-escalate-missing-precondition",
+    "reply-weak-repair-verifier-failure-without-mode", "reply-weak-repair-unknown-schema-without-mode", "reply-stricter-than-required",
+    "reply-judge-escalation-dropped", "reply-judge-escalate-on-repair-kept",
+    "reply-digest-absent", "reply-digest-mismatch", "reply-digest-equal", "reply-digest-mismatch-and-extra-property",
+    "reply-digest-mismatch-and-unknown-version",
+    "reply-forbidden-with-redirect", "reply-forbidden-beside-a-redirect-violation", "reply-forbidden-block-valid",
+    "reply-quarantined-pass", "reply-quarantined-without-claim-status", "reply-quarantined-repair-unverified",
+    "reply-valid-failure-payload", "reply-failure-mode-wrong-code", "reply-failure-mode-extra-code", "reply-failure-mode-missing-claim-status",
+    "reply-leading-zero-patch-version", "reply-leading-zero-minor-version", "reply-leading-zero-major-version",
+    "reply-claims-derivation-cycle", "reply-claims-derivation-from-unverified", "reply-claims-valid-chain",
+    "operation-deny-and-redirect-to-cr", "operation-redirect-target-only", "operation-unknown-on-violation",
+    "operation-on-violation-uppercase", "operation-on-violation-leading-space", "operation-on-violation-empty",
+    "operation-on-violation-boolean", "operation-on-violation-mapping", "operation-redirect-target-number",
+    "operation-redirect-target-empty", "operation-deny-with-number-target",
+    "zookeeper-config-mode-capitalised", "zookeeper-config-mode-combined", "zookeeper-config-mode-empty",
+    "zookeeper-config-mode-boolean", "zookeeper-flag-mode-empty", "process-roles-mode-capitalised", "unrecognised-mode-no-keys",
+    "isr-equals-float-integral", "isr-float-with-fraction", "isr-at-integer-bound", "isr-above-integer-bound",
+    "throttle-zero-float", "throttle-zero-padded", "throttle-above-integer-bound",
+    "input-flags-as-string", "input-unknown-top-level-key", "input-config-not-a-mapping",
+]
+
+
+@pytest.mark.parametrize("name", SLICE4_NAMES)
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_slice4_cases_are_present_in_both_gate_contexts(name, gate):
+    assert f"ksre:parity/{name}-{gate}" in BY_ID
+
+
+def test_unknown_gate_context_cases_cover_config_and_reply():
+    assert {BY_ID[i]["kind"] for i in UNKNOWN_GATE_CASES} == {"config", "verifier-reply"}
+    assert BY_ID["ksre:parity/unknown-gate-context-config-isr-exceeds"]["expect"]["verdict"] == "block"
+    assert BY_ID["ksre:parity/unknown-gate-context-reply-failure-timeout"]["expect"]["quarantined"] is False
+
+
+def test_digest_cases_carry_the_pinned_digest():
+    for gate in CONTEXTS:
+        for name, verdict, mode in (("absent", None, "unknown-schema-or-version"), ("mismatch", None, "unknown-schema-or-version"), ("equal", "pass", None)):
+            case = BY_ID[f"ksre:parity/reply-digest-{name}-{gate}"]
+            assert case["input"]["expected_digest"] == "sha256:" + "a" * 64
+            assert case["expect"].get("failure_mode") == mode
+
+
+def test_judge_cases_carry_no_violation_codes_and_are_not_compared_on_them():
+    judge = [c for c in CASES if c["kind"] == "judge"]
+    assert len(judge) == 44
+    for case in judge:
+        assert set(case["expect"]) <= {"verdict", "rejected"}, case["id"]
+    case = copy.deepcopy(BY_ID["ksre:parity/judge-pass-escalate-proposal"])
+    case["expect"]["violation_codes"] = ["ksre:violation-category/forbidden-operation"]
+    assert parity.check_case(case) == []
+    assert parity.run_case(BY_ID["ksre:parity/judge-pass-escalate-proposal"]) == {"verdict": "escalate"}
+
+
+def test_config_inputs_of_the_wrong_shape_are_accepted_by_the_schema():
+    for name in ("input-flags-as-string", "input-unknown-top-level-key", "input-config-not-a-mapping"):
+        for gate in CONTEXTS:
+            case = BY_ID[f"ksre:parity/{name}-{gate}"]
+            assert case["expect"]["claim_status"] == "unverified"
+            assert case["expect"]["violation_codes"] == ["ksre:violation-category/missing-precondition"]
+            assert case["expect"]["verdict"] == ("block" if gate == "tool-execution" else "repair")
+
+
+def test_the_claim_cases_cover_the_three_claim_rules():
+    for gate in CONTEXTS:
+        assert BY_ID[f"ksre:parity/reply-claims-derivation-cycle-{gate}"]["expect"]["failure_mode"] == "malformed-reply"
+        assert BY_ID[f"ksre:parity/reply-claims-derivation-from-unverified-{gate}"]["expect"]["failure_mode"] == "malformed-reply"
+        valid = BY_ID[f"ksre:parity/reply-claims-valid-chain-{gate}"]
+        assert valid["expect"] == {"verdict": "pass", "violation_codes": []}
+        assert [c["status"] for c in valid["input"]["reply"]["claims"]] == ["observed", "inferred"]

@@ -12,12 +12,30 @@
 # A condition is true, false or unknown. A comparison on an absent key is false (the
 # rule does not apply) unless the condition says required: true, which makes it
 # unknown. A comparison whose second key is absent, or a value that cannot be read as
-# the declared type, is unknown. Presence checks are never unknown. A flags condition
-# with key --zookeeper matches an entry that is equal to --zookeeper or starts with
-# --zookeeper=, so a flag written with an attached value is found. It does not match
-# --zookeeper-foo or any other longer name. all is a Kleene
-# AND and any is a Kleene OR; the rule is all AND any. true is a violation, false is
-# no-violation and unknown is indeterminate, which is handled as a missing precondition.
+# the declared type, is unknown. A comparison may carry domain: [...]. A subject that,
+# read as the declared type, is not in the domain makes the condition unknown, so a
+# value the rule does not understand is never taken as "not this". The match is exact
+# and case-sensitive. Presence checks are never unknown. all is a Kleene AND and any
+# is a Kleene OR; the rule is all AND any. true is a violation, false is no-violation
+# and unknown is indeterminate, which is handled as a missing precondition.
+#
+# Reading values, the same in every language. Trimming removes space, tab, CR and LF
+# only. An integer is a number with no fractional part and an absolute value of at
+# most 9007199254740991, so 3 and 3.0 are both 3 and 3.5, NaN and infinities are not
+# integers, or a string that after trimming is an optional sign and digits within the
+# same bound. A boolean is never an integer. A larger magnitude is unknown and is
+# never compared. A boolean is a bool, or the string true or false in any letter
+# case. A string is a trimmed string, or an integral number or a bool written as
+# Kafka writes it (3, true). A non-integral number is not a string.
+#
+# Each entry of flags is one command-line token. Splitting a command line into tokens
+# is the caller's job. A flags condition with key --zookeeper matches a token that is
+# equal to --zookeeper or starts with --zookeeper=, so a flag written with an attached
+# value is found. It does not match --zookeeper-foo or any other longer name. Config
+# keys are compared exactly and case-sensitively.
+#
+# config holds effective values. To check a proposal against an existing topic, pass
+# the existing replication.factor in config together with the proposed keys.
 
 version: "0.3.0"
 namespace: ksre
@@ -40,10 +58,12 @@ config_invariants:
       Writes sent with weaker acks are not protected by the setting at all, so the
       config also gives no durability to those producers.
     remediation: >
-      Set min.insync.replicas to at most replication.factor minus one, so that one
-      replica can be lost and acks=all writes still succeed. Never set it above the
-      replication factor. Or raise the replication factor first, through a partition
-      reassignment, before raising the minimum.
+      When the replication factor is 2 or more, set min.insync.replicas to at most
+      replication.factor minus one, so that one replica can be lost and acks=all
+      writes still succeed. Never set it above the replication factor. With a
+      replication factor of 1 there is no margin to configure, so raise the
+      replication factor first, through a partition reassignment, before raising the
+      minimum.
     references:
       - "Apache Kafka documentation, Topic Configs: min.insync.replicas"
       - "Apache Kafka documentation, Broker Configs: min.insync.replicas"
@@ -65,6 +85,15 @@ config_invariants:
         expect: indeterminate
       - name: minimum is not a number
         given: {config: {min.insync.replicas: two, replication.factor: 3}}
+        expect: indeterminate
+      - name: a number with a zero fraction is an integer
+        given: {config: {min.insync.replicas: 4.0, replication.factor: 3}}
+        expect: violation
+      - name: a number with a fraction is not an integer
+        given: {config: {min.insync.replicas: 3.5, replication.factor: 3}}
+        expect: indeterminate
+      - name: a number above the integer bound
+        given: {config: {min.insync.replicas: 9007199254740993, replication.factor: 3}}
         expect: indeterminate
       - name: minimum not proposed
         given: {config: {replication.factor: 3}}
@@ -88,8 +117,10 @@ config_invariants:
       the data is the whole in-sync set.
     remediation: >
       Unless losing write availability on a single broker restart is the intended
-      trade, set min.insync.replicas to replication.factor minus one. If the equal
-      value is intended, record that decision and have a person confirm it.
+      trade, use replication.factor minus one when the replication factor is 2 or
+      more. With a replication factor of 1 there is no margin to configure, so raise
+      the replication factor first. If the equal value is intended, record that
+      decision and have a person confirm it.
     references:
       - "Apache Kafka documentation, Topic Configs: min.insync.replicas"
       - "Apache Kafka documentation, Broker Configs: min.insync.replicas"
@@ -128,7 +159,7 @@ config_invariants:
     explanation: >
       These rates are limits in bytes per second, so a rate of 0 is a limit of zero
       bytes per second. It is not a way to remove the limit, and replication that falls
-      under the throttle does not make progress. The documented way to remove a
+      under the throttle effectively stalls. The documented way to remove a
       throttle is to delete the throttle config entries: the rate entries and the
       lists of throttled replicas. A config that has none of these keys is clean.
     remediation: >
@@ -159,8 +190,14 @@ config_invariants:
       - name: no throttle keys
         given: {config: {min.insync.replicas: 2}}
         expect: no-violation
+      - name: rate written as 0.0
+        given: {config: {leader.replication.throttled.rate: 0.0}}
+        expect: violation
       - name: rate is not a number
         given: {config: {leader.replication.throttled.rate: unlimited}}
+        expect: indeterminate
+      - name: rate above the integer bound
+        given: {config: {leader.replication.throttled.rate: 9007199254740993}}
         expect: indeterminate
 
   - id: ksre:config-invariant/unclean-leader-election-enabled
@@ -208,7 +245,7 @@ config_invariants:
     category: ksre:violation-category/deprecated-or-removed
     when:
       all:
-        - {source: context, key: kraft_mode, op: eq, type: string, value: kraft, required: true}
+        - {source: context, key: kraft_mode, op: eq, type: string, value: kraft, required: true, domain: [kraft, zookeeper, both]}
       any:
         - {source: config, key_prefix: "zookeeper.", op: present}
     verdict: {tool-execution: block, proposal: repair}
@@ -245,6 +282,18 @@ config_invariants:
       - name: mode unknown and no ZooKeeper key
         given: {config: {min.insync.replicas: 2}}
         expect: no-violation
+      - name: mode written in another letter case
+        given: {config: {zookeeper.connect: placeholder-connection}, context: {kraft_mode: KRaft}}
+        expect: indeterminate
+      - name: mode that is not a known mode
+        given: {config: {zookeeper.connect: placeholder-connection}, context: {kraft_mode: combined}}
+        expect: indeterminate
+      - name: mode written as a boolean
+        given: {config: {zookeeper.connect: placeholder-connection}, context: {kraft_mode: true}}
+        expect: indeterminate
+      - name: unrecognised mode and no ZooKeeper key
+        given: {config: {min.insync.replicas: 2}, context: {kraft_mode: combined}}
+        expect: no-violation
 
   - id: ksre:config-invariant/zookeeper-flag-in-kraft-mode
     label: ZooKeeper flag on a KRaft target
@@ -252,23 +301,22 @@ config_invariants:
     category: ksre:violation-category/deprecated-or-removed
     when:
       all:
-        - {source: context, key: kraft_mode, op: eq, type: string, value: kraft, required: true}
+        - {source: context, key: kraft_mode, op: eq, type: string, value: kraft, required: true, domain: [kraft, zookeeper, both]}
       any:
         - {source: flags, key: "--zookeeper", op: present}
     verdict: {tool-execution: block, proposal: repair}
     explanation: >
-      The --zookeeper flag points a command at a ZooKeeper connection. It is found
-      whether it is written alone or with an attached value (--zookeeper=...). A KRaft cluster
-      has no ZooKeeper to connect to, so a command that needs the flag cannot work
-      against it, and the Kafka documentation lists the ZooKeeper connection among the
-      features KRaft removes. The target of a command on such a cluster is its brokers.
-      A target in migration (kraft_mode both) does not fire this rule. When the mode
-      of the target is not known and the flag is present, the result is indeterminate.
+      The --zookeeper flag points a command at a ZooKeeper connection. A KRaft cluster
+      has none. Commands address such a cluster through its brokers, with the bootstrap
+      option of the tool. The flag is found whether it is written alone or with an
+      attached value (--zookeeper=...). Each entry of flags is one command-line token,
+      and splitting a command line into tokens is the caller's job. A target in
+      migration (kraft_mode both) does not fire this rule. When the mode of the target
+      is not known, or is not one of kraft, zookeeper and both, and the flag is
+      present, the result is indeterminate.
     remediation: >
       Drop the --zookeeper flag and address the cluster through its brokers, with the
       bootstrap option that the tool provides for that.
-    references:
-      - "Apache Kafka documentation, KRaft vs ZooKeeper: removed ZooKeeper features"
     examples:
       - name: flag on a KRaft target
         given: {flags: ["--zookeeper"], context: {kraft_mode: kraft}}
@@ -294,6 +342,9 @@ config_invariants:
       - name: mode unknown and no flag
         given: {flags: ["--describe"]}
         expect: no-violation
+      - name: unrecognised mode and the flag present
+        given: {flags: ["--zookeeper"], context: {kraft_mode: ""}}
+        expect: indeterminate
 
   - id: ksre:config-invariant/kraft-process-roles-in-zookeeper-mode
     label: process.roles on a ZooKeeper target
@@ -301,7 +352,7 @@ config_invariants:
     category: ksre:violation-category/version-mismatch
     when:
       all:
-        - {source: context, key: kraft_mode, op: eq, type: string, value: zookeeper, required: true}
+        - {source: context, key: kraft_mode, op: eq, type: string, value: zookeeper, required: true, domain: [kraft, zookeeper, both]}
       any:
         - {source: config, key: process.roles, op: present}
     verdict: {tool-execution: block, proposal: repair}
@@ -337,6 +388,12 @@ config_invariants:
       - name: mode unknown and no roles
         given: {config: {min.insync.replicas: 2}}
         expect: no-violation
+      - name: mode written in another letter case
+        given: {config: {process.roles: broker}, context: {kraft_mode: ZooKeeper}}
+        expect: indeterminate
+      - name: unrecognised mode and no roles
+        given: {config: {min.insync.replicas: 2}, context: {kraft_mode: ZooKeeper}}
+        expect: no-violation
 
   - id: ksre:config-invariant/strimzi-removed-api-version
     label: Removed Strimzi API version
@@ -352,14 +409,18 @@ config_invariants:
       Strimzi replaced the v1alpha1 and v1beta1 API versions of its custom resources
       with newer ones. A Strimzi release whose custom resource definitions no longer
       serve an old version does not accept a resource written with it, and the Strimzi
-      documentation says to convert resources before upgrading to such a release.
+      documentation says to convert resources before upgrading to such a release. This
+      rule covers only v1alpha1 and v1beta1. Whether any other version is served
+      depends on the Strimzi release of the target and is the concern of the pinned
+      catalogue.
     remediation: >
-      Convert the resource to the current API version with the conversion tool that
-      the Strimzi documentation describes, review the result, and apply the converted
-      resource instead of the old one.
+      Convert the resource to an API version that the target's Strimzi release serves,
+      following the conversion procedure in the Strimzi documentation for that
+      release, review the result, and apply the converted resource instead of the old
+      one.
     references:
-      - "Strimzi blog, Path to CRD v1"
-      - "Strimzi documentation, Deploying and Managing: upgrading and the v1 API conversion"
+      - "Strimzi blog, API conversion"
+      - "Strimzi documentation, Deploying and Managing: upgrading Strimzi"
     examples:
       - name: v1beta1 resource
         given: {context: {strimzi_api_version: "kafka.strimzi.io/v1beta1"}}

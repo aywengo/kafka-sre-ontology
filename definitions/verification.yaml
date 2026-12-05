@@ -34,7 +34,9 @@ terms:
         label: repair
         definition: >
           A deterministic check failed in a way the author can fix. The result is
-          returned with structured feedback and the author tries again.
+          returned with structured feedback and the author tries again. It is also the
+          result when a verification of a proposal could not complete and is tried
+          again.
       - id: ksre:verification-verdict/block
         label: block
         definition: >
@@ -55,7 +57,9 @@ terms:
           Monotonicity. A secondary probabilistic evaluator may annotate any result,
           and may change pass to escalate. It changes nothing else. It never lowers
           block or repair, never turns escalate back into pass, and never sets repair
-          or block.
+          or block. A final verdict is what the judge rule gives for the deterministic
+          verdict and the judge action; a reply that drops a judge escalation is
+          malformed.
       - id: ksre:verification-verdict/R4
         text: >
           An unknown schema or version is handled as the table says, per gate context.
@@ -64,7 +68,9 @@ terms:
           A malformed reply, a timeout and an unreachable required verifier are
           handled as the table says, per gate context. On a proposal the content is
           also quarantined: its claims are unverified, and it is not presented as
-          checked or used as the basis of an action until a verifier run completes.
+          checked or used as the basis of an action until a verifier run completes. A
+          result may carry quarantined true only with claim_status unverified and a
+          deterministic verdict other than pass.
       - id: ksre:verification-verdict/R6
         text: >
           Precedence. A ksre:forbidden-operation is block in every gate context, even
@@ -78,6 +84,26 @@ terms:
         text: >
           A result whose gate context is missing or unknown is handled as
           tool-execution, the strictest context.
+      - id: ksre:verification-verdict/R9
+        text: >
+          The deterministic verdict is at least as strict as every violation code
+          requires in this gate context: a config-invariant code requires that rule's
+          verdict for the gate context; missing-precondition requires what
+          ksre:violation-category/R4 says; unknown-schema-or-version and
+          verifier-failure require the table's verdict; forbidden-operation and
+          secret-exposure require block. A reply that breaks this is a malformed reply.
+          A stricter verdict than required is valid.
+      - id: ksre:verification-verdict/R10
+        text: >
+          The verdict of an operation when no forbidden operation applies. No
+          on_violation and no redirect target is pass. An on_violation of exactly
+          deny_and_redirect_to_gitops or deny_and_redirect_to_cr is repair, with the
+          redirect target included when it is a non-empty string. No on_violation with a
+          non-empty string redirect target is repair. Anything else that is not null,
+          such as block_destructive, an unknown or empty string, another letter case, a
+          boolean, a mapping or a redirect target that is not a string, is block with
+          ownership-violation and no redirect target. A forbidden operation wins over
+          all of it.
     table:   # the verdict for each verifier failure, by gate context
       rows: ksre:verifier-failure-mode
       columns: ksre:gate-context
@@ -150,6 +176,15 @@ terms:
           ksre:verification-verdict/R7, is a malformed-reply.
       - id: ksre:verifier-failure-mode/R2
         text: A failure mode is never read as pass.
+      - id: ksre:verifier-failure-mode/R3
+        text: >
+          Checks are applied in this order and the first that fails decides the failure
+          mode: (1) the reply is a mapping with a well-formed contract_version, else
+          malformed-reply; (2) the contract_version is a supported one, else
+          unknown-schema-or-version; (3) the reply passes its schema, else
+          malformed-reply; (4) when a bundle digest is expected, the reply carries the
+          same one, else unknown-schema-or-version; (5) every other rule, else
+          malformed-reply.
 
   - id: ksre:claim-evidence-status
     label: Claim evidence status
@@ -172,8 +207,9 @@ terms:
     rules:
       - id: ksre:claim-evidence-status/R1
         text: >
-          Every claim has exactly one status. A missing or unknown status is
-          unverified.
+          The producer of a result gives every claim exactly one status, and gives
+          unverified to a claim whose support is missing or unknown. A reply in which a
+          claim has no status, or an unknown one, is a malformed reply.
       - id: ksre:claim-evidence-status/R2
         text: >
           unverified is a status of a claim. It is never a verification verdict.
@@ -253,4 +289,11 @@ terms:
         text: >
           A check that cannot be evaluated because an input is absent or unreadable is
           reported as missing-precondition. It is block on tool-execution and repair on
-          proposal, its claim status is unverified, and it is never pass.
+          proposal, its claim status is unverified, and it is never pass. The same holds
+          for an evaluation input that does not have the documented shape.
+      - id: ksre:violation-category/R5
+        text: >
+          A forbidden operation is reported with the code forbidden-operation.
+          ksre:forbidden-operation/secret-read and
+          ksre:forbidden-operation/credential-in-arguments are also reported with
+          secret-exposure.

@@ -79,8 +79,9 @@ takes a directory of mapping files. The command checks the files against the JSO
   members of `ksre:gate-context`;
 - every config invariant has at least one `violation` and one `no-violation` example, and every
   example evaluates to its `expect`;
-- every parity case has a unique id, known verdict, gate-context, failure-mode and claim-status
-  words, and sorted expected violation codes that are all known.
+- every parity case has a unique id (a repeated mapping key in a parity file is an error), known
+  verdict, failure-mode and claim-status words, and sorted expected violation codes that are all
+  known, and every case runs through `ksre.parity.check_case` and gets the result it expects.
 
 It exits 0 when everything is clean, and 2 with one line per problem otherwise.
 
@@ -210,8 +211,9 @@ The payload is described by [`schema/verdict.schema.json`](schema/verdict.schema
 
 A consumer pins a ksre `0.3.x` release and the SHA-256 digest of the contract bundle. The digest is
 in [`contract-manifest.json`](contract-manifest.json), next to the list of files and their hashes.
-The bundle is every `definitions/*.yaml`, `operational/*.yaml`, `schema/*.json` and
-`conformance/*.yaml` file. The manifest and this README are not part of it. Each file is hashed after
+The bundle is every `.yaml` or `.yml` file under `definitions/`, `operational/` and `conformance/`,
+and every `.json` file under `schema/`. Files whose name starts with a dot, the manifest and this
+README are not part of it. Each file is hashed after
 CRLF is replaced with LF, and the digest is the SHA-256 of one line `<file hash>  <path>` per file,
 sorted by path. An installed wheel carries the same files and the manifest, so it gives the same
 digest.
@@ -223,8 +225,12 @@ uv run ksre bundle --write    # regenerate contract-manifest.json
 ```
 
 A consumer that pinned `0.2.0` moves to `0.3.x`, because `0.2.0` has no verdict contract. A reply
-whose `contract_version` is not `0.3.x`, or whose `bundle_digest` differs from the pinned digest, is
-handled as `unknown-schema-or-version`.
+whose `contract_version` is a well-formed `N.N.N` that is not `0.3.x`, or that has no `bundle_digest`
+or a different one when a digest is pinned, is handled as `unknown-schema-or-version`. A reply whose
+`contract_version` is missing or ill-formed (for example `0.3.01`) is a `malformed-reply`.
+
+Any change to a file under `definitions/`, `operational/`, `schema/` or `conformance/` changes the
+digest. Run `ksre bundle --write` in the same change.
 
 ## Parity fixtures
 
@@ -238,15 +244,41 @@ same cases and must get the same verdict and the same violation codes. A case is
 `ksre.parity` is the reference runner. `load_cases()` reads the cases, `run_case(case)` returns what
 the helpers produce, and `check_case(case)` returns the differences from what the case expects.
 
+A case's `gate_context` is any string. A value that is not a member of `ksre:gate-context` is handled
+as `tool-execution`, and the fixtures include such cases.
+
+### How results are compared
+
+- `verdict` and the sorted set of distinct `violation_codes` are always compared. The other keys of
+  `expect` (`claim_status`, `quarantined`, `failure_mode`) are compared only when the case has them.
+  A judge case compares only the `verdict`, or `rejected` when the action is refused.
+- The checks of a reply run in this order, and the first that fails decides the failure mode: the
+  reply is a mapping with a well-formed `contract_version` (else `malformed-reply`); the version is
+  supported (else `unknown-schema-or-version`); the reply passes its schema (else `malformed-reply`);
+  when a digest is pinned the reply carries the same one (else `unknown-schema-or-version`); every
+  other rule (else `malformed-reply`).
+- Numbers are read the same way in every language. Trimming removes space, tab, CR and LF only. An
+  integer is a number with no fractional part and an absolute value of at most `9007199254740991`
+  (so `3` and `3.0` are both 3, and `3.5`, NaN and infinities are not integers), or a string that
+  after trimming is an optional sign and digits inside the same bound. A boolean is never an integer,
+  and a larger magnitude is unknown and never compared. A boolean is a bool, or the string `true` or
+  `false` in any letter case. A string is a trimmed string, or an integral number or a bool written as
+  Kafka writes it (`3`, `true`).
+- The `config` of an input holds effective values. To check a proposal against an existing topic,
+  pass the `replication.factor` of that topic in `config` together with the proposed keys. An input
+  of the wrong shape fails closed as a missing precondition.
+- Rules passed to `evaluate_config` that are not the shipped ones can produce violation codes that
+  `check_payload` does not know. A payload with such a code is a `malformed-reply`.
+
 ## Related repositories
 
 These repositories are the intended consumers of this contract:
 
 - [kafka-sre-verifier-mcp](https://github.com/aywengo/kafka-sre-verifier-mcp): a stateless verifier
-  service that produces verdict payloads over its stdio and loopback HTTP transports and evaluates
-  configs against these rules.
+  service. It is intended to produce verdict payloads over its stdio and loopback HTTP transports
+  and to evaluate configs against these rules.
 - [kafka-sre-harness-local](https://github.com/aywengo/kafka-sre-harness-local): a local on-call
-  harness whose hooks apply the fail-closed rule per gate context.
+  harness. Its hooks are intended to apply the fail-closed rule per gate context.
 
 
 ## Write a mapping for your repo

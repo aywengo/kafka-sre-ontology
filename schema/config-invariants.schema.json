@@ -16,7 +16,7 @@
   },
   "$defs": {
     "text": { "type": "string", "minLength": 1 },
-    "scalar": { "type": ["string", "integer", "boolean"] },
+    "scalar": { "description": "A string, a number or a boolean. Numbers are read as integers only when they have no fractional part.", "type": ["string", "number", "boolean"] },
     "rule_id": {
       "description": "The id of a rule is the violation code it reports.",
       "type": "string",
@@ -54,7 +54,7 @@
       ]
     },
     "compare_integer_value": {
-      "description": "Compare a key with an integer. The only shape that allows gt, ge, lt and le.",
+      "description": "Compare a key with an integer. The only shape that allows gt, ge, lt and le. An integer is a number with no fractional part and an absolute value of at most 9007199254740991, or a string of an optional sign and digits within the same bound, after trimming space, tab, CR and LF.",
       "type": "object",
       "required": ["source", "key", "op", "type", "value"],
       "additionalProperties": false,
@@ -64,7 +64,13 @@
         "op": { "type": "string", "enum": ["eq", "ne", "gt", "ge", "lt", "le"] },
         "type": { "const": "integer" },
         "value": { "type": "integer" },
-        "required": { "type": "boolean" }
+        "required": { "type": "boolean" },
+        "domain": {
+          "description": "The values the subject may have, read as the declared type. A subject outside the domain makes the condition unknown. The comparison is exact and case-sensitive.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/scalar" }
+        }
       }
     },
     "compare_boolean_value": {
@@ -77,7 +83,13 @@
         "op": { "type": "string", "enum": ["eq", "ne"] },
         "type": { "const": "boolean" },
         "value": { "type": "boolean" },
-        "required": { "type": "boolean" }
+        "required": { "type": "boolean" },
+        "domain": {
+          "description": "The values the subject may have, read as the declared type. A subject outside the domain makes the condition unknown. The comparison is exact and case-sensitive.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/scalar" }
+        }
       }
     },
     "compare_string_value": {
@@ -90,7 +102,13 @@
         "op": { "type": "string", "enum": ["eq", "ne"] },
         "type": { "const": "string" },
         "value": { "type": "string" },
-        "required": { "type": "boolean" }
+        "required": { "type": "boolean" },
+        "domain": {
+          "description": "The values the subject may have, read as the declared type. A subject outside the domain makes the condition unknown. The comparison is exact and case-sensitive.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/scalar" }
+        }
       }
     },
     "compare_other": {
@@ -104,7 +122,13 @@
         "op": { "type": "string", "enum": ["eq", "ne", "gt", "ge", "lt", "le"] },
         "type": { "const": "integer" },
         "other": { "$ref": "#/$defs/operand" },
-        "required": { "type": "boolean" }
+        "required": { "type": "boolean" },
+        "domain": {
+          "description": "The values the subject may have, read as the declared type. A subject outside the domain makes the condition unknown. The comparison is exact and case-sensitive.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/scalar" }
+        }
       }
     },
     "in_values": {

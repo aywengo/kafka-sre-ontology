@@ -53,7 +53,7 @@ def run_case(case: Mapping[str, Any]) -> dict[str, Any]:
     if kind == "verifier-reply":
         if "failure" in given:
             return _observed(verdicts.fail_closed(given["failure"], gate))
-        return _observed(verdicts.resolve_reply(given["reply"], gate))
+        return _observed(verdicts.resolve_reply(given["reply"], gate, expected_digest=given.get("expected_digest")))
     if kind == "operation":
         return _observed(
             verdicts.operation_verdict(
@@ -68,7 +68,7 @@ def run_case(case: Mapping[str, Any]) -> dict[str, Any]:
             final = verdicts.apply_judge(given["deterministic_verdict"], given["judge_action"])
         except ValueError:
             return {"rejected": True}
-        return {"verdict": final, "violation_codes": []}
+        return {"verdict": final}
     raise ValueError(f"unknown case kind {kind!r}")
 
 
@@ -83,7 +83,10 @@ def check_case(case: Mapping[str, Any]) -> list[str]:
         return differences
     if observed.get("rejected") is True:
         return ["rejected: the action was refused but the case does not expect that"]
-    keys = ["verdict", "violation_codes"] + [k for k in expect if k not in ("verdict", "violation_codes", "rejected")]
+    if case["kind"] == "judge":
+        keys = ["verdict"]  # violation codes are not meaningful for a judge case
+    else:
+        keys = ["verdict", "violation_codes"] + [k for k in expect if k not in ("verdict", "violation_codes", "rejected")]
     for key in keys:
         want = expect.get(key, [] if key == "violation_codes" else None)
         got = observed.get(key)

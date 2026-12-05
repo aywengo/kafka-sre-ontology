@@ -10,7 +10,7 @@ from typing import Any
 import yaml
 from jsonschema import ValidationError
 
-from . import config_invariants, schemas
+from . import config_invariants, parity, schemas
 
 MAX_MESSAGE = 200
 
@@ -68,11 +68,28 @@ def yaml_files(directory: Path) -> list[Path]:
     return sorted(p for p in directory.iterdir() if p.is_file() and p.suffix in (".yaml", ".yml"))
 
 
-def load_yaml(path: Path, problems: list[Problem]) -> Any:
+class UniqueKeyLoader(yaml.SafeLoader):
+    """A safe loader that fails on a duplicate mapping key instead of keeping the last one."""
+
+    def construct_mapping(self, node: Any, deep: bool = False) -> dict[Any, Any]:
+        seen: set[Any] = set()
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            try:
+                hash(key)
+            except TypeError:
+                continue
+            if key in seen:
+                raise yaml.constructor.ConstructorError(None, None, f"duplicate key {key!r}", key_node.start_mark)
+            seen.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
+def load_yaml(path: Path, problems: list[Problem], unique_keys: bool = False) -> Any:
     """Parse one YAML file. Returns None, with a problem recorded, when that fails."""
     try:
         with open(path, encoding="utf-8") as handle:
-            data = yaml.safe_load(handle)
+            data = yaml.load(handle, Loader=UniqueKeyLoader) if unique_keys else yaml.safe_load(handle)
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         problems.append(Problem(str(path), "", f"cannot read YAML: {one_line(str(exc))}"))
         return None
@@ -517,11 +534,13 @@ def check_config_invariants(
 
     known_verdicts and known_contexts hold the short member names, because payloads use
     the short words. known_categories holds full ids. An empty set means the term is not
-    known at all, and that check is skipped.
+    known at all: one Problem says so, and the checks that need it are skipped.
     """
     problems: list[Problem] = []
     if seen_rule_ids is None:
         seen_rule_ids = set()
+    if not (known_categories and known_verdicts and known_contexts):
+        problems.append(Problem(str(path), "", "cannot check config invariants against the verification terms: verification terms not found"))
 
     for ri, rule in enumerate(doc.get("config_invariants", [])):
         at = f"config_invariants[{ri}]"
@@ -581,7 +600,6 @@ def check_parity(
     doc: dict[str, Any],
     known_codes: set[str],
     known_verdicts: set[str],
-    known_contexts: set[str],
     known_failure_modes: set[str],
     known_claim_statuses: set[str],
     seen_case_ids: set[str],
@@ -599,8 +617,6 @@ def check_parity(
             problems.append(Problem(str(path), f"{at}.id", f"duplicate parity case id {cid!r}"))
         else:
             seen_case_ids.add(cid)
-        if unknown(case["gate_context"], known_contexts):
-            problems.append(Problem(str(path), f"{at}.gate_context", f"gate context {case['gate_context']!r} is not a member of ksre:gate-context"))
         given = case.get("input", {})
         if case["kind"] == "judge" and isinstance(given, dict) and unknown(given.get("deterministic_verdict"), known_verdicts):
             problems.append(
@@ -845,12 +861,13 @@ def check_conformance_path(conformance: Path, result: Result, terms: dict[str, T
     categories = members("ksre:violation-category", False)
     known_codes = categories | (rule_ids or {r["id"] for r in config_invariants.load_rules()})
     known_verdicts = members("ksre:verification-verdict", True)
-    known_contexts = members("ksre:gate-context", True)
     known_modes = members("ksre:verifier-failure-mode", True)
     known_statuses = members("ksre:claim-evidence-status", True)
     seen_case_ids: set[str] = set()
+    if not (categories and known_verdicts and known_modes and known_statuses):
+        problems.append(Problem(str(conformance), "", "cannot check parity cases against the verification terms: verification terms not found"))
     for path in paths:
-        data = load_yaml(path, problems)
+        data = load_yaml(path, problems, unique_keys=True)
         if data is None:
             continue
         found = schema_problems(path, data, schemas.PARITY)
@@ -859,8 +876,15 @@ def check_conformance_path(conformance: Path, result: Result, terms: dict[str, T
             continue
         result.parity_cases += len(data["parity_cases"])
         problems.extend(
-            check_parity(path, data, known_codes, known_verdicts, known_contexts, known_modes, known_statuses, seen_case_ids)
+            check_parity(path, data, known_codes, known_verdicts, known_modes, known_statuses, seen_case_ids)
         )
+        for ci, case in enumerate(data["parity_cases"]):
+            try:
+                differences = parity.check_case(case)
+            except Exception as exc:  # noqa: BLE001 - a case the runner cannot run is a problem, not a crash
+                differences = [f"cannot be run: {type(exc).__name__}"]
+            for difference in differences:
+                problems.append(Problem(str(path), f"parity_cases[{ci}]", f"{case['id']}: {difference}"))
     return problems
 
 

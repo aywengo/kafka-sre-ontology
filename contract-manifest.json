@@ -1,11 +1,11 @@
 {
   "contract_version": "0.3.0",
   "algorithm": "sha256",
-  "digest": "sha256:8b19dfedfec09e4b2c35b79188ba5df03ca523d632507ce401687531c801e5db",
+  "digest": "sha256:db36a42af3ee6b93dc617d86cd32a8453583207d0675c651343d79fee7e16b32",
   "files": [
     {
       "path": "conformance/parity.yaml",
-      "sha256": "e19b0879e162fc8cd5ef2a173b36b995b47eaafd6fb5c61c0092a1256585578e"
+      "sha256": "3a28effee9d0b995c61501372bbd77cad46557a540ac64904cc717dd45f29130"
     },
     {
       "path": "definitions/safety.yaml",
@@ -13,7 +13,7 @@
     },
     {
       "path": "definitions/verification.yaml",
-      "sha256": "ff15b6c252f713b7340c3166c2a47bed3c0970b2a61040a4efdbe653209852b2"
+      "sha256": "d59c616e9514604fbe94c7c89953d899e26db30f05ac73f777c7d57877249fad"
     },
     {
       "path": "operational/actions.yaml",
@@ -29,7 +29,7 @@
     },
     {
       "path": "operational/config_invariants.yaml",
-      "sha256": "8dff0947471a987df6507246f487388e6e755c714fa44edc0401dc8e33d5ee46"
+      "sha256": "b9021120274c4750ac228ef4268b6ef15ecd63a3dc92012e3708f393eee1eedc"
     },
     {
       "path": "operational/ownership.yaml",
@@ -53,7 +53,7 @@
     },
     {
       "path": "schema/config-invariants.schema.json",
-      "sha256": "2fbc984eb488651b9e1eabb666e432a7891ff57082130a8afa89868bab63f705"
+      "sha256": "9e3018e10242f5f0e1e6403466cdf66c3c633d6067c8a71cc4a8de81ba0486e5"
     },
     {
       "path": "schema/definitions.schema.json",
@@ -69,11 +69,11 @@
     },
     {
       "path": "schema/parity.schema.json",
-      "sha256": "9162c5080a075a966aaa5cb12f00b9a40c69c62e420d4c9f3213e4743c71a653"
+      "sha256": "4e89b89bd0f55f0ec5066e3de2831ea16f6b951d22cea0d2fce927f547bfd0f4"
     },
     {
       "path": "schema/verdict.schema.json",
-      "sha256": "84a09fd9b51efbcda2e9d0de39e0af09bd97c13633b62833bc9c22ddab3d4cf5"
+      "sha256": "b56d7f8f97c99a6085b2bb5f27eefef563588e8c49ffba6d6a7b1d4f64f2c892"
     }
   ]
 }

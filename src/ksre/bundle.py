@@ -1,8 +1,8 @@
 """The contract bundle: which files make it up, and its SHA-256 digest.
 
-The bundle is every definitions/*.yaml, operational/*.yaml, schema/*.json and
-conformance/*.yaml file under the bundle root. The root is the parent of the schema
-directory, so a source checkout and an installed wheel hash the same logical paths. The
+The bundle is every definitions, operational and conformance .yaml or .yml file and every
+schema/*.json file under the bundle root. Files whose name starts with a dot are ignored. The
+root is the parent of the schema directory, so a source checkout and an installed wheel hash the same logical paths. The
 manifest and the README are not part of the bundle.
 """
 
@@ -21,7 +21,14 @@ from . import schemas
 
 MANIFEST_NAME = "contract-manifest.json"
 ALGORITHM = "sha256"
-PATTERNS = (("definitions", "*.yaml"), ("operational", "*.yaml"), ("schema", "*.json"), ("conformance", "*.yaml"))
+PATTERNS = (
+    ("definitions", ("*.yaml", "*.yml")),
+    ("operational", ("*.yaml", "*.yml")),
+    ("schema", ("*.json",)),
+    ("conformance", ("*.yaml", "*.yml")),
+)
+# Files whose own `version` must equal the manifest version.
+VERSIONED = ("definitions/verification.yaml", "operational/config_invariants.yaml", "conformance/parity.yaml")
 
 
 def bundle_root() -> Path:
@@ -38,10 +45,11 @@ def bundle_files(root: Path | None = None) -> list[str]:
     base = root if root is not None else bundle_root()
     found = [
         p.relative_to(base).as_posix()
-        for directory, pattern in PATTERNS
+        for directory, patterns in PATTERNS
         if (base / directory).is_dir()
+        for pattern in patterns
         for p in (base / directory).glob(pattern)
-        if p.is_file()
+        if p.is_file() and not p.name.startswith(".")
     ]
     return sorted(found)
 
@@ -73,13 +81,18 @@ def compute(root: Path | None = None, version: str | None = None) -> dict[str, A
     }
 
 
-def definitions_version(root: Path | None = None) -> str | None:
+def file_version(root: Path | None, rel: str) -> str | None:
+    """The `version` field of one bundle file, or None when it cannot be read."""
     base = root if root is not None else bundle_root()
     try:
-        doc = yaml.safe_load((base / "definitions" / "verification.yaml").read_text(encoding="utf-8"))
+        doc = yaml.safe_load((base / rel).read_text(encoding="utf-8"))
         return str(doc["version"])
     except (OSError, yaml.YAMLError, KeyError, TypeError):
         return None
+
+
+def definitions_version(root: Path | None = None) -> str | None:
+    return file_version(root, VERSIONED[0])
 
 
 def render(manifest: dict[str, Any]) -> str:
@@ -89,9 +102,10 @@ def render(manifest: dict[str, Any]) -> str:
 def write(root: Path | None = None, version: str | None = None) -> dict[str, Any]:
     """Regenerate the manifest. Refuses when the versions disagree."""
     wanted = version if version is not None else ksre.__version__
-    in_yaml = definitions_version(root)
-    if in_yaml != wanted:
-        raise ValueError(f"version {wanted!r} differs from the version of definitions/verification.yaml ({in_yaml!r})")
+    for rel in VERSIONED:
+        found = file_version(root, rel)
+        if found != wanted:
+            raise ValueError(f"version {wanted!r} differs from the version of {rel} ({found!r})")
     manifest = compute(root, wanted)
     manifest_path(root).write_text(render(manifest), encoding="utf-8")
     return manifest
@@ -111,11 +125,10 @@ def check(root: Path | None = None, version: str | None = None) -> list[str]:
         return [f"{path}: cannot read the manifest: {exc}"]
     if manifest.get("contract_version") != wanted:
         problems.append(f"manifest contract_version {manifest.get('contract_version')!r} differs from the package version {wanted!r}")
-    in_yaml = definitions_version(root)
-    if manifest.get("contract_version") != in_yaml:
-        problems.append(
-            f"manifest contract_version {manifest.get('contract_version')!r} differs from the version of definitions/verification.yaml ({in_yaml!r})"
-        )
+    for rel in VERSIONED:
+        found = file_version(root, rel)
+        if manifest.get("contract_version") != found:
+            problems.append(f"manifest contract_version {manifest.get('contract_version')!r} differs from the version of {rel} ({found!r})")
     actual = {e["path"]: e["sha256"] for e in entries(root)}
     for rel in sorted(set(committed) - set(actual)):
         problems.append(f"{rel}: listed in the manifest but missing")

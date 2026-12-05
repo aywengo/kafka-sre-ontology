@@ -8,6 +8,7 @@ the YAML the first time they are used.
 
 from __future__ import annotations
 
+import copy
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -38,7 +39,9 @@ SECRET_OPERATIONS = frozenset(
     {"ksre:forbidden-operation/secret-read", "ksre:forbidden-operation/credential-in-arguments"}
 )
 BLOCK_DESTRUCTIVE = "block_destructive"
-REDIRECT_TO_GITOPS = "deny_and_redirect_to_gitops"
+DENY_AND_REDIRECT = ("deny_and_redirect_to_gitops", "deny_and_redirect_to_cr")
+UNKNOWN_SCHEMA_CATEGORY = CATEGORY_PREFIX + "unknown-schema-or-version"
+MISSING_PRECONDITION_CATEGORY = CATEGORY_PREFIX + "missing-precondition"
 JUDGE_ANNOTATE = "annotate"
 JUDGE_ESCALATE = "escalate"
 
@@ -46,7 +49,8 @@ JUDGE_ESCALATE = "escalate"
 # tool-execution and repair on proposal. It is its own rule and does not borrow a failure-mode row.
 MISSING_PRECONDITION_VERDICT = {"tool-execution": "block", "proposal": "repair"}
 
-_SEMVER = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+_PART = r"(?:0|[1-9][0-9]*)"
+_SEMVER = re.compile(rf"{_PART}\.{_PART}\.{_PART}")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 
@@ -156,7 +160,7 @@ def _fail(mode: str, *problems: str) -> PayloadCheck:
 
 def _version_is_supported(version: str) -> bool:
     major, minor, _ = _vocab().version.split(".")
-    return re.fullmatch(rf"{major}\.{minor}\.[0-9]+", version) is not None
+    return re.fullmatch(rf"{re.escape(major)}\.{re.escape(minor)}\.{_PART}", version) is not None
 
 
 def _check_claims(payload: dict[str, Any]) -> list[str]:
@@ -211,21 +215,50 @@ def _check_claims(payload: dict[str, Any]) -> list[str]:
 
 
 def check_payload(payload: Any, *, expected_digest: str | None = None) -> PayloadCheck:
-    """Check a verdict payload. The first step that fails decides the failure mode."""
+    """Check a verdict payload. The checks run in the order of ksre:verifier-failure-mode/R3."""
     try:
         return _check_payload(payload, expected_digest)
     except Exception as exc:  # noqa: BLE001 - a payload that breaks the checker is a bad payload
         return _fail(MALFORMED_REPLY, f"payload could not be checked: {type(exc).__name__}")
 
 
-def _check_payload(payload: Any, expected_digest: str | None) -> PayloadCheck:
-    # 1. Another contract version may have another shape, so the version is decided first.
-    if isinstance(payload, dict):
-        version = payload.get("contract_version")
-        if isinstance(version, str) and _SEMVER.fullmatch(version) and not _version_is_supported(version):
-            return _fail(UNKNOWN_SCHEMA, f"unsupported contract_version {version!r}")
+@cache
+def _rule_verdicts() -> dict[str, dict[str, str]]:
+    return {rule["id"]: dict(rule["verdict"]) for rule in _vocabulary.shipped_rules()}
 
-    # 2. JSON Schema.
+
+def required_verdict(code: str, context: str) -> str:
+    """The least strict deterministic verdict a violation code allows in a gate context (R9)."""
+    vocab = _vocab()
+    rules = _rule_verdicts()
+    if code in rules:
+        return rules[code][context]
+    if code == MISSING_PRECONDITION_CATEGORY:
+        return MISSING_PRECONDITION_VERDICT[context]  # ksre:violation-category/R4
+    name = code.removeprefix(CATEGORY_PREFIX)
+    if name in ALWAYS_BLOCK_CATEGORIES:
+        return BLOCK
+    if code == UNKNOWN_SCHEMA_CATEGORY:
+        return vocab.failure_table[UNKNOWN_SCHEMA][context]
+    if code == VERIFIER_FAILURE_CATEGORY:
+        return strictest(vocab.failure_table[mode][context] for mode in UNREADABLE_FAILURES)
+    return PASS
+
+
+def _check_payload(payload: Any, expected_digest: str | None) -> PayloadCheck:
+    vocab = _vocab()
+    # 1. A mapping with a well-formed contract_version.
+    if not isinstance(payload, dict):
+        return _fail(MALFORMED_REPLY, "the reply is not a mapping")
+    version = payload.get("contract_version")
+    if not isinstance(version, str) or not _SEMVER.fullmatch(version):
+        return _fail(MALFORMED_REPLY, "contract_version is missing or not a well-formed N.N.N")
+
+    # 2. A supported contract version. Another version may have another shape.
+    if not _version_is_supported(version):
+        return _fail(UNKNOWN_SCHEMA, f"unsupported contract_version {version!r}")
+
+    # 3. The schema.
     errors = sorted(
         (e for e in schemas.validator(schemas.VERDICT).iter_errors(payload)),
         key=lambda e: [str(p) for p in e.absolute_path],
@@ -233,19 +266,19 @@ def _check_payload(payload: Any, expected_digest: str | None) -> PayloadCheck:
     if errors:
         return _fail(MALFORMED_REPLY, *(e.message[:200] for e in errors[:10]))
     digest = payload.get("bundle_digest")
-    if not _SEMVER.fullmatch(payload["contract_version"]):
-        return _fail(MALFORMED_REPLY, "contract_version is not N.N.N")
     if digest is not None and not _DIGEST.fullmatch(digest):
         return _fail(MALFORMED_REPLY, "bundle_digest is not sha256:<64 lowercase hex>")
 
-    # 3. Digest.
-    if expected_digest is not None and digest is not None and digest != expected_digest:
-        return _fail(UNKNOWN_SCHEMA, "bundle_digest differs from the expected digest")
+    # 4. The expected bundle digest.
+    if expected_digest is not None and digest != expected_digest:
+        return _fail(UNKNOWN_SCHEMA, "bundle_digest is missing or differs from the expected digest")
 
-    # 4. Violation codes and categories.
+    # 5. Every other rule.
+    violations = payload["violations"]
+    det, final, context = payload["deterministic_verdict"], payload["verdict"], payload["gate_context"]
     codes = _known_codes()
     problems = []
-    for i, violation in enumerate(payload["violations"]):
+    for i, violation in enumerate(violations):
         code = violation["code"]
         if code not in codes:
             problems.append(f"violations[{i}]: unknown violation code {code!r}")
@@ -254,30 +287,40 @@ def _check_payload(payload: Any, expected_digest: str | None) -> PayloadCheck:
     if problems:
         return _fail(MALFORMED_REPLY, *problems)
 
-    # 5. Monotonicity.
-    det, final = payload["deterministic_verdict"], payload["verdict"]
-    judge = payload.get("judge") or {}
-    if final != det and not (det == PASS and final == ESCALATE and judge.get("action") == JUDGE_ESCALATE):
-        return _fail(MALFORMED_REPLY, f"verdict {final!r} does not follow from {det!r}: only pass to escalate by a judge is allowed")
+    # R9: the deterministic verdict is at least as strict as every code requires.
+    order = vocab.verdicts
+    for i, violation in enumerate(violations):
+        needed = required_verdict(violation["code"], context)
+        if order.index(det) < order.index(needed):
+            problems.append(f"violations[{i}]: code {violation['code']!r} requires at least {needed!r} in {context!r}")
+    if problems:
+        return _fail(MALFORMED_REPLY, *problems)
 
-    # 6. Categories that are always block.
+    # R3 of the verdict term: the final verdict is what the judge rule gives.
+    judge = payload.get("judge")
+    action = judge["action"] if judge is not None else None
+    if final != apply_judge(det, action):
+        return _fail(MALFORMED_REPLY, f"verdict {final!r} does not follow from {det!r} and judge action {action!r}")
+
+    # R1 of the category term: forbidden-operation and secret-exposure are block, and no redirect beside them.
     always_block = {CATEGORY_PREFIX + name for name in ALWAYS_BLOCK_CATEGORIES}
-    if det != BLOCK and any(v["category"] in always_block for v in payload["violations"]):
+    if det != BLOCK and any(v["category"] in always_block for v in violations):
         return _fail(MALFORMED_REPLY, "a forbidden-operation or secret-exposure violation requires block")
+    if any(v["category"] in always_block for v in violations) and any("redirect_target" in v for v in violations):
+        return _fail(MALFORMED_REPLY, "a forbidden operation is never offered a redirect")
 
-    # 7. Violations against the deterministic verdict.
-    if det != PASS and not payload["violations"]:
+    # Violations against the deterministic verdict.
+    if det != PASS and not violations:
         return _fail(MALFORMED_REPLY, f"deterministic verdict {det!r} names no violation")
-    if det == PASS and payload["violations"]:
+    if det == PASS and violations:
         return _fail(MALFORMED_REPLY, "deterministic verdict 'pass' carries violations")
 
-    # 8. Claims.
+    # Claims.
     problems = _check_claims(payload)
     if problems:
         return _fail(MALFORMED_REPLY, *problems)
 
-    # 9. Failure mode and quarantine.
-    context = payload["gate_context"]
+    # Failure mode and quarantine.
     quarantined = payload.get("quarantined", False)
     mode = payload.get("failure_mode")
     if mode is not None:
@@ -286,13 +329,22 @@ def _check_payload(payload: Any, expected_digest: str | None) -> PayloadCheck:
             return _fail(MALFORMED_REPLY, f"failure mode {mode!r} requires verdict {expected['verdict']!r} in {context!r}")
         if quarantined != expected["quarantined"]:
             return _fail(MALFORMED_REPLY, f"failure mode {mode!r} requires quarantined {expected['quarantined']} in {context!r}")
+        if {v["code"] for v in violations} != {v["code"] for v in expected["violations"]}:
+            return _fail(MALFORMED_REPLY, f"failure mode {mode!r} requires exactly the violation codes of its fail-closed result")
+        if payload.get("claim_status") != UNVERIFIED:
+            return _fail(MALFORMED_REPLY, f"failure mode {mode!r} requires claim_status 'unverified'")
     elif quarantined and context != PROPOSAL:
         return _fail(MALFORMED_REPLY, "quarantined is allowed only for a proposal")
+    if quarantined and (payload.get("claim_status") != UNVERIFIED or det == PASS):
+        return _fail(MALFORMED_REPLY, "quarantined requires claim_status 'unverified' and a verdict other than pass")
     return PayloadCheck(ok=True)
 
 
 def resolve_reply(reply: Any, gate_context: Any, *, expected_digest: str | None = None) -> dict[str, Any]:
-    """The harness-side rule: a valid reply for this gate context is kept, anything else fails closed."""
+    """The harness-side rule: a valid reply for this gate context is kept, anything else fails closed.
+
+    A valid reply comes back as a deep copy, so the caller's object is never shared.
+    """
     context = resolve_gate_context(gate_context)
     try:
         check = check_payload(reply, expected_digest=expected_digest)
@@ -300,7 +352,7 @@ def resolve_reply(reply: Any, gate_context: Any, *, expected_digest: str | None 
             return fail_closed(check.failure_mode, context)
         if reply["gate_context"] != context:
             return fail_closed(MALFORMED_REPLY, context)
-        return reply
+        return copy.deepcopy(reply)
     except Exception:  # noqa: BLE001 - never raise on any input
         return fail_closed(MALFORMED_REPLY, context)
 
@@ -334,23 +386,23 @@ def operation_verdict(
         if any(isinstance(op, str) and op in SECRET_OPERATIONS for op in operations):
             violations.append({"code": SECRET_CATEGORY, "category": SECRET_CATEGORY, "message": "credential or Secret exposure"})
     else:
-        has_target = isinstance(redirect_target, str) and len(redirect_target) > 0
-        has_violation = isinstance(on_violation, str) and len(on_violation) > 0
-        if isinstance(on_violation, str) and on_violation == BLOCK_DESTRUCTIVE:
-            verdict = BLOCK
-            violations.append({"code": OWNERSHIP_CATEGORY, "category": OWNERSHIP_CATEGORY, "message": "change at a place that does not own the resource"})
-        elif has_target or has_violation or (redirect_target is not None and not isinstance(redirect_target, str)):
+        # ksre:verification-verdict/R10. Only exact, known words are repaired; anything else that is not null blocks.
+        redirect_is_text = isinstance(redirect_target, str)
+        ownership = {"code": OWNERSHIP_CATEGORY, "category": OWNERSHIP_CATEGORY, "message": "change at a place that does not own the resource"}
+        if on_violation is None and redirect_target is None:
+            verdict = PASS
+        elif isinstance(on_violation, str) and on_violation in DENY_AND_REDIRECT and (redirect_target is None or redirect_is_text):
             verdict = REPAIR
-            violation: dict[str, Any] = {
-                "code": OWNERSHIP_CATEGORY,
-                "category": OWNERSHIP_CATEGORY,
-                "message": "change at a place that does not own the resource",
-            }
-            if has_target:
+            violation = dict(ownership)
+            if redirect_is_text and len(redirect_target) > 0:
                 violation["redirect_target"] = redirect_target
             violations.append(violation)
+        elif on_violation is None and redirect_is_text and len(redirect_target) > 0:
+            verdict = REPAIR
+            violations.append({**ownership, "redirect_target": redirect_target})
         else:
-            verdict = PASS
+            verdict = BLOCK
+            violations.append(ownership)
     return {
         "contract_version": vocab.version,
         "gate_context": resolve_gate_context(gate_context),

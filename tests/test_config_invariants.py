@@ -156,7 +156,12 @@ ABSENT = object()
         ("abc", "indeterminate"),
         (True, "indeterminate"),
         (False, "indeterminate"),
-        (0.0, "indeterminate"),
+        (0.0, "violation"),
+        (-0.0, "violation"),
+        (1e300, "indeterminate"),
+        (0.5, "indeterminate"),
+        (float("nan"), "indeterminate"),
+        (float("inf"), "indeterminate"),
         ("0.0", "indeterminate"),
         ("", "indeterminate"),
         ("   ", "indeterminate"),
@@ -211,8 +216,11 @@ def test_unclean_election_values(value, expected):
 
 @pytest.mark.parametrize(
     "value, expected",
-    [(3, 3), ("3", 3), (" 3 ", 3), ("+3", 3), ("-3", -3), (True, None), (False, None), (3.0, None), ("3.0", None),
-     ("", None), (None, None), ("0x3", None), ("1_0", None), ("9" * 5000, None)],
+    [(3, 3), ("3", 3), (" 3 ", 3), ("\t3\n", 3), ("+3", 3), ("-3", -3), (True, None), (False, None), (3.0, 3), (-3.0, -3), (0.0, 0),
+     (3.5, None), (float("nan"), None), (float("inf"), None), (float("-inf"), None), ("3.0", None), ("", None), (None, None),
+     ("0x3", None), ("1_0", None), ("9" * 5000, None), ("0" * 5000 + "7", 7), ("\u00a03", None),
+     (9007199254740991, 9007199254740991), (-9007199254740991, -9007199254740991), (9007199254740992, None),
+     ("9007199254740991", 9007199254740991), ("9007199254740992", None), ("-9007199254740992", None), (9007199254740993.0, None)],
 )
 def test_read_integer(value, expected):
     assert ci.read_integer(value) == expected
@@ -228,7 +236,7 @@ def test_read_boolean(value, expected):
 
 @pytest.mark.parametrize(
     "value, expected",
-    [("x", "x"), (" x ", "x"), (3, "3"), (True, "true"), (False, "false"), (3.5, None), (None, None), ([], None)],
+    [("x", "x"), (" x ", "x"), (3, "3"), (3.0, "3"), (-0.0, "0"), (True, "true"), (False, "false"), (3.5, None), (float("nan"), None), (9007199254740993, None), (None, None), ([], None)],
 )
 def test_read_string(value, expected):
     assert ci.read_string(value) == expected
@@ -402,7 +410,8 @@ def test_string_comparisons_render_ints_and_bools():
     string_eq = {"source": "config", "key": "k", "op": "eq", "type": "string", "value": "3"}
     assert ci.evaluate_rule(custom([string_eq]), {"config": {"k": 3}}) == "violation"
     assert ci.evaluate_rule(custom([string_eq]), {"config": {"k": " 3 "}}) == "violation"
-    assert ci.evaluate_rule(custom([string_eq]), {"config": {"k": 3.0}}) == "indeterminate"
+    assert ci.evaluate_rule(custom([string_eq]), {"config": {"k": 3.0}}) == "violation"
+    assert ci.evaluate_rule(custom([string_eq]), {"config": {"k": 3.5}}) == "indeterminate"
     in_ = {"source": "config", "key": "k", "op": "in", "type": "string", "values": ["true", "x"]}
     assert ci.evaluate_rule(custom([in_]), {"config": {"k": True}}) == "violation"
     assert ci.evaluate_rule(custom([in_]), {"config": {"k": "y"}}) == "no-violation"
@@ -420,9 +429,7 @@ def test_malformed_rule_conditions_raise():
 # --- inputs ------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "bad",
-    [
+INVALID_INPUTS = [
         None,
         "config",
         5,
@@ -439,13 +446,28 @@ def test_malformed_rule_conditions_raise():
         {"flags": ["--ok", None]},
         {"flags": ("--zookeeper",)},
         {"configs": {}},
-    ],
-)
-def test_invalid_inputs_raise_value_error(bad):
-    with pytest.raises(ValueError):
-        ci.evaluate_config(bad, "proposal")
+        {"config": {1: "x"}},
+        {"context": {None: "x"}},
+]
+
+
+@pytest.mark.parametrize("bad", INVALID_INPUTS)
+def test_evaluate_rule_raises_value_error_for_invalid_inputs(bad):
     with pytest.raises(ValueError):
         ci.evaluate_rule(rule(ISR_EXCEEDS), bad)
+
+
+@pytest.mark.parametrize("gate, verdict", [("tool-execution", "block"), ("proposal", "repair")])
+@pytest.mark.parametrize("bad", INVALID_INPUTS)
+def test_evaluate_config_fails_closed_for_invalid_inputs(bad, gate, verdict):
+    result = ci.evaluate_config(bad, gate)
+    assert result["verdict"] == verdict
+    assert result["deterministic_verdict"] == verdict
+    assert result["claim_status"] == "unverified"
+    assert result["gate_context"] == gate
+    assert [(v["code"], v["category"]) for v in result["violations"]] == [(MISSING, MISSING)]
+    assert "rule" not in result["violations"][0]
+    assert verdicts.check_payload(result).ok
 
 
 @pytest.mark.parametrize("gate", [None, "", "http", "TOOL-EXECUTION", 5, ["proposal"], {}])
@@ -564,3 +586,144 @@ def test_flag_value_forms_are_rule_examples():
     names = {e["name"]: e["expect"] for e in rule(ZK_FLAG)["examples"]}
     assert names["flag written with an attached value"] == "violation"
     assert names["a different flag that starts with the same letters"] == "no-violation"
+
+
+# --- slice 4: domain, number reading, wording ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ["KRaft", "KRAFT", "kraft ", "combined", "", "true", True, 1, 3.5, "migration", "ZooKeeper"])
+def test_unrecognised_kraft_mode_is_indeterminate_when_a_zookeeper_key_is_present(mode):
+    given = {"config": {"zookeeper.connect": "placeholder-connection"}, "context": {"kraft_mode": mode}}
+    if mode == "kraft ":
+        assert ci.evaluate_rule(rule(ZK_CONFIG), given) == "violation"  # surrounding space is trimmed before the domain check
+        return
+    assert ci.evaluate_rule(rule(ZK_CONFIG), given) == "indeterminate"
+    for gate, verdict in (("tool-execution", "block"), ("proposal", "repair")):
+        result = ci.evaluate_config(given, gate)
+        assert (result["verdict"], result["claim_status"]) == (verdict, "unverified")
+        assert [(v["code"], v["rule"]) for v in result["violations"]] == [(MISSING, ZK_CONFIG)]
+
+
+@pytest.mark.parametrize("mode", ["KRaft", "combined", "", True])
+def test_unrecognised_kraft_mode_is_indeterminate_for_the_flag_rule(mode):
+    assert ci.evaluate_rule(rule(ZK_FLAG), {"flags": ["--zookeeper"], "context": {"kraft_mode": mode}}) == "indeterminate"
+
+
+@pytest.mark.parametrize("mode", ["ZooKeeper", "ZOOKEEPER", "combined", "", False])
+def test_unrecognised_kraft_mode_is_indeterminate_for_the_roles_rule(mode):
+    assert ci.evaluate_rule(rule(ROLES), {"config": {"process.roles": "broker"}, "context": {"kraft_mode": mode}}) == "indeterminate"
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+@pytest.mark.parametrize("mode", ["KRaft", "combined", "", True, "ZooKeeper"])
+def test_unrecognised_kraft_mode_with_nothing_to_check_passes(mode, gate):
+    result = ci.evaluate_config({"config": {"retention.ms": 86400000}, "context": {"kraft_mode": mode}}, gate)
+    assert (result["verdict"], result["violations"]) == ("pass", [])
+
+
+def test_the_three_kraft_mode_conditions_carry_the_domain():
+    for rid in (ZK_CONFIG, ZK_FLAG, ROLES):
+        conditions = [c for c in rule(rid)["when"]["all"] if c.get("key") == "kraft_mode"]
+        assert len(conditions) == 1
+        assert conditions[0]["domain"] == ["kraft", "zookeeper", "both"]
+        assert conditions[0]["required"] is True
+
+
+def test_domain_is_exact_and_applies_to_each_declared_type():
+    in_domain = {"source": "config", "key": "k", "op": "ne", "type": "string", "value": "x", "domain": ["x", "y"]}
+    assert ci.evaluate_rule(custom([in_domain]), {"config": {"k": "y"}}) == "violation"
+    assert ci.evaluate_rule(custom([in_domain]), {"config": {"k": "Y"}}) == "indeterminate"
+    assert ci.evaluate_rule(custom([in_domain]), {"config": {"k": "z"}}) == "indeterminate"
+    assert ci.evaluate_rule(custom([in_domain]), {}) == "no-violation"
+    integer = {**cond("a", 5, "lt"), "domain": [1, 2, 3, 4, 5]}
+    assert ci.evaluate_rule(custom([integer]), {"config": {"a": "4"}}) == "violation"
+    assert ci.evaluate_rule(custom([integer]), {"config": {"a": 4.0}}) == "violation"
+    assert ci.evaluate_rule(custom([integer]), {"config": {"a": 6}}) == "indeterminate"
+    boolean = {"source": "config", "key": "b", "op": "eq", "type": "boolean", "value": True, "domain": [True]}
+    assert ci.evaluate_rule(custom([boolean]), {"config": {"b": "TRUE"}}) == "violation"
+    assert ci.evaluate_rule(custom([boolean]), {"config": {"b": False}}) == "indeterminate"
+
+
+def test_a_value_outside_the_domain_is_unknown_not_false_in_a_conjunction():
+    outside = {"source": "config", "key": "k", "op": "eq", "type": "string", "value": "x", "domain": ["x"]}
+    assert ci.evaluate_rule(custom([outside, TRUE]), {"config": {"k": "q", "a": 1}}) == "indeterminate"
+    assert ci.evaluate_rule(custom([outside, FALSE]), {"config": {"k": "q", "a": 1}}) == "no-violation"
+
+
+@pytest.mark.parametrize("op, bad_extra", [("present", {"domain": ["x"]}), ("in", {"domain": ["x"]})])
+def test_domain_is_only_allowed_on_comparisons(op, bad_extra):
+    from ksre import schemas
+
+    condition = {"source": "config", "key": "k", "op": op, **bad_extra}
+    if op == "in":
+        condition.update(type="string", values=["x"])
+    doc = {"version": "0.3.0", "namespace": "ksre", "config_invariants": [{**rule(ISR_EXCEEDS), "when": {"all": [condition]}}]}
+    assert list(schemas.validator(schemas.CONFIG_INVARIANTS).iter_errors(doc))
+
+
+def test_an_empty_domain_is_rejected_by_the_schema():
+    from ksre import schemas
+
+    condition = {"source": "context", "key": "k", "op": "eq", "type": "string", "value": "x", "domain": []}
+    doc = {"version": "0.3.0", "namespace": "ksre", "config_invariants": [{**rule(ISR_EXCEEDS), "when": {"all": [condition]}}]}
+    assert list(schemas.validator(schemas.CONFIG_INVARIANTS).iter_errors(doc))
+
+
+@pytest.mark.parametrize(
+    "min_isr, factor, expected",
+    [
+        (3.0, 3, ["equals"]),
+        (3, 3.0, ["equals"]),
+        (4.0, 3.0, ["exceeds"]),
+        (3.5, 3, "indeterminate"),
+        (9007199254740991, 3, ["exceeds"]),
+        (9007199254740992, 3, "indeterminate"),
+        (-9007199254740991, 3, []),
+        ("3.0", 3, "indeterminate"),
+        (" 3 ", " 3 ", ["equals"]),
+        (float("nan"), 3, "indeterminate"),
+        (float("inf"), 3, "indeterminate"),
+        (True, 3, "indeterminate"),
+    ],
+)
+def test_number_reading_in_the_isr_rules(min_isr, factor, expected):
+    names = {"equals": ISR_EQUALS, "exceeds": ISR_EXCEEDS}
+    result = ci.evaluate_config({"config": {"min.insync.replicas": min_isr, "replication.factor": factor}}, "proposal")
+    if expected == "indeterminate":
+        assert sorted(v["code"] for v in result["violations"]) == [MISSING, MISSING]
+        assert result["claim_status"] == "unverified"
+    else:
+        assert sorted(v["code"] for v in result["violations"]) == sorted(names[n] for n in expected)
+
+
+@pytest.mark.parametrize("rate, expected", [(0.0, "violation"), (" 0 ", "violation"), ("\t0\n", "violation"), (9007199254740993, "indeterminate"), (1e300, "indeterminate"), (0.5, "indeterminate")])
+def test_number_reading_in_the_throttle_rule(rate, expected):
+    assert ci.evaluate_rule(rule(THROTTLE), {"config": {"leader.replication.throttled.rate": rate}}) == expected
+
+
+def test_trimming_removes_only_space_tab_cr_and_lf():
+    assert ci.read_integer(" 7") is None
+    assert ci.read_integer(" 7") is None
+    assert ci.read_integer(" \t\r\n7 \t\r\n") == 7
+    assert ci.read_boolean(" true") is None
+    assert ci.read_string(" x") == " x"
+
+
+def test_wording_of_the_shipped_rules():
+    rules = {r["id"]: r for r in ci.load_rules()}
+    for rid in (ISR_EXCEEDS, ISR_EQUALS):
+        assert "replication factor of 1" in rules[rid]["remediation"]
+        assert "is 2 or" in rules[rid]["remediation"]
+    flag = rules[ZK_FLAG]["explanation"]
+    assert "Kafka documentation" not in flag
+    assert "one command-line token" in flag
+    assert "references" not in rules[ZK_FLAG]
+    strimzi = rules[STRIMZI]
+    assert "conversion tool" not in strimzi["remediation"]
+    assert "only v1alpha1 and v1beta1" in " ".join(strimzi["explanation"].split())
+    assert strimzi["references"] == [
+        "Strimzi blog, API conversion",
+        "Strimzi documentation, Deploying and Managing: upgrading Strimzi",
+    ]
+    assert "effectively stalls" in rules[THROTTLE]["explanation"]
+    assert "does not make progress" not in rules[THROTTLE]["explanation"]
