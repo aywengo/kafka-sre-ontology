@@ -17,7 +17,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 def test_shipped_operational_files_are_clean():
     res = validate.run(DEFINITIONS, None, OPERATIONAL)
     assert not res.problems, "\n".join(str(p) for p in res.problems)
-    assert res.operational_files == 4
+    assert res.operational_files == 5
 
 
 def test_definitions_0_1_0_compat_fixture_is_accepted():
@@ -33,8 +33,8 @@ def test_cli_validate_with_operational(capsys):
     ret = cli.main(["validate", "--definitions", str(DEFINITIONS), "--operational", str(OPERATIONAL)])
     assert ret == 0
     out = capsys.readouterr().out
-    assert "7 terms" in out
-    assert "4 operational file(s)" in out
+    assert "12 terms" in out
+    assert "5 operational file(s)" in out
 
 
 
@@ -252,15 +252,20 @@ def test_bundled_package_data_directories():
 
     s_dir = schemas.schema_dir()
     assert (s_dir / schemas.DEFINITIONS).is_file()
+    assert (s_dir / schemas.VERDICT).is_file()
+    assert (s_dir / schemas.CONFIG_INVARIANTS).is_file()
+    assert (s_dir / schemas.PARITY).is_file()
 
     o_dir = schemas.operational_dir()
     assert (o_dir / "collectors.yaml").is_file()
     assert (o_dir / "ownership.yaml").is_file()
     assert (o_dir / "actions.yaml").is_file()
     assert (o_dir / "causal.yaml").is_file()
+    assert (o_dir / "config_invariants.yaml").is_file()
 
     d_dir = schemas.definitions_dir()
     assert (d_dir / "safety.yaml").is_file()
+    assert (d_dir / "verification.yaml").is_file()
 
 
 def test_action_permanent_data_loss_cannot_be_write(tmp_path):

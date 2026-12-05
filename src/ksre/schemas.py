@@ -18,6 +18,9 @@ COLLECTOR = "collector.schema.json"
 CONDITIONAL_FACT = "conditional-fact.schema.json"
 ACTIONS = "actions.schema.json"
 CAUSAL = "causal.schema.json"
+VERDICT = "verdict.schema.json"
+CONFIG_INVARIANTS = "config-invariants.schema.json"
+PARITY = "parity.schema.json"
 
 
 _RFC3339_REGEX = re.compile(

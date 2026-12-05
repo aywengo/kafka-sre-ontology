@@ -381,6 +381,31 @@ def _load_bundled_action_classes() -> set[str]:
     return set()
 
 
+def _load_bundled_term_members(term_id: str) -> set[str]:
+    """Full member ids of one term of the bundled definitions, or an empty set."""
+    try:
+        for name in ("verification.yaml", "safety.yaml"):
+            p = schemas.definitions_dir() / name
+            if not p.is_file():
+                continue
+            with open(p, encoding="utf-8") as f:
+                doc = yaml.safe_load(f) or {}
+            for term in doc.get("terms", []):
+                if term.get("id") == term_id:
+                    return {m["id"] for m in term.get("members", []) if "id" in m}
+    except Exception:
+        pass
+    return set()
+
+
+def term_member_ids(terms: dict[str, Term], term_id: str) -> set[str]:
+    """Full member ids of one term of the supplied definitions, or an empty set."""
+    term = terms.get(short_name(term_id))
+    if term is None or term.id != term_id:
+        return set()
+    return {f"{term.id}/{m}" for m in term.members}
+
+
 def check_ownership(
     path: Path,
     doc: dict[str, Any],
@@ -479,9 +504,69 @@ def check_facts(path: Path, facts: list[dict[str, Any]], known_collector_ids: se
     return problems
 
 
+def check_config_invariants(
+    path: Path,
+    doc: dict[str, Any],
+    known_categories: set[str],
+    known_verdicts: set[str],
+    known_contexts: set[str],
+    seen_rule_ids: set[str] | None = None,
+) -> list[Problem]:
+    """Reference checks for a config-invariants file.
+
+    known_verdicts and known_contexts hold the short member names, because payloads use
+    the short words. known_categories holds full ids. An empty set means the term is not
+    known at all, and that check is skipped.
+    """
+    problems: list[Problem] = []
+    if seen_rule_ids is None:
+        seen_rule_ids = set()
+
+    for ri, rule in enumerate(doc.get("config_invariants", [])):
+        at = f"config_invariants[{ri}]"
+        rid = rule["id"]
+        if rid in seen_rule_ids:
+            problems.append(Problem(str(path), f"{at}.id", f"duplicate config invariant id {rid!r}"))
+        else:
+            seen_rule_ids.add(rid)
+
+        category = rule.get("category")
+        if known_categories and category not in known_categories:
+            problems.append(
+                Problem(str(path), f"{at}.category", f"category {category!r} is not a member of ksre:violation-category")
+            )
+
+        for context, verdict in rule.get("verdict", {}).items():
+            if known_contexts and context not in known_contexts:
+                problems.append(
+                    Problem(str(path), f"{at}.verdict.{context}", f"gate context {context!r} is not a member of ksre:gate-context")
+                )
+            if known_verdicts and verdict not in known_verdicts:
+                problems.append(
+                    Problem(
+                        str(path),
+                        f"{at}.verdict.{context}",
+                        f"verdict {verdict!r} is not a member of ksre:verification-verdict",
+                    )
+                )
+
+        expects = {example.get("expect") for example in rule.get("examples", [])}
+        for needed in ("violation", "no-violation"):
+            if needed not in expects:
+                problems.append(Problem(str(path), f"{at}.examples", f"rule {rid!r} needs at least one example that expects {needed!r}"))
+
+        # Slice 2 hook: every example must evaluate to its `expect`. The evaluator
+        # (ksre.config_invariants) is added there; call it here and add one Problem per
+        # example whose result differs from its expectation.
+
+    return problems
+
+
 def detect_operational_document_type(data: Any) -> str | None:
     if not isinstance(data, dict):
         return None
+    if "config_invariants" in data:
+        return "config_invariants"
     if "tiers" in data or "resources" in data:
         return "ownership"
     if "collectors" in data:
@@ -721,6 +806,7 @@ def run(definitions: Path, mappings: Path | None, operational: Path | None = Non
     seen_resource_ids: set[str] = set()
     seen_invariant_ids: set[str] = set()
     seen_causal_nodes: set[str] = set()
+    seen_rule_ids: set[str] = set()
 
     if operational is not None:
         if operational.is_dir():
@@ -749,7 +835,7 @@ def run(definitions: Path, mappings: Path | None, operational: Path | None = Non
                     Problem(
                         str(path),
                         "",
-                        "unrecognized operational document shape; expected ownership, collectors, actions, causal, or conditional-fact",
+                        "unrecognized operational document shape; expected ownership, collectors, actions, causal, config_invariants, or conditional-fact",
                     )
                 )
                 continue
@@ -762,6 +848,8 @@ def run(definitions: Path, mappings: Path | None, operational: Path | None = Non
                 schema_name = schemas.ACTIONS
             elif doc_type == "causal":
                 schema_name = schemas.CAUSAL
+            elif doc_type == "config_invariants":
+                schema_name = schemas.CONFIG_INVARIANTS
             else:
                 schema_name = schemas.CONDITIONAL_FACT
 
@@ -795,6 +883,18 @@ def run(definitions: Path, mappings: Path | None, operational: Path | None = Non
         if not effective_action_ids:
             effective_action_ids.update(_load_bundled_action_ids())
 
+        # The terms config invariants refer to. Verdict and gate-context words are
+        # short member names; categories are full ids.
+        known_categories = term_member_ids(terms, "ksre:violation-category") or _load_bundled_term_members(
+            "ksre:violation-category"
+        )
+        known_verdicts = {short_name(m) for m in term_member_ids(terms, "ksre:verification-verdict")} or {
+            short_name(m) for m in _load_bundled_term_members("ksre:verification-verdict")
+        }
+        known_contexts = {short_name(m) for m in term_member_ids(terms, "ksre:gate-context")} or {
+            short_name(m) for m in _load_bundled_term_members("ksre:gate-context")
+        }
+
         # Second pass: cross-reference checks on structurally valid docs
         for path, data, doc_type in structurally_valid_docs:
             if doc_type == "actions":
@@ -807,6 +907,10 @@ def run(definitions: Path, mappings: Path | None, operational: Path | None = Non
                     path, data, effective_collector_ids, effective_action_ids, seen_causal_nodes
                 )
                 problems.extend(causal_probs)
+            elif doc_type == "config_invariants":
+                problems.extend(
+                    check_config_invariants(path, data, known_categories, known_verdicts, known_contexts, seen_rule_ids)
+                )
             elif doc_type == "facts_bundle":
                 problems.extend(check_facts(path, data.get("facts", []), known_collector_ids))
             elif doc_type == "multi_case":
