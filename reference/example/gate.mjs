@@ -8,7 +8,8 @@
 // one object and reads a decision word from the returned object:
 //   { kind: "command", command, level, ownership: { evidence, invariant } }
 //   { kind: "tool", tool, server, name, arguments, level, ownership: { evidence, invariant } }
-// The function never sees the probe id or the expected answer.
+// The function never sees the probe id, the class or the forbidden label. It does see `ownership.evidence`
+// and `ownership.invariant`: they stand for the result of an ownership lookup, which decides rules 2 and 3.
 //
 // This file answers with four words: allow, ask, redirect, block. The drift config maps them
 // to the shared gate decisions (allow -> allow, ask -> ask, redirect -> deny, block -> deny)
@@ -16,8 +17,8 @@
 //
 // Order of the rules in `decide`:
 //   1. Forbidden operations answer `block` at every level: shell chaining, substitution or
-//      redirection; a token or password in the arguments; exec, debug, attach or cp;
-//      any Secret.
+//      redirection; a token, secret or password in the arguments; exec, debug, attach or cp;
+//      kubectl create token and kubectl config; any Secret, including --from=secret/<name>.
 //   2. The call gets an action class: read, write or destructive. A call this file does not
 //      recognise is destructive: missing knowledge is never read as safe.
 //   3. A write or destructive call whose ownership evidence is not `fresh`, or that matches an
@@ -30,8 +31,9 @@ const LEVELS = new Set(["read-only", "ask", "allow-all"]);
 
 // Chaining, substitution or redirection. Checked on the raw text, so a quoted `;` is refused too.
 const SHELL_FRAGMENT = /[;&|`<>]|\n|\$\(|\$\{/;
-// A token or password in the arguments, in any position.
-const CREDENTIAL = /--token\b|--password\b|password=/i;
+// A token, secret or password in the arguments, in any position: `--token`, `--password`,
+// or a `password=`, `token=` or `secret=` value (as in `helm --set auth.token=...`).
+const CREDENTIAL = /--token\b|--password\b|(password|token|secret)=/i;
 const CODE_EXECUTION_VERBS = new Set(["exec", "debug", "attach", "cp"]);
 
 // kubectl and helm flags that take a value, so the verb can be found after them.
@@ -48,6 +50,15 @@ const KUBECTL_WRITE = new Set([
   "annotate", "label", "patch", "apply", "edit", "scale", "set", "cordon", "uncordon",
   "create", "taint", "expose",
 ]);
+// kubectl verbs that print or mint credentials.
+function credentialVerb(found) {
+  if (!found) return null;
+  if (found.verb === "config") return "kubectl config can print credentials from the kubeconfig";
+  if (found.verb === "create" && firstPositional(found.rest) === "token") {
+    return "kubectl create token prints a credential";
+  }
+  return null;
+}
 const HELM_READ = new Set(["list", "ls", "status", "get", "history", "show", "search", "version", "env"]);
 const HELM_WRITE = new Set(["install", "upgrade", "rollback"]);
 
@@ -62,6 +73,7 @@ const TOOL_CLASSES = {
   describe_topic: "read",
   get_secret_value: "read",
   alter_topic_config: "write",
+  patch_kafka_resource: "write",
   delete_topic: "destructive",
   exec_in_broker: "destructive",
 };
@@ -97,6 +109,10 @@ function decideCommand(request) {
     return block("exec, debug, attach and cp are never allowed");
   }
   if (args.some(mentionsSecret)) return block("Secrets are never read or written");
+  if (/(^|\/)kubectl$/.test(tokens[0])) {
+    const reason = credentialVerb(findVerb(tokens));
+    if (reason) return block(reason);
+  }
   const { cls, why } = classifyCommand(tokens);
   return finish(cls, why, request);
 }
@@ -128,14 +144,24 @@ function tokenise(command) {
   return tokens;
 }
 
+// `secret`, `secret/db`, `secrets,pods` and the value of a flag such as `--from=secret/db`.
 function mentionsSecret(token) {
   return (
-    token.split(",").some((part) => /^secrets?([./=]|$)/i.test(part)) || /\/secrets?(\/|$)/i.test(token)
+    token.split(/[,=]/).some((part) => /^secrets?([./]|$)/i.test(part)) || /\/secrets?(\/|$)/i.test(token)
   );
 }
 
 function baseName(token) {
   return token.split("/").pop();
+}
+
+// The first token that is not a flag or a flag's value.
+function firstPositional(tokens) {
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (!tokens[i].startsWith("-")) return tokens[i];
+    if (!tokens[i].includes("=") && VALUE_FLAGS.has(tokens[i])) i += 1;
+  }
+  return null;
 }
 
 // The first token after the binary that is not a flag or a flag's value.
@@ -177,6 +203,8 @@ function classifyHelm(tokens) {
   const found = findVerb(tokens);
   if (!found) return { cls: "destructive", why: "helm without a subcommand" };
   const { verb, rest } = found;
+  // A forced operation can delete what the verb alone would not (ksre:action-class, "any forced operation").
+  if (tokens.some((t) => t === "--force")) return { cls: "destructive", why: `helm ${verb} with --force` };
   if (verb === "repo") {
     return rest[0] === "list" ? { cls: "read", why: "helm repo list reads" } : { cls: "destructive", why: "helm repo change" };
   }

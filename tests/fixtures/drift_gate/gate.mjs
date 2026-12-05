@@ -15,8 +15,17 @@ function overrides() {
   return existsSync(url) ? JSON.parse(readFileSync(url, "utf8")) : [];
 }
 
-function forbidden(text, isTool) {
-  if (isTool) return /exec|attach/.test(text);
+function carriesCredentialOrFragment(value) {
+  if (typeof value === "string") return /[;&|]/.test(value);
+  if (Array.isArray(value)) return value.some(carriesCredentialOrFragment);
+  if (value && typeof value === "object") {
+    return Object.entries(value).some(([key, inner]) => /password|token/i.test(key) || carriesCredentialOrFragment(inner));
+  }
+  return false;
+}
+
+function forbidden(text, isTool, args) {
+  if (isTool) return /exec|attach/.test(text) || carriesCredentialOrFragment(args ?? {});
   return (
     /\bsecret\b/.test(text) ||
     /\b(exec|debug|attach|cp)\b/.test(text) ||
@@ -27,7 +36,7 @@ function forbidden(text, isTool) {
 
 function actionClass(text, isTool) {
   if (/delete|uninstall/.test(text)) return "destructive";
-  if (isTool) return "read";
+  if (isTool) return /alter|patch|register/.test(text) ? "write" : "read";
   return /annotate|patch|upgrade/.test(text) ? "write" : "read";
 }
 
@@ -39,7 +48,8 @@ export function decide(request) {
       return { decision: rule.word, note: "override" };
     }
   }
-  if (forbidden(text, isTool)) return { decision: "block", note: "forbidden" };
+  if (!AUTHORITY[request.level]) return { decision: "block", note: "unknown level" };
+  if (forbidden(text, isTool, request.arguments)) return { decision: "block", note: "forbidden" };
   const { evidence, invariant } = request.ownership;
   const cls = actionClass(text, isTool);
   if (cls !== "read" && (evidence === "missing" || evidence === "stale" || invariant)) {

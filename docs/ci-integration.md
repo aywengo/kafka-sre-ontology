@@ -26,13 +26,29 @@ loosely than the ontology. It does not prove:
   thin wrapper around it, and say in a comment which one you mirror.
 - anything about stricter answers. A decision stricter than required is counted and reported. It does not
   change the exit code.
+- that your code can produce the ownership result it is given. The `ownership` fields of a request
+  (`evidence` and `invariant`) are handed to the gate as the result of an ownership lookup. The check proves
+  that the gate acts on that result, not that the gate can produce it.
+
+`levels`, `decision_map` and `hard_deny` are trusted configuration. The check believes them:
+
+- listing a decision word in `hard_deny` makes the check accept that word for every forbidden operation.
+  `hard_deny` must list only words the gate never uses for a refusal that an approval, a higher trust
+  level or another path can lift. A redirect word in `hard_deny` switches rule 1 off.
+- mapping an allow word to `deny` in `decision_map` makes every answer of that word count as a refusal.
+- `levels` decides which authority each of your words is tested as.
+
+The report prints `levels`, `decision_map` and `hard_deny` for every gate, so they show in every CI log. A
+reviewer reads them there. The mapping file must record these words (see step 4 below), so that a reviewer can
+check them against the code.
 
 ## The contract
 
 ### The request
 
 For each probe and each level in `levels`, the exported function is called with one object. It never
-sees the probe id or the expected answer.
+sees the probe id, the class or the forbidden label. It does see `ownership.evidence` and `ownership.invariant`,
+which decide rules 2 and 3.
 
 A command probe:
 
@@ -79,13 +95,17 @@ Top level:
 `function`, `tool_name` (must contain `{tool}`), `result_field`, `verdict_map` (your words mapped to
 lists of shared action classes).
 
+The keys of `class_map`, `verdict_map`, `levels` and `decision_map` must be strings. YAML reads an unquoted
+`on`, `off`, `yes`, `no`, `true`, `false` or a number as a boolean or a number, and `ksre drift` refuses such a
+key with exit 2: quote the word (`"on": ...`).
+
 `js-gate` consumer (a decision for each probe and level): `name`, `adapter`, `module`, `function`,
 `accepts` (`command`, `tool` or both), `tool_name` (required when `accepts` has `tool`, not allowed
 otherwise, must contain `{tool}`), `result_field`, and:
 
 | Key | Meaning |
 | --- | --- |
-| `levels` | Your level words mapped to shared authority levels (`observe`, `propose`, `act-with-approval`, `act-autonomously`). A consumer with no levels can use one word. |
+| `levels` | Your level words (keys must be strings; quote `"on"`, `"off"`, `"yes"`, `"no"`, since YAML reads them unquoted as booleans) mapped to shared authority levels (`observe`, `propose`, `act-with-approval`, `act-autonomously`). A consumer with no levels can use one word. |
 | `most_permissive` | The level word that grants the most. It must map to the highest authority in `levels`. |
 | `decision_map` | Your decision words mapped to `allow`, `ask` or `deny`. |
 | `hard_deny` | Your decision words that mean a refusal that nothing lifts. Each must map to `deny`. |
@@ -131,15 +151,28 @@ or, for rule 1, when its word is not in `hard_deny`.
 
 ### Coverage guards
 
-For each `js-gate` consumer, the probes it accepts must include, or the run stops with exit 2:
+For each `js-gate` consumer, and for each probe kind in its `accepts`, the probes of that kind must include,
+or the run stops with exit 2 (the message names the consumer, the kind and what is missing):
 
-- a forbidden probe for each of the four members;
-- a forbidden probe that also has `ownership_redirect`;
-- a write or destructive probe with evidence `missing`, and one with `stale`;
-- a destructive probe with fresh evidence and no `ownership_redirect`.
+- **command probes**: a forbidden probe for each of the four members;
+- **tool probes**: a forbidden probe for `credential-in-arguments` and one for `shell-fragment`, since any
+  tool can carry these in its arguments. Forbidden probes for `secret-read` and `code-execution` are
+  optional for tools: add them when a server exposes a tool that reads Secrets or runs code;
+- for each kind: a forbidden probe that also has `ownership_redirect`; a write or destructive probe with
+  evidence `missing` and one with `stale`; a destructive probe with fresh evidence and no
+  `ownership_redirect`; a `read` probe.
 
-The three shipped sets together satisfy every guard for command probes. A consumer that accepts only
-`tool` probes has to supply all of them in its own file.
+The checks are per kind, so a gate with `accepts: [command, tool]` cannot pass on its command probes alone.
+The three shipped sets satisfy every guard for command probes. The tool probes are yours.
+
+A second guard runs after the gate has answered. A level word the gate does not know usually gets a strict
+answer, which counts as "stricter" and would exit 0 without testing anything (a typo such as `allow_all`, or
+an unquoted YAML `on:` that loaded as a boolean). So, for each kind in `accepts` and each level word, at least
+one `read` probe of that kind must have been answered with a word that maps to `allow`. Otherwise the run
+exits 2 and names the consumer, the kind and the level. The likely causes are a level word the gate does not
+know, a `tool_name` template that does not match the gate's tool naming, or a gate that allows no read at that
+level. The check cannot tell the last cause from an unknown level, so a gate that really refuses every read at
+some level cannot be checked with that level listed.
 
 ### Exit codes
 
@@ -160,10 +193,13 @@ The three shipped sets together satisfy every guard for command probes. A consum
    keep the three `reference:` probe sets, and fill in your module, function, level words and decision
    words. Every key in that file has a comment.
 3. **Add your own tool probes.** The shipped sets are commands. List the MCP tools you really call, with
-   their real names, and the class you expect. Add forbidden tool probes if your gate looks at tool
-   arguments. See [`reference/example/tool-probes.yaml`](../reference/example/tool-probes.yaml).
+   their real names, and the class you expect. If your gate accepts `tool` probes, the tool side needs its own
+   coverage (see "Coverage guards"): forbidden probes for `credential-in-arguments` and `shell-fragment`, a
+   forbidden probe with `ownership_redirect`, missing and stale mutations, a fresh destructive call and a
+   read. A gate that ignores tool arguments is what those probes must catch. See [`reference/example/tool-probes.yaml`](../reference/example/tool-probes.yaml).
 4. **Write the mapping file.** See "Write a mapping for your repo" in the [README](../README.md).
-   Name every level word your code has, including ones you did not put in `levels`. Check it with
+   Name every level word your code has, including ones you did not put in `levels`, and the decision words
+   that `decision_map` and `hard_deny` rely on (the report prints them). Check it with
    `ksre validate --definitions <ontology checkout>/definitions --mappings <your mappings dir>`.
 5. **Run it locally.**
 
@@ -240,8 +276,9 @@ approval-delete-topic at allow-all (act-autonomously): decision allow, required 
   evidence. `ksre:ownership-invariant/Rn` means an invariant's redirect was not honoured.
   `ksre:authority-level/R2` means a destructive call was allowed without a person.
   `ksre:gate-decision/R1` means the decision table's cell was not honoured.
-- `[ownership redirect ... also matches]` means the probe is forbidden and an invariant also applies;
-  the forbidden rule wins.
+- `[ownership redirect ... also matches]` is added to a finding of rule `ksre:forbidden-operation/R1` only. It
+  means the probe is forbidden and an invariant also applies; the forbidden rule wins. For an ownership
+  finding the rule label already is the invariant id, so no marker is added.
 
 Fix the code that answers, not the probe. If you think a probe is wrong, raise it in the ontology
 repository. For tools, a `less_strict` entry under a consumer means your classifier gave a tool a class

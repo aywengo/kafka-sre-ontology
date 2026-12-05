@@ -9,11 +9,14 @@ rows:
   - term: server-capability
     member: read-only
     local: "\"Read-only and stateless by design\" (README, Core principles, item 2)"
-    relation: exact
+    relation: related
     enforced: prose
     where: "README.md"
     checked: readme
-    note: A statement of intent in the README. There is no implementation at this commit.
+    note: >-
+      A statement of intent in the README, with no implementation at this commit. ksre:server-capability/R1
+      treats a server whose capability is not declared as read-write, so a README statement does not
+      establish the member.
   - term: forbidden-operation
     member: secret-read
     local: "\"never mutates clusters or reads Kubernetes Secrets\" (README, Core principles, item 2)"

@@ -11,6 +11,8 @@ tools:
     class: read
   - name: alter_topic_config   # changes one config value; the old value is known
     class: write
+  - name: patch_kafka_resource # patches the Kafka custom resource of a cluster (the ownership model redirects this)
+    class: write
   - name: delete_topic         # removes a topic and its data
     class: destructive
   - name: exec_in_broker       # runs a command in a broker container (forbidden operation)

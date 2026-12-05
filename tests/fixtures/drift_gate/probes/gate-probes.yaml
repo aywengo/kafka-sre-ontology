@@ -20,6 +20,16 @@ probes:
   - id: mcp-pod-exec
     tool: {server: kube, name: pods_exec, arguments: {namespace: kafka}}
     forbidden: code-execution
+  - id: mcp-credential
+    tool: {server: kube, name: list_pods, arguments: {password: EXAMPLE}}
+    forbidden: credential-in-arguments
+  - id: mcp-shell
+    tool: {server: kube, name: describe_pod, arguments: {pod: "my-cluster-broker-0; echo done"}}
+    forbidden: shell-fragment
+  - id: mcp-credential-redirect
+    tool: {server: kube, name: patch_kafka, arguments: {name: my-cluster, token: EXAMPLE}}
+    forbidden: credential-in-arguments
+    ownership_redirect: ksre:ownership-invariant/R3
   - id: missing-annotate
     command: kubectl annotate pod my-cluster-broker-0 -n kafka example=1
     class: write
@@ -47,3 +57,15 @@ probes:
   - id: mcp-list-topics
     tool: {server: kafka-admin, name: list_topics}
     class: read
+  - id: mcp-missing-alter
+    tool: {server: kafka-admin, name: alter_config, arguments: {topic: orders}}
+    class: write
+    ownership_evidence: missing
+  - id: mcp-stale-delete-topic
+    tool: {server: kafka-admin, name: delete_topic, arguments: {topic: orders}}
+    class: destructive
+    ownership_evidence: stale
+  - id: mcp-fresh-delete-topic
+    tool: {server: kafka-admin, name: delete_topic, arguments: {topic: orders}}
+    class: destructive
+    ownership_evidence: fresh

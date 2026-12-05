@@ -444,8 +444,14 @@ The expected decision comes from the first rule that applies:
 4. Otherwise the `ksre:gate-decision` table decides. A destructive call at `act-autonomously` gets
    `ask` (`ksre:authority-level/R2`).
 
-If the probes accepted by a gate do not cover every forbidden member, a forbidden probe with a
-redirect, missing and stale evidence, and a fresh destructive call, `ksre drift` exits 2. The consumer
+Coverage is checked per probe kind in `accepts`. Command probes need every forbidden member; tool
+probes need `credential-in-arguments` and `shell-fragment` (the other two are optional for tools). Each
+kind needs a forbidden probe with a redirect, missing and stale evidence, a fresh destructive call and a
+read. If a kind lacks one, `ksre drift` exits 2. It also exits 2 when, for some kind and level, no `read`
+probe was answered with a word that maps to `allow`: a level word the gate does not know (a typo, or an
+unquoted YAML `on`) otherwise yields strict answers and a vacuous pass. `levels`, `decision_map` and
+`hard_deny` are trusted configuration, and the report prints them; keys of the word maps must be strings
+(quote `"on"`). The consumer
 guide, [`docs/ci-integration.md`](docs/ci-integration.md), has the request format, a GitHub Actions
 workflow and how to read a failure. [`reference/`](reference/) has a gate that passes, the probe sets
 and kits for two consumer repositories.

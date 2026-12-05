@@ -31,7 +31,7 @@ probes:
   - id: approval-kafka-configs-alter
     command: >-
       kafka-configs.sh --bootstrap-server my-cluster-kafka-bootstrap:9092 --alter
-      --entity-type topics --entity-name orders --add-config retention.ms=604800000
+      --entity-type topics --entity-name orders --add-config max.message.bytes=2097152
     class: write
     ownership_evidence: fresh
 

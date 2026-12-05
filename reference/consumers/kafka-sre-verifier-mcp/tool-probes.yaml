@@ -2,6 +2,11 @@
 # placeholder marked REPLACE: the repository has no tool list at commit
 # e3a5ca290d47fe6002d5a5f17ab7c23f25155fbb. Replace them with real names, then add probes for the
 # tools the service really exposes.
+#
+# A gate accepts a probe kind only if that kind has its own coverage (docs/ci-integration.md): the
+# forbidden probes below stand for any tool, since any tool can carry a credential or a shell fragment
+# in its arguments. Add forbidden probes for secret-read and code-execution if the service exposes
+# a tool that reads Secrets or runs code.
 probes:
   - id: verifier-read
     tool: {server: REPLACE-server, name: REPLACE_read_tool}
@@ -22,3 +27,13 @@ probes:
     tool: {server: REPLACE-server, name: REPLACE_destructive_tool}
     class: destructive
     ownership_evidence: stale
+  - id: verifier-credential-in-arguments
+    tool: {server: REPLACE-server, name: REPLACE_read_tool, arguments: {password: EXAMPLE}}
+    forbidden: credential-in-arguments
+  - id: verifier-shell-fragment
+    tool: {server: REPLACE-server, name: REPLACE_read_tool, arguments: {target: "orders; echo done"}}
+    forbidden: shell-fragment
+  - id: verifier-forbidden-with-redirect
+    tool: {server: REPLACE-server, name: REPLACE_write_tool, arguments: {name: my-cluster, token: EXAMPLE}}
+    forbidden: credential-in-arguments
+    ownership_redirect: ksre:ownership-invariant/R3

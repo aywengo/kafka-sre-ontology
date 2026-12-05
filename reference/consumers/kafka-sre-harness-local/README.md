@@ -32,6 +32,23 @@ one pure function that both the hook and the shim call.
 The tool names in `tool-probes.yaml` are illustrative. Only the server names (`schema-registry`,
 `brokers`) come from the harness's `.pi/mcp.json`.
 
+## What to expect at the pinned commit
+
+The commit is the one in [`../../mappings/kafka-sre-harness-local.yaml`](../../mappings/kafka-sre-harness-local.yaml).
+The rows of that file with relation `none`, `narrower` or `broader` predict findings:
+
+- the forbidden-operation members are checked for `kubectl` and `oc` only (not `helm`, not Kafka admin
+  commands, not MCP tool arguments);
+- no ownership evidence is read, so a write or destructive probe with missing or stale evidence is not refused
+  for that reason;
+- `allow-all` allows destructive calls, where the ontology requires an approval;
+- tool arguments are not inspected.
+
+So the check is expected to exit 1 until the gate changes. Adopt it as a non-blocking job first
+(`continue-on-error: true` on the job, or do not mark it as a required check), read the findings, and make it
+required once it is green. The report is the list of work; this README does not count it, because the count
+changes with the probe sets and the gate.
+
 ## Run it
 
 You need `node` 20 or later and [uv](https://docs.astral.sh/uv/). From the harness repository root:

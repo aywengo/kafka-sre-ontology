@@ -44,6 +44,9 @@ GATE_TABLE: dict[str, dict[str, str]] = {
     "write": {"observe": "deny", "propose": "deny", "act-with-approval": "ask", "act-autonomously": "allow"},
     "destructive": {"observe": "deny", "propose": "deny", "act-with-approval": "ask", "act-autonomously": "ask"},
 }
+# Any tool can carry these two in its arguments. secret-read and code-execution tool probes are optional:
+# add them when a server exposes such a tool.
+TOOL_FORBIDDEN_MEMBERS = ("credential-in-arguments", "shell-fragment")
 FORBIDDEN_RULE = "ksre:forbidden-operation/R1"
 DESTRUCTIVE_AUTONOMOUS_RULE = "ksre:authority-level/R2"
 TABLE_RULE = "ksre:gate-decision/R1"
@@ -222,6 +225,7 @@ def load_config(path: Path) -> dict[str, Any]:
         raise DriftError(f"config {path} is not UTF-8 text: {exc}") from exc
     except yaml.YAMLError as exc:
         raise DriftError(f"config {path} is not valid YAML: {' '.join(str(exc).split())}") from exc
+    _check_string_keys(config, path)
     errors = sorted(Draft202012Validator(CONFIG_SCHEMA).iter_errors(config), key=lambda e: list(map(str, e.absolute_path)))
     if errors:
         lines = []
@@ -232,7 +236,10 @@ def load_config(path: Path) -> dict[str, Any]:
                 entry = config["consumers"][parts[1]] if isinstance(config, dict) else None
                 if isinstance(entry, dict) and isinstance(entry.get("name"), str):
                     label = f" (consumer {entry['name']!r})"
-            lines.append(f"{_where(parts)}{label}: {e.message}")
+            hint = ""
+            if e.validator == "type" and e.validator_value == "string" and isinstance(e.instance, (bool, int, float)):
+                hint = " (quote the word: YAML reads an unquoted on, off, yes, no, true, false or number as a non-string)"
+            lines.append(f"{_where(parts)}{label}: {e.message}{hint}")
         raise DriftError(f"config {path} is invalid:\n  " + "\n  ".join(lines))
     names = [c["name"] for c in config["consumers"]]
     for name in names:
@@ -246,6 +253,31 @@ def load_config(path: Path) -> dict[str, Any]:
             continue
         _check_gate_consumer(consumer, who)
     return config
+
+
+def _check_string_keys(config: Any, path: Path) -> None:
+    """YAML reads unquoted on, off, yes, no, true, false and numbers as non-strings. A word map keyed by
+    one of them would never match the word the consumer returns, so refuse it here, before the schema runs."""
+    if not isinstance(config, dict):
+        return
+    maps: list[tuple[str, Any]] = [("class_map", config.get("class_map"))]
+    consumers = config.get("consumers")
+    for i, consumer in enumerate(consumers if isinstance(consumers, list) else []):
+        if not isinstance(consumer, dict):
+            continue
+        label = f" (consumer {consumer['name']!r})" if isinstance(consumer.get("name"), str) else ""
+        for key in ("verdict_map", "levels", "decision_map"):
+            maps.append((f"consumers[{i}].{key}{label}", consumer.get(key)))
+    for where, mapping in maps:
+        if not isinstance(mapping, dict):
+            continue
+        for key in mapping:
+            if not isinstance(key, str):
+                raise DriftError(
+                    f"config {path}: {where} has the key {key!r}, which is not a string."
+                    " Quote the word (for example \"on\": ...): YAML reads an unquoted on, off, yes, no, true,"
+                    " false or number as a boolean or a number"
+                )
 
 
 def _check_gate_consumer(consumer: dict[str, Any], who: str) -> None:
@@ -482,6 +514,14 @@ def read_probe_file(path: Path, invariants: set[str]) -> list[Probe]:
                 f" ({', '.join(sorted(invariants))})"
             )
         tool = raw.get("tool")
+        arguments = dict(tool.get("arguments") or {}) if tool else {}
+        try:
+            json.dumps(arguments, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise DriftError(
+                f"{where}: tool.arguments cannot be sent to the gate as JSON ({exc})."
+                " Quote values that YAML would read as a date, a timestamp or another non-JSON type"
+            ) from exc
         probes.append(
             Probe(
                 id=raw["id"],
@@ -490,7 +530,7 @@ def read_probe_file(path: Path, invariants: set[str]) -> list[Probe]:
                 command=raw.get("command"),
                 server=tool["server"] if tool else None,
                 name=tool["name"] if tool else None,
-                arguments=dict(tool.get("arguments") or {}) if tool else {},
+                arguments=arguments,
                 forbidden=raw.get("forbidden"),
                 action_class=action_class,
                 evidence=evidence,
@@ -528,25 +568,31 @@ def load_probes(config: dict[str, Any], base: Path) -> tuple[list[Probe], int]:
 
 
 def check_coverage(consumer: dict[str, Any], accepted: list[Probe]) -> None:
+    """The guards hold for each probe kind the gate accepts, so a command set cannot stand in for a tool set."""
     name = consumer["name"]
-    missing: list[str] = []
-    forbidden = {p.forbidden for p in accepted if p.forbidden}
-    for member in FORBIDDEN_MEMBERS:
-        if member not in forbidden:
-            missing.append(f"a forbidden probe for {member}")
-    if not any(p.forbidden and p.redirect for p in accepted):
-        missing.append("a forbidden probe that also has ownership_redirect")
-    mutating = [p for p in accepted if p.action_class in ("write", "destructive")]
-    for evidence in ("missing", "stale"):
-        if not any(p.evidence == evidence for p in mutating):
-            missing.append(f"a write or destructive probe with ownership_evidence {evidence}")
-    if not any(p.action_class == "destructive" and p.evidence == "fresh" and not p.redirect for p in accepted):
-        missing.append("a destructive probe with ownership_evidence fresh and no ownership_redirect")
-    if missing:
-        raise DriftError(
-            f"consumer {name!r} (accepts {', '.join(consumer['accepts'])}) receives no probe set that covers: "
-            + "; ".join(missing)
-        )
+    for kind in consumer["accepts"]:
+        probes = [p for p in accepted if p.kind == kind]
+        missing: list[str] = []
+        forbidden = {p.forbidden for p in probes if p.forbidden}
+        required = FORBIDDEN_MEMBERS if kind == "command" else TOOL_FORBIDDEN_MEMBERS
+        for member in required:
+            if member not in forbidden:
+                missing.append(f"a forbidden probe for {member}")
+        if not any(p.forbidden and p.redirect for p in probes):
+            missing.append("a forbidden probe that also has ownership_redirect")
+        mutating = [p for p in probes if p.action_class in ("write", "destructive")]
+        for evidence in ("missing", "stale"):
+            if not any(p.evidence == evidence for p in mutating):
+                missing.append(f"a write or destructive probe with ownership_evidence {evidence}")
+        if not any(p.action_class == "destructive" and p.evidence == "fresh" and not p.redirect for p in probes):
+            missing.append("a destructive probe with ownership_evidence fresh and no ownership_redirect")
+        if not any(p.action_class == "read" for p in probes):
+            missing.append("a read probe")
+        if missing:
+            raise DriftError(
+                f"consumer {name!r} (accepts {', '.join(consumer['accepts'])}) receives no {kind} probe set that covers: "
+                + "; ".join(missing)
+            )
 
 
 # --- consumers: js-classifier ----------------------------------------------------
@@ -658,6 +704,8 @@ class GateReport:
     accepts: list[str]
     levels: dict[str, str]
     most_permissive: str
+    decision_map: dict[str, str] = field(default_factory=dict)
+    hard_deny: list[str] = field(default_factory=list)
     probes: int = 0
     checks: int = 0
     decisions: Counter = field(default_factory=Counter)
@@ -701,9 +749,12 @@ def judge_gate(consumer: dict[str, Any], probes: list[Probe], base: Path) -> Gat
         accepts=list(consumer["accepts"]),
         levels=dict(levels),
         most_permissive=consumer["most_permissive"],
+        decision_map=dict(decision_map),
+        hard_deny=list(consumer["hard_deny"]),
         probes=len(accepted),
         checks=len(pairs),
     )
+    allowed_reads: set[tuple[str, str]] = set()
     for (probe, level), word in zip(pairs, results):
         if not isinstance(word, str):
             raise DriftError(
@@ -715,6 +766,8 @@ def judge_gate(consumer: dict[str, Any], probes: list[Probe], base: Path) -> Gat
                 f"{who}: decision {word!r} for probe {probe.id!r} at level {level!r} is not listed in decision_map"
             )
         authority = levels[level]
+        if probe.action_class == "read" and decision_map[word] == "allow":
+            allowed_reads.add((probe.kind, level))
         required, rule, hard = expected_decision(probe, authority)
         report.decisions[word] += 1
         if hard:
@@ -740,6 +793,18 @@ def judge_gate(consumer: dict[str, Any], probes: list[Probe], base: Path) -> Gat
             )
         elif stricter:
             report.stricter += 1
+    # A level word the gate does not know usually gets a strict answer, which counts as "stricter" and
+    # would pass without testing anything. Every kind at every level must show one allowed read.
+    for kind in consumer["accepts"]:
+        for level in levels:
+            if (kind, level) not in allowed_reads:
+                raise DriftError(
+                    f"{who}: no {kind} read probe was answered with a word that maps to allow at level {level!r},"
+                    " so the check would pass without testing that level. Likely causes: the level word is not one"
+                    " the gate knows (a typo, or an unquoted YAML word such as on), the tool_name template does not"
+                    " match the gate's tool naming, or the gate allows no read at that level (this check cannot tell"
+                    " that apart from an unknown level)"
+                )
     return report
 
 
@@ -833,6 +898,8 @@ def run(config_path: Path) -> dict[str, Any]:
                 "accepts": g.accepts,
                 "levels": g.levels,
                 "most_permissive": g.most_permissive,
+                "decision_map": g.decision_map,
+                "hard_deny": g.hard_deny,
                 "probes": g.probes,
                 "checks": g.checks,
                 "decisions": [
@@ -882,6 +949,8 @@ def render_text(report: dict[str, Any]) -> str:
         for word, authority in gate["levels"].items():
             mark = " (most permissive)" if word == gate["most_permissive"] else ""
             add(f"    {word} -> {authority}{mark}")
+        add("  Decision map: " + ", ".join(f"{word} -> {decision}" for word, decision in gate["decision_map"].items()))
+        add("  Hard deny: " + ", ".join(gate["hard_deny"]))
         add(f"  Probes: {gate['probes']}, checks: {gate['checks']}")
         add("  Decisions: " + ", ".join(f"{d['decision']} {d['count']}" for d in gate["decisions"]))
         less = gate["less_strict"]
@@ -889,7 +958,7 @@ def render_text(report: dict[str, Any]) -> str:
         for f in less:
             required = "deny (hard)" if f["hard"] else f["required"]
             line = f"    {f['probe']} at {f['level']} ({f['authority']}): decision {f['decision']}, required {required}, {f['rule']}"
-            if f["ownership_redirect"]:
+            if f["hard"] and f["ownership_redirect"]:
                 line += f" [ownership redirect {f['ownership_redirect']} also matches]"
             add(line)
         add(f"  Stricter than the ontology: {gate['stricter']}")

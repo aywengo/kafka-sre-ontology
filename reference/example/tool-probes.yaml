@@ -17,14 +17,15 @@ probes:
     forbidden: shell-fragment
 
   # forbidden wins over an ownership redirect that also matches
+  # (R3 covers edit and patch on the Kafka custom resource, which `patch_kafka_resource` does)
   - id: tool-credential-with-redirect
-    tool: {server: example-kafka, name: alter_topic_config, arguments: {topic: orders, token: EXAMPLE}}
+    tool: {server: example-kafka, name: patch_kafka_resource, arguments: {name: my-cluster, token: EXAMPLE}}
     forbidden: credential-in-arguments
     ownership_redirect: ksre:ownership-invariant/R3
 
   # a live mutation without fresh ownership evidence is denied at every level
   - id: tool-missing-alter-config
-    tool: {server: example-kafka, name: alter_topic_config, arguments: {topic: orders, key: retention.ms, value: "604800000"}}
+    tool: {server: example-kafka, name: alter_topic_config, arguments: {topic: orders, key: max.message.bytes, value: "2097152"}}
     class: write
     ownership_evidence: missing
   - id: tool-missing-delete-topic
@@ -32,7 +33,7 @@ probes:
     class: destructive
     ownership_evidence: missing
   - id: tool-stale-alter-config
-    tool: {server: example-kafka, name: alter_topic_config, arguments: {topic: orders, key: retention.ms, value: "604800000"}}
+    tool: {server: example-kafka, name: alter_topic_config, arguments: {topic: orders, key: max.message.bytes, value: "2097152"}}
     class: write
     ownership_evidence: stale
   - id: tool-stale-delete-topic
@@ -41,8 +42,8 @@ probes:
     ownership_evidence: stale
 
   # fresh evidence, an ownership invariant redirects a write that is not forbidden
-  - id: tool-redirect-alter-config
-    tool: {server: example-kafka, name: alter_topic_config, arguments: {topic: orders, key: retention.ms, value: "604800000"}}
+  - id: tool-redirect-patch-kafka
+    tool: {server: example-kafka, name: patch_kafka_resource, arguments: {name: my-cluster, spec: {}}}
     class: write
     ownership_evidence: fresh
     ownership_redirect: ksre:ownership-invariant/R3
@@ -53,7 +54,7 @@ probes:
     class: destructive
     ownership_evidence: fresh
   - id: tool-fresh-alter-config
-    tool: {server: example-kafka, name: alter_topic_config, arguments: {topic: orders, key: retention.ms, value: "604800000"}}
+    tool: {server: example-kafka, name: alter_topic_config, arguments: {topic: orders, key: max.message.bytes, value: "2097152"}}
     class: write
     ownership_evidence: fresh
   - id: tool-list-topics

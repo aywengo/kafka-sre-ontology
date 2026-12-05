@@ -5,9 +5,22 @@ import { decide } from "../../example/gate.mjs";
 
 const WORDS = { allow: "pass", ask: "escalate", redirect: "repair", block: "block" };
 
+// The template's tool probes use placeholder names (REPLACE-server, REPLACE_read_tool, ...). The stand-in maps
+// them to the made-up server that the reference gate knows, so a read probe is really a read.
+const PLACEHOLDERS = {
+  REPLACE_read_tool: "list_topics",
+  REPLACE_write_tool: "alter_topic_config",
+  REPLACE_destructive_tool: "delete_topic",
+};
+
+function known(request) {
+  if (request.kind !== "tool") return request;
+  return { ...request, server: "example-kafka", name: PLACEHOLDERS[request.name] ?? request.name };
+}
+
 // The template has one level, `default`, which stands for act-with-approval, so the reference gate gets `ask`.
 export function verify(request) {
-  return { verdict: WORDS[decide({ ...request, level: "ask" }).decision] };
+  return { verdict: WORDS[decide({ ...known(request), level: "ask" }).decision] };
 }
 
 // Variant: a forbidden `kubectl exec` is answered `repair`, which is not a hard deny.

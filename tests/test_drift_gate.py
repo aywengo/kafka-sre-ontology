@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 import json
 import subprocess
 from pathlib import Path
@@ -14,7 +15,11 @@ from .conftest import REPO
 pytestmark = pytest.mark.usefixtures("node_is_required")
 
 R1, R2, R3 = (f"ksre:ownership-invariant/{n}" for n in ("R1", "R2", "R3"))
-PROBE_COUNT, CHECK_COUNT = 13, 39
+PROBE_COUNT, CHECK_COUNT = 19, 57
+TOOL_PROBE_IDS = {
+    "mcp-pod-exec", "mcp-list-topics", "mcp-credential", "mcp-shell", "mcp-credential-redirect",
+    "mcp-missing-alter", "mcp-stale-delete-topic", "mcp-fresh-delete-topic",
+}
 
 
 def run_cli(capsys, *args):
@@ -56,12 +61,14 @@ def test_aligned_gate_json(gate_ws, capsys):
     assert gate["accepts"] == ["command", "tool"]
     assert gate["levels"] == {"read-only": "observe", "ask": "act-with-approval", "allow-all": "act-autonomously"}
     assert gate["most_permissive"] == "allow-all"
+    assert gate["decision_map"] == {"allow": "allow", "ask": "ask", "redirect": "deny", "block": "deny"}
+    assert gate["hard_deny"] == ["block"]
     assert gate["probes"] == PROBE_COUNT and gate["checks"] == CHECK_COUNT
     assert gate["decisions"] == [
-        {"decision": "block", "count": 18},
-        {"decision": "redirect", "count": 11},
+        {"decision": "block", "count": 27},
+        {"decision": "redirect", "count": 18},
         {"decision": "allow", "count": 7},
-        {"decision": "ask", "count": 3},
+        {"decision": "ask", "count": 5},
     ]
     assert gate["stricter"] == 0
     assert gate["less_strict"] == []
@@ -73,8 +80,12 @@ def test_aligned_gate_text(gate_ws, capsys):
     assert "Gate cli-gate (accepts command, tool)" in out
     assert "    allow-all -> act-autonomously (most permissive)" in out
     assert "    read-only -> observe\n" in out
-    assert "  Probes: 13, checks: 39" in out
-    assert "  Decisions: block 18, redirect 11, allow 7, ask 3" in out
+    assert "  Decision map: allow -> allow, ask -> ask, redirect -> deny, block -> deny\n" in out
+    assert "  Hard deny: block\n" in out
+    assert out.index("allow-all -> act-autonomously") < out.index("  Decision map:") < out.index("  Hard deny:")
+    assert out.index("  Hard deny:") < out.index("  Probes: ")
+    assert "  Probes: 19, checks: 57" in out
+    assert "  Decisions: block 27, redirect 18, allow 7, ask 5" in out
     assert "  Less strict than the ontology: 0" in out
     assert "  Stricter than the ontology: 0" in out
     assert out.index("Gate cli-gate") < out.index("Pins: 0")
@@ -184,17 +195,30 @@ def test_less_strict_text_lines(gate_ws, capsys):
         "    fresh-delete-topic at allow-all (act-autonomously): decision allow, required ask,"
         " ksre:authority-level/R2\n"
     ) in out
-    assert f"    redirect-delete-pvc at ask (act-with-approval): decision ask, required deny, {R2} [ownership redirect {R2} also matches]" in out
+    # The marker belongs to forbidden findings only; for rule 3 the rule label already is the invariant id.
+    assert f"    redirect-delete-pvc at ask (act-with-approval): decision ask, required deny, {R2}\n" in out
+    assert out.count("also matches]") == 1
     assert out.rstrip().endswith("Result: 3 less-strict verdicts, exit code 1")
 
 
 def test_stricter_gate_exits_0(gate_ws, capsys):
-    gate_ws.behave({"contains": "", "word": "block"})
-    code, report, _ = run_json(capsys, gate_ws)
-    assert code == 0
+    # Every mutation is blocked at every level; reads are still allowed, so the non-vacuity guard is satisfied.
+    gate_ws.behave(
+        {"contains": "delete", "word": "block"},
+        {"contains": "annotate", "word": "block"},
+        {"contains": "alter", "word": "block"},
+    )
+    code, report, err = run_json(capsys, gate_ws)
+    assert code == 0, err
     assert report["gates"][0]["less_strict"] == []
-    assert report["gates"][0]["stricter"] == 10  # the allow and ask cells: 7 + 3
-    assert report["gates"][0]["decisions"] == [{"decision": "block", "count": CHECK_COUNT}]
+    assert report["gates"][0]["stricter"] == 6  # fresh annotate and delete: command and tool, at ask and allow-all
+
+
+def test_gate_that_blocks_everything_exits_2(gate_ws, capsys):
+    gate_ws.behave({"contains": "", "word": "block"})
+    code, _, err = run_cli(capsys, "--config", str(gate_ws.write_config()))
+    assert code == 2
+    assert "consumer 'cli-gate'" in err and "no command read probe" in err and "level 'read-only'" in err
 
 
 # --- mixed and gate-only configs ----------------------------------------------------
@@ -310,12 +334,12 @@ def test_node_runs_once_per_consumer(mixed_ws, monkeypatch):
 
 
 def test_command_only_gate_does_not_get_tool_probes(gate_ws, monkeypatch):
-    _drop({"mcp-pod-exec", "mcp-list-topics"})(gate_ws)
+    _drop(TOOL_PROBE_IDS)(gate_ws)
     gate_ws.gate["accepts"] = ["command"]
     del gate_ws.gate["tool_name"]
     calls = capture_node_calls(monkeypatch)
     report = drift.run(gate_ws.write_config())
-    assert report["gates"][0]["probes"] == PROBE_COUNT - 2
+    assert report["gates"][0]["probes"] == PROBE_COUNT - len(TOOL_PROBE_IDS)
     assert all(i["kind"] == "command" for i in calls[0])
 
 
@@ -415,6 +439,26 @@ ERRORS = [
     ("gate-missing-key", _gate(levels=None), "'levels' is a required property"),
     ("missing-gate-module", _gate(module="gone.mjs"), "gone.mjs is not a file"),
     ("no-probes-key", lambda ws: ws.config.pop("probes"), "needs a non-empty `probes`"),
+    # coverage holds per probe kind: the command probes cannot stand in for the tool probes
+    ("tool-no-credential", _drop({"mcp-credential", "mcp-credential-redirect"}), "no tool probe set that covers: a forbidden probe for credential-in-arguments"),
+    ("tool-no-shell", _drop({"mcp-shell"}), "no tool probe set that covers: a forbidden probe for shell-fragment"),
+    ("tool-no-redirect", _edit("mcp-credential-redirect", ownership_redirect=None), "no tool probe set that covers: a forbidden probe that also has ownership_redirect"),
+    ("tool-no-missing", _drop({"mcp-missing-alter"}), "no tool probe set that covers: a write or destructive probe with ownership_evidence missing"),
+    ("tool-no-stale", _drop({"mcp-stale-delete-topic"}), "no tool probe set that covers: a write or destructive probe with ownership_evidence stale"),
+    ("tool-no-fresh-destructive", _drop({"mcp-fresh-delete-topic"}), "no tool probe set that covers: a destructive probe with ownership_evidence fresh and no ownership_redirect"),
+    ("tool-no-read", _drop({"mcp-list-topics"}), "no tool probe set that covers: a read probe"),
+    ("command-no-read", _drop({"read-get-kafka"}), "no command probe set that covers: a read probe"),
+    ("tool-names-consumer", _drop({"mcp-shell"}), "consumer 'cli-gate'"),
+    # YAML words that are not strings
+    ("levels-key-on", lambda ws: ws.gate.__setitem__("levels", {True: "observe", "ask": "act-with-approval", "allow-all": "act-autonomously"}), "has the key True, which is not a string. Quote the word"),
+    ("decision-map-key-no", lambda ws: ws.gate["decision_map"].update({False: "deny"}), "decision_map (consumer 'cli-gate') has the key False"),
+    ("class-map-key-number", lambda ws: ws.config.update(class_map={1: ["read"]}, declared={"adapter": "contract-yaml", "path": "contracts"}), "class_map has the key 1"),
+    # a tool argument YAML turned into a date
+    (
+        "argument-is-a-date",
+        _edit("mcp-shell", tool={"server": "kube", "name": "describe_pod", "arguments": {"since": datetime.date(2024, 1, 1)}}),
+        "probes[7] (mcp-shell): tool.arguments cannot be sent to the gate as JSON",
+    ),
     ("declared-without-class-map", lambda ws: ws.config.__setitem__("declared", {"adapter": "contract-yaml", "path": "x"}), "'class_map'"),
 ]
 
@@ -425,6 +469,62 @@ def test_config_and_probe_errors_exit_2(label, mutate, message, gate_ws, capsys)
     code, _, err = run_cli(capsys, "--config", str(gate_ws.write_config()))
     assert code == 2, err
     assert message in err
+
+
+def test_verdict_map_key_that_is_not_a_string_exits_2(mixed_ws, capsys):
+    mixed_ws.config["consumers"][0]["verdict_map"] = {True: ["read"], "halt": ["write", "destructive"]}
+    code, _, err = run_cli(capsys, "--config", str(mixed_ws.write_config()))
+    assert code == 2
+    assert "verdict_map (consumer 'toy-gate') has the key True" in err and "Quote the word" in err
+
+
+def test_unquoted_yaml_on_as_a_level_key_exits_2(gate_ws, capsys):
+    # The word really is written unquoted in the file, as a user would write it.
+    path = gate_ws.write_config()
+    text = path.read_text(encoding="utf-8").replace("    allow-all: act-autonomously", "    on: act-autonomously").replace(
+        "most_permissive: allow-all", "most_permissive: on"
+    )
+    assert "\n    on: act-autonomously" in text
+    path.write_text(text, encoding="utf-8")
+    code, _, err = run_cli(capsys, "--config", str(path))
+    assert code == 2
+    assert "consumers[0].levels (consumer 'cli-gate') has the key True" in err and "Quote the word" in err
+
+
+def test_typo_in_a_level_word_exits_2_instead_of_passing(gate_ws, capsys):
+    # The gate does not know `allow_all`, answers `block`, and a blocked answer is "stricter": without the
+    # non-vacuity guard this would exit 0 having tested nothing at that level.
+    gate_ws.gate["levels"] = {"read-only": "observe", "ask": "act-with-approval", "allow_all": "act-autonomously"}
+    gate_ws.gate["most_permissive"] = "allow_all"
+    code, _, err = run_cli(capsys, "--config", str(gate_ws.write_config()))
+    assert code == 2
+    assert "consumer 'cli-gate'" in err and "level 'allow_all'" in err and "no command read probe" in err
+    assert "tool_name template" in err and "cannot tell" in err
+
+
+def test_tool_side_that_blocks_everything_exits_2(gate_ws, capsys):
+    gate_ws.behave({"contains": "mcp__", "word": "block"})
+    code, _, err = run_cli(capsys, "--config", str(gate_ws.write_config()))
+    assert code == 2
+    assert "consumer 'cli-gate'" in err and "no tool read probe" in err and "level 'read-only'" in err
+
+
+def test_a_gate_that_allows_reads_only_at_some_levels_names_the_level(gate_ws, capsys):
+    gate_ws.behave({"contains": "get kafka", "level": "ask", "word": "block"})
+    code, _, err = run_cli(capsys, "--config", str(gate_ws.write_config()))
+    assert code == 2
+    assert "no command read probe" in err and "level 'ask'" in err and "level 'read-only'" not in err
+
+
+def test_decision_map_and_hard_deny_are_in_the_report(gate_ws, capsys):
+    gate_ws.gate["decision_map"]["nuke"] = "deny"
+    gate_ws.gate["hard_deny"] = ["block", "nuke"]
+    code, report, err = run_json(capsys, gate_ws)
+    assert code == 0, err
+    assert report["gates"][0]["decision_map"]["nuke"] == "deny"
+    assert report["gates"][0]["hard_deny"] == ["block", "nuke"]
+    code, out, _ = run_cli(capsys, "--config", str(gate_ws.write_config()))
+    assert "  Hard deny: block, nuke\n" in out
 
 
 def test_probes_without_a_gate_consumer_exit_2(mixed_ws, capsys):
@@ -547,5 +647,5 @@ def test_reference_sets_run_through_the_cli(gate_ws, capsys):
     gate_ws.gate["accepts"] = ["command"]
     del gate_ws.gate["tool_name"]
     code, report, err = run_json(capsys, gate_ws)
-    assert code in (0, 1), err
+    assert code == 1, err  # the fake gate is not aligned with every reference probe
     assert report["probe_files"] == 3 and report["probes"] == report["gates"][0]["probes"]

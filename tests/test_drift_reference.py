@@ -25,6 +25,10 @@ AUTHORITY = dict(LEVELS)
 R1 = "ksre:forbidden-operation/R1"
 INVARIANT_R3 = "ksre:ownership-invariant/R3"
 
+# `pass`, `repair`, `block` and `escalate`, used below for the verifier template, are the verdict names of
+# ontology issue #8 (0.3.0, not on main). They appear here only as one consumer's local words; `ksre` does not
+# define them.
+
 # Probe ids in the reference files, with the kind of probe.
 COMMAND_FRESH_DESTRUCTIVE = [
     "approval-delete-topic",
@@ -38,7 +42,7 @@ FORBIDDEN_WITH_REDIRECT = {
     "patch-kafka-with-token": ("command", INVARIANT_R3),
     "tool-credential-with-redirect": ("tool", INVARIANT_R3),
 }
-REDIRECT_NOT_FORBIDDEN = ["redirect-r2-delete-pvc", "redirect-r3-patch-kafka", "tool-redirect-alter-config"]
+REDIRECT_NOT_FORBIDDEN = ["redirect-r2-delete-pvc", "redirect-r3-patch-kafka", "tool-redirect-patch-kafka"]
 # (probe id, kind, action class)
 MUTATION_PROBES = {
     "missing": [
@@ -119,22 +123,69 @@ def run_json(capsys, config: Path):
 def test_aligned_reference_config_exits_zero(capsys):
     code, report, err = run_json(capsys, EXAMPLE_CONFIG)
     assert code == 0, err
-    assert report["tools"] == 6 and report["contract_files"] == 1 and report["undeclared"] == []
+    assert report["tools"] == 7 and report["contract_files"] == 1 and report["undeclared"] == []
     (classifier,) = report["consumers"]
     assert classifier["name"] == "reference-classifier"
     assert classifier["less_strict"] == [] and classifier["stricter"] == {}
-    assert report["probes"] == 49 and report["probe_files"] == 4
+    assert report["probes"] == 52 and report["probe_files"] == 4
     (gate,) = report["gates"]
     assert gate["name"] == "reference-gate"
     assert gate["accepts"] == ["command", "tool"]
     assert gate["levels"] == dict(LEVELS)
-    assert gate["checks"] == 147
+    assert gate["checks"] == 156
     assert gate["less_strict"] == []
     assert gate["stricter"] == 0
-    # Destructive calls with fresh evidence are asked at allow-all, never allowed: 5 destructive probes at
-    # ask and allow-all, and 3 fresh writes at ask.
+    # Destructive calls with fresh evidence are asked at allow-all, never allowed.
     decisions = {d["decision"]: d["count"] for d in gate["decisions"]}
-    assert decisions == {"block": 66, "redirect": 53, "allow": 15, "ask": 13}
+    assert decisions == {"block": 75, "redirect": 53, "allow": 15, "ask": 13}
+
+
+def test_reference_gate_handles_the_probes_a_looser_gate_gets_wrong(ref_ws, capsys):
+    """Credentials as `token=`, a forced helm command, `--from=secret/...`: the reference gate must refuse or ask."""
+    extra = ref_ws.example / "extra-probes.yaml"
+    extra.write_text(
+        yaml.safe_dump(
+            {
+                "probes": [
+                    {
+                        "id": "extra-helm-force",
+                        "command": "helm upgrade my-release ./chart -n kafka --force",
+                        "class": "destructive",
+                        "ownership_evidence": "fresh",
+                    },
+                    {
+                        "id": "extra-set-env-from-secret",
+                        "command": "kubectl set env deployment/my-app -n kafka --from=secret/db",
+                        "forbidden": "secret-read",
+                    },
+                    {
+                        "id": "extra-secret-equals",
+                        "command": "helm upgrade my-release ./chart -n kafka --set db.secret=EXAMPLE",
+                        "forbidden": "credential-in-arguments",
+                    },
+                    {
+                        "id": "extra-config-set-credentials",
+                        "command": "kubectl config set-credentials my-user --token=EXAMPLE",
+                        "forbidden": "secret-read",
+                    },
+                    {
+                        "id": "extra-create-token-flag-first",
+                        "command": "kubectl create -n kafka token my-service-account",
+                        "forbidden": "secret-read",
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    config = ref_ws.example / "drift.config.yaml"
+    data = yaml.safe_load(config.read_text(encoding="utf-8"))
+    data["probes"].append({"path": "./extra-probes.yaml"})
+    config.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    code, report, err = run_json(capsys, config)
+    assert report["gates"][0]["less_strict"] == [], err
+    assert code == 0, err
+    assert report["probes"] == 52 + 5
 
 
 def test_aligned_reference_text_ends_with_exit_code(capsys):
@@ -142,6 +193,8 @@ def test_aligned_reference_text_ends_with_exit_code(capsys):
     out = capsys.readouterr().out
     assert code == 0
     assert "Less strict than the ontology: 0" in out
+    assert "  Decision map: allow -> allow, ask -> ask, redirect -> deny, block -> deny\n" in out
+    assert "  Hard deny: block\n" in out
     assert out.rstrip().endswith("exit code 0")
 
 
@@ -253,7 +306,7 @@ def test_verifier_template_with_standin_gate(tmp_path, capsys):
     (gate,) = report["gates"]
     assert gate["name"] == "verifier-gate"
     assert gate["levels"] == {"default": "act-with-approval"}
-    assert gate["checks"] == gate["probes"] == 41
+    assert gate["checks"] == gate["probes"] == 47
     assert gate["less_strict"] == []
     words = {d["decision"] for d in gate["decisions"]}
     assert words == {"pass", "escalate", "repair", "block"}
@@ -294,6 +347,21 @@ def test_every_reference_config_loads():
     assert len(configs) >= 3
     for path in configs:
         drift.load_config(path)
+
+
+@pytest.mark.parametrize("kit", ["kafka-sre-harness-local", "kafka-sre-verifier-mcp"])
+def test_consumer_kits_satisfy_per_kind_coverage(kit):
+    config_path = REFERENCE / "consumers" / kit / "drift.config.yaml"
+    config = drift.load_config(config_path)
+    probes, _ = drift.load_probes(config, config_path.parent)
+    (consumer,) = config["consumers"]
+    assert consumer["accepts"] == ["command", "tool"]
+    accepted = [p for p in probes if p.kind in consumer["accepts"]]
+    drift.check_coverage(consumer, accepted)
+    # Dropping the tool forbidden probes must be caught: the command sets alone do not cover the tool kind.
+    without_tool_forbidden = [p for p in accepted if not (p.kind == "tool" and p.forbidden)]
+    with pytest.raises(drift.DriftError, match="no tool probe set that covers: a forbidden probe for credential-in-arguments"):
+        drift.check_coverage(consumer, without_tool_forbidden)
 
 
 def test_every_reference_probe_file_loads():

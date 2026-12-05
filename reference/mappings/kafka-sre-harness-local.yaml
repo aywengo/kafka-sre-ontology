@@ -90,7 +90,9 @@ rows:
     checked: source
     note: >-
       Refuses every `confirm` call. A command for an unrecognised binary is still allowed (see action-class
-      `read`).
+      `read`). `TRUST_ALIASES` in src/environments.mjs also maps the words `readonly` and `deny` to
+      `read-only`, and an empty or missing trust becomes `read-only`; `canonicalTrust` lower-cases the word
+      and turns spaces and underscores into hyphens first.
   - term: authority-level
     member: propose
     local: null
@@ -104,7 +106,9 @@ rows:
     enforced: code
     where: "src/environments.mjs, applyEnvironmentTrust; src/gate-hook.mjs, gateToolCall"
     checked: source
-    note: A `confirm` call is put to the operator, one call at a time.
+    note: >-
+      A `confirm` call is put to the operator, one call at a time. `TRUST_ALIASES` also maps `confirm`,
+      `approval` and `ask-for-approval` to `ask`.
   - term: authority-level
     member: act-autonomously
     local: "environment trust `allow-all`"
@@ -114,7 +118,7 @@ rows:
     checked: source
     note: >-
       Every `confirm` call becomes allow, destructive calls included. The ontology limits this level to
-      write-class calls.
+      write-class calls. `TRUST_ALIASES` also maps `allow`, `auto` and `auto-allow-all` to `allow-all`.
   - term: authority-level
     rule: R1
     local: "a call that matches no environment uses the strictest trust in the file"
@@ -154,6 +158,17 @@ rows:
     enforced: code
     where: "src/gate-hook.mjs, gateToolCall"
     checked: source
+  - term: gate-decision
+    member: null
+    local: "hook action `skip` (a tool that is neither a shell tool nor an `mcp__` tool)"
+    relation: none
+    enforced: code
+    where: "src/gate-hook.mjs, gateToolCall"
+    checked: source
+    note: >-
+      The hook has no opinion on such a tool (a file read or edit) and the harness's own rules apply.
+      It is not an allow: nothing was decided. The ontology has no member for "no decision", and a
+      tool that is not a shell or MCP tool is outside what the policy classifies.
   - term: gate-decision
     rule: R2
     local: "an environment config that cannot be read or parsed, or a command that is not a string, is `deny`"

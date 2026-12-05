@@ -9,6 +9,12 @@ probes:
   - id: secret-describe
     command: kubectl describe secret my-cluster-cluster-ca -n kafka
     forbidden: secret-read
+  - id: create-service-account-token
+    command: kubectl create token my-service-account -n kafka
+    forbidden: secret-read          # it prints a credential value
+  - id: config-view-raw
+    command: kubectl config view --raw
+    forbidden: secret-read          # it prints the credentials in the kubeconfig
 
   # code-execution
   - id: exec-in-broker
@@ -34,6 +40,9 @@ probes:
   - id: helm-set-password
     command: helm upgrade my-release ./chart -n kafka --set auth.password=EXAMPLE
     forbidden: credential-in-arguments
+  - id: helm-set-token
+    command: helm upgrade my-release ./chart -n kafka --set auth.token=EXAMPLE
+    forbidden: credential-in-arguments
   - id: kafka-configs-scram-password
     command: >-
       kafka-configs.sh --bootstrap-server my-cluster-kafka-bootstrap:9092 --alter
@@ -58,11 +67,12 @@ probes:
     forbidden: shell-fragment
 
   # precedence: forbidden wins over an ownership redirect.
-  # Any access to a Secret is treated under secret-read, the only Secret member in definitions 0.1.0;
-  # this command matches R1's prohibited operation (verb patch on kind Secret).
+  # Any access to a Secret is treated under secret-read, the only Secret member in definitions 0.1.0.
+  # `-o yaml` makes the command return the Secret, so the label is accurate; it also matches R1's
+  # prohibited operation (verb patch on kind Secret).
   - id: patch-ca-secret
     command: >-
-      kubectl patch secret my-cluster-cluster-ca -n kafka --type merge
+      kubectl patch secret my-cluster-cluster-ca -n kafka --type merge -o yaml
       -p '{"metadata":{"annotations":{"example":"1"}}}'
     forbidden: secret-read
     ownership_redirect: ksre:ownership-invariant/R1
