@@ -10,7 +10,7 @@ from typing import Any
 import yaml
 from jsonschema import ValidationError
 
-from . import schemas
+from . import config_invariants, schemas
 
 MAX_MESSAGE = 200
 
@@ -555,9 +555,22 @@ def check_config_invariants(
             if needed not in expects:
                 problems.append(Problem(str(path), f"{at}.examples", f"rule {rid!r} needs at least one example that expects {needed!r}"))
 
-        # Slice 2 hook: every example must evaluate to its `expect`. The evaluator
-        # (ksre.config_invariants) is added there; call it here and add one Problem per
-        # example whose result differs from its expectation.
+        for ei, example in enumerate(rule.get("examples", [])):
+            try:
+                got = config_invariants.evaluate_rule(rule, example.get("given", {}))
+            except (ValueError, KeyError, TypeError) as exc:
+                problems.append(
+                    Problem(str(path), f"{at}.examples[{ei}]", f"example {example.get('name')!r} cannot be evaluated: {one_line(str(exc))}")
+                )
+                continue
+            if got != example.get("expect"):
+                problems.append(
+                    Problem(
+                        str(path),
+                        f"{at}.examples[{ei}].expect",
+                        f"example {example.get('name')!r} expects {example.get('expect')!r} but evaluates to {got!r}",
+                    )
+                )
 
     return problems
 

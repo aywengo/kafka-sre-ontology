@@ -1,0 +1,641 @@
+"""Verdict ordering, monotonicity, fail-closed replies, payload checks and precedence (src/ksre/verdicts.py)."""
+
+from __future__ import annotations
+
+import copy
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from ksre import verdicts
+from ksre.ownership import Target, resolve_ownership
+
+ROOT = Path(__file__).parent.parent
+CAT = "ksre:violation-category/"
+UNSAT = CAT + "unsatisfiable-config"
+FORBIDDEN = CAT + "forbidden-operation"
+SECRET = CAT + "secret-exposure"
+OWNERSHIP = CAT + "ownership-violation"
+CONTEXTS = ["tool-execution", "proposal"]
+ISR_EXCEEDS = "ksre:config-invariant/min-isr-exceeds-replication-factor"
+DIGEST_A = "sha256:" + "a" * 64
+DIGEST_B = "sha256:" + "b" * 64
+GITOPS = "ksre:resource/gitops-kafka-repo"
+
+
+def violation(category: str = UNSAT) -> dict[str, str]:
+    return {"code": category, "category": category}
+
+
+def payload(det: str = "block", final: str | None = None, **over: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "contract_version": "0.3.0",
+        "gate_context": "tool-execution",
+        "deterministic_verdict": det,
+        "verdict": det if final is None else final,
+        "violations": [] if det == "pass" else [violation()],
+    }
+    base.update(over)
+    return base
+
+
+def mode_of(check: verdicts.PayloadCheck) -> str | None:
+    assert not check.ok
+    assert check.problems
+    return check.failure_mode
+
+
+# --- ordering ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "words, expected",
+    [
+        (["pass"], "pass"),
+        (["pass", "escalate"], "escalate"),
+        (["escalate", "repair"], "repair"),
+        (["repair", "block"], "block"),
+        (["block", "pass"], "block"),
+        (["pass", "repair", "escalate"], "repair"),
+        (["block", "repair", "escalate", "pass"], "block"),
+        (("escalate", "escalate"), "escalate"),
+        (iter(["pass", "block"]), "block"),
+    ],
+)
+def test_strictest(words, expected):
+    assert verdicts.strictest(words) == expected
+
+
+@pytest.mark.parametrize("bad", [[], ["unverified"], ["pass", "maybe"], [None], [["pass"]], ["PASS"], "block", [3]])
+def test_strictest_rejects_empty_and_unknown(bad):
+    with pytest.raises(ValueError):
+        verdicts.strictest(bad)
+
+
+def test_vocabulary_is_read_from_the_definitions():
+    data = yaml.safe_load((ROOT / "definitions" / "verification.yaml").read_text(encoding="utf-8"))
+    verdict_term = next(t for t in data["terms"] if t["id"] == "ksre:verification-verdict")
+    vocab = verdicts._vocab()
+    assert vocab.verdicts == tuple(verdict_term["ordered"]) == ("pass", "escalate", "repair", "block")
+    assert vocab.gate_contexts == ("proposal", "tool-execution")
+    assert vocab.version == "0.3.0"
+    assert verdicts.contract_version() == "0.3.0"
+
+
+# --- monotonicity: the full table ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "deterministic, action, expected",
+    [
+        ("pass", None, "pass"),
+        ("pass", "annotate", "pass"),
+        ("pass", "escalate", "escalate"),
+        ("escalate", None, "escalate"),
+        ("escalate", "annotate", "escalate"),
+        ("escalate", "escalate", "escalate"),
+        ("repair", None, "repair"),
+        ("repair", "annotate", "repair"),
+        ("repair", "escalate", "repair"),
+        ("block", None, "block"),
+        ("block", "annotate", "block"),
+        ("block", "escalate", "block"),
+    ],
+)
+def test_apply_judge_table(deterministic, action, expected):
+    assert verdicts.apply_judge(deterministic, action) == expected
+
+
+@pytest.mark.parametrize("action", ["pass", "repair", "block", "downgrade", "", 0, ["escalate"], "ESCALATE", False, {}])
+@pytest.mark.parametrize("deterministic", ["pass", "escalate", "repair", "block"])
+def test_apply_judge_refuses_every_other_action(deterministic, action):
+    with pytest.raises(ValueError):
+        verdicts.apply_judge(deterministic, action)
+
+
+@pytest.mark.parametrize("deterministic", ["unverified", "", None, "maybe", ["pass"]])
+def test_apply_judge_refuses_unknown_deterministic_verdict(deterministic):
+    for action in (None, "annotate", "escalate"):
+        with pytest.raises(ValueError):
+            verdicts.apply_judge(deterministic, action)
+
+
+@pytest.mark.parametrize(
+    "det, final, judge",
+    [
+        ("block", "pass", None),
+        ("block", "repair", None),
+        ("block", "escalate", None),
+        ("block", "pass", {"action": "escalate"}),
+        ("block", "escalate", {"action": "escalate"}),
+        ("repair", "pass", None),
+        ("repair", "escalate", None),
+        ("repair", "escalate", {"action": "escalate"}),
+        ("escalate", "pass", None),
+        ("pass", "repair", None),
+        ("pass", "block", None),
+        ("pass", "block", {"action": "escalate"}),
+        ("pass", "escalate", None),
+        ("pass", "escalate", {"action": "annotate"}),
+    ],
+)
+def test_check_payload_rejects_a_changed_verdict(det, final, judge):
+    extra = {} if judge is None else {"judge": judge}
+    check = verdicts.check_payload(payload(det, final, **extra))
+    assert mode_of(check) == "malformed-reply"
+
+
+def test_check_payload_accepts_a_judge_escalation_of_pass():
+    check = verdicts.check_payload(payload("pass", "escalate", judge={"action": "escalate", "note": "n"}))
+    assert check.ok
+    assert check.failure_mode is None
+    assert check.problems == ()
+
+
+@pytest.mark.parametrize("det", ["pass", "escalate", "repair", "block"])
+@pytest.mark.parametrize("action", ["annotate", "escalate"])
+def test_check_payload_accepts_an_unchanged_verdict_with_any_judge(det, action):
+    assert verdicts.check_payload(payload(det, judge={"action": action})).ok
+
+
+def test_payload_check_is_frozen():
+    check = verdicts.check_payload(payload())
+    with pytest.raises(Exception):
+        check.ok = False  # type: ignore[misc]
+
+
+# --- schema, unverified, versions, digests -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("field", ["verdict", "deterministic_verdict"])
+def test_unverified_as_a_verdict_is_malformed(field):
+    check = verdicts.check_payload(payload(**{field: "unverified"}))
+    assert mode_of(check) == "malformed-reply"
+
+
+@pytest.mark.parametrize("gate, expected", [("tool-execution", "block"), ("proposal", "repair")])
+def test_resolve_reply_refuses_unverified_as_a_verdict(gate, expected):
+    result = verdicts.resolve_reply(payload(final="unverified", gate_context=gate), gate)
+    assert result["verdict"] == expected
+    assert result["failure_mode"] == "malformed-reply"
+    assert result["claim_status"] == "unverified"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        None,
+        "pass",
+        5,
+        [],
+        {},
+        {"verdict": "pass"},
+        payload(extra=1),
+        payload(gate_context="http"),
+        payload(violations="none"),
+        payload(violations=[{"code": UNSAT}]),
+        payload(bundle_digest="sha256:ABC"),
+        payload(bundle_digest="sha256:" + "a" * 64 + "\n"),
+        payload(quarantined="no"),
+        payload(failure_mode="exploded"),
+        payload(judge={"action": "downgrade"}),
+        payload(contract_version=3),
+    ],
+)
+def test_schema_failures_are_malformed(bad):
+    assert mode_of(verdicts.check_payload(bad)) == "malformed-reply"
+
+
+@pytest.mark.parametrize("version", ["0.2.0", "1.0.0", "0.4.0", "0.30.0", "0.3.0\n", "00.3.0"])
+def test_other_contract_versions_are_unknown(version):
+    check = verdicts.check_payload(payload(contract_version=version))
+    assert mode_of(check) == "unknown-schema-or-version"
+
+
+@pytest.mark.parametrize("version", ["0.3.0", "0.3.7", "0.3.12"])
+def test_compatible_contract_versions_are_accepted(version):
+    assert verdicts.check_payload(payload(contract_version=version)).ok
+
+
+def test_digest_checks():
+    assert mode_of(verdicts.check_payload(payload(bundle_digest=DIGEST_A), expected_digest=DIGEST_B)) == "unknown-schema-or-version"
+    assert verdicts.check_payload(payload(bundle_digest=DIGEST_A), expected_digest=DIGEST_A).ok
+    assert verdicts.check_payload(payload(bundle_digest=DIGEST_A)).ok
+    assert verdicts.check_payload(payload(), expected_digest=DIGEST_B).ok  # no digest in the payload
+
+
+# --- violation codes -----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "bad_violation",
+    [
+        {"code": "ksre:config-invariant/made-up", "category": UNSAT},
+        {"code": CAT + "made-up", "category": CAT + "made-up"},
+        {"code": ISR_EXCEEDS, "category": CAT + "availability-risk"},  # a rule code with another rule's category
+        {"code": UNSAT, "category": CAT + "availability-risk"},  # a category id with another category
+        {"code": CAT + "missing-precondition", "category": ISR_EXCEEDS.replace("config-invariant", "violation-category")},
+        {"code": "ksre:violation-category/unsatisfiable-config/x", "category": UNSAT},
+    ],
+)
+def test_unknown_or_mismatched_codes_are_malformed(bad_violation):
+    check = verdicts.check_payload(payload(violations=[bad_violation]))
+    assert mode_of(check) == "malformed-reply"
+    assert "violations[0]" in check.problems[0]
+
+
+def test_a_rule_code_with_its_own_category_is_accepted():
+    ok = payload(violations=[{"code": ISR_EXCEEDS, "category": UNSAT, "rule": ISR_EXCEEDS}])
+    assert verdicts.check_payload(ok).ok
+
+
+@pytest.mark.parametrize(
+    "gate, verdict, quarantined",
+    [("tool-execution", "block", False), ("proposal", "repair", True)],
+)
+def test_resolve_reply_fails_closed_on_unknown_codes(gate, verdict, quarantined):
+    bad = payload(gate_context=gate, violations=[{"code": "ksre:config-invariant/made-up", "category": UNSAT}])
+    result = verdicts.resolve_reply(bad, gate)
+    assert result["verdict"] == verdict
+    assert result["deterministic_verdict"] == verdict
+    assert result["claim_status"] == "unverified"
+    assert result["quarantined"] is quarantined
+    assert result["failure_mode"] == "malformed-reply"
+    assert [v["code"] for v in result["violations"]] == [CAT + "verifier-failure"]
+
+
+def test_known_violation_codes():
+    codes = verdicts.known_violation_codes()
+    assert len(codes) == 13 + 8
+    assert codes[ISR_EXCEEDS] == UNSAT
+    assert codes["ksre:config-invariant/min-isr-equals-replication-factor"] == CAT + "availability-risk"
+    assert codes[CAT + "secret-exposure"] == CAT + "secret-exposure"
+    assert codes[CAT + "verifier-failure"] == CAT + "verifier-failure"
+    assert "unverified" not in codes
+    codes.clear()
+    assert len(verdicts.known_violation_codes()) == 21
+
+
+# --- fail closed -----------------------------------------------------------------------------------------------------
+
+# mode, gate context -> (verdict, code, quarantined)
+FAIL_TABLE = [
+    ("unknown-schema-or-version", "tool-execution", "block", CAT + "unknown-schema-or-version", False),
+    ("unknown-schema-or-version", "proposal", "repair", CAT + "unknown-schema-or-version", False),
+    ("malformed-reply", "tool-execution", "block", CAT + "verifier-failure", False),
+    ("malformed-reply", "proposal", "repair", CAT + "verifier-failure", True),
+    ("timeout", "tool-execution", "block", CAT + "verifier-failure", False),
+    ("timeout", "proposal", "repair", CAT + "verifier-failure", True),
+    ("verifier-unreachable", "tool-execution", "block", CAT + "verifier-failure", False),
+    ("verifier-unreachable", "proposal", "repair", CAT + "verifier-failure", True),
+]
+
+
+@pytest.mark.parametrize("mode, gate, verdict, code, quarantined", FAIL_TABLE)
+def test_fail_closed_table(mode, gate, verdict, code, quarantined):
+    result = verdicts.fail_closed(mode, gate)
+    assert result["gate_context"] == gate
+    assert result["verdict"] == verdict
+    assert result["deterministic_verdict"] == verdict
+    assert result["violations"][0]["code"] == code
+    assert result["violations"][0]["category"] == code
+    assert len(result["violations"]) == 1
+    assert result["claim_status"] == "unverified"
+    assert result["quarantined"] is quarantined
+    assert result["failure_mode"] == mode
+    assert result["contract_version"] == "0.3.0"
+    assert verdicts.check_payload(result).ok
+
+
+@pytest.mark.parametrize("mode", ["exploded", "", None, 3, ["timeout"], {}, "TIMEOUT"])
+@pytest.mark.parametrize("gate, verdict, quarantined", [("tool-execution", "block", False), ("proposal", "repair", True)])
+def test_unknown_failure_mode_is_malformed_reply(mode, gate, verdict, quarantined):
+    result = verdicts.fail_closed(mode, gate)
+    assert (result["failure_mode"], result["verdict"], result["quarantined"]) == ("malformed-reply", verdict, quarantined)
+
+
+@pytest.mark.parametrize("gate", [None, "", "http", 3, ["proposal"], "Proposal"])
+def test_fail_closed_with_unknown_gate_context_is_tool_execution(gate):
+    result = verdicts.fail_closed("timeout", gate)
+    assert (result["gate_context"], result["verdict"], result["quarantined"]) == ("tool-execution", "block", False)
+
+
+@pytest.mark.parametrize("value, expected", [("proposal", "proposal"), ("tool-execution", "tool-execution"), (None, "tool-execution"),
+                                              ("", "tool-execution"), ("batch", "tool-execution"), (7, "tool-execution"), ([], "tool-execution")])
+def test_resolve_gate_context(value, expected):
+    assert verdicts.resolve_gate_context(value) == expected
+
+
+def test_check_payload_enforces_failure_mode_consistency():
+    good = verdicts.fail_closed("timeout", "proposal")
+    assert verdicts.check_payload(good).ok
+    for change in (
+        {"quarantined": False},
+        {"verdict": "block", "deterministic_verdict": "block"},
+        {"failure_mode": "unknown-schema-or-version"},  # quarantined would have to be false
+    ):
+        assert mode_of(verdicts.check_payload({**good, **change})) == "malformed-reply", change
+    tool = verdicts.fail_closed("timeout", "tool-execution")
+    assert mode_of(verdicts.check_payload({**tool, "quarantined": True})) == "malformed-reply"
+    assert mode_of(verdicts.check_payload({**tool, "verdict": "repair", "deterministic_verdict": "repair"})) == "malformed-reply"
+
+
+def test_quarantine_without_a_failure_mode_is_allowed_only_for_a_proposal():
+    assert verdicts.check_payload(payload(gate_context="proposal", quarantined=True)).ok
+    assert mode_of(verdicts.check_payload(payload(gate_context="tool-execution", quarantined=True))) == "malformed-reply"
+
+
+# --- resolve_reply -------------------------------------------------------------------------------------------------------
+
+
+def test_resolve_reply_keeps_a_valid_reply_unchanged():
+    reply = payload("repair", gate_context="proposal")
+    snapshot = copy.deepcopy(reply)
+    assert verdicts.resolve_reply(reply, "proposal") is reply
+    assert reply == snapshot
+
+
+def test_resolve_reply_keeps_a_valid_failure_payload():
+    reply = verdicts.fail_closed("timeout", "proposal")
+    assert verdicts.resolve_reply(reply, "proposal") is reply
+
+
+@pytest.mark.parametrize(
+    "reply_gate, caller_gate, verdict, quarantined",
+    [("proposal", "tool-execution", "block", False), ("tool-execution", "proposal", "repair", True), ("proposal", None, "block", False)],
+)
+def test_a_gate_context_mismatch_is_malformed(reply_gate, caller_gate, verdict, quarantined):
+    reply = payload("pass", gate_context=reply_gate)
+    result = verdicts.resolve_reply(reply, caller_gate)
+    assert (result["verdict"], result["failure_mode"], result["quarantined"]) == (verdict, "malformed-reply", quarantined)
+
+
+def test_a_failure_payload_for_another_gate_context_is_replaced():
+    result = verdicts.resolve_reply(verdicts.fail_closed("timeout", "tool-execution"), "proposal")
+    assert (result["gate_context"], result["verdict"], result["failure_mode"]) == ("proposal", "repair", "malformed-reply")
+
+
+def test_resolve_reply_applies_the_expected_digest():
+    result = verdicts.resolve_reply(payload(bundle_digest=DIGEST_A), "tool-execution", expected_digest=DIGEST_B)
+    assert (result["verdict"], result["failure_mode"]) == ("block", "unknown-schema-or-version")
+    assert verdicts.resolve_reply(payload(bundle_digest=DIGEST_A), "tool-execution", expected_digest=DIGEST_A)["verdict"] == "block"
+
+
+def _deep() -> list[Any]:
+    value: list[Any] = []
+    for _ in range(50_000):
+        value = [value]
+    return value
+
+
+class Hostile:
+    def __eq__(self, other: object) -> bool:
+        raise RuntimeError("no comparing")
+
+    __hash__ = None  # type: ignore[assignment]
+
+
+JUNK = {
+    "none": None,
+    "string": "pass",
+    "empty-string": "",
+    "int": 5,
+    "float-nan": math.nan,
+    "bytes": b"pass",
+    "empty-list": [],
+    "list-of-lists": [[], [[]]],
+    "empty-dict": {},
+    "set": {1, 2},
+    "tuple": ("pass",),
+    "deep-list": _deep(),
+    "unhashable-values": {"verdict": ["pass"], "deterministic_verdict": {"a": []}, "violations": [{"code": {}, "category": []}]},
+    "nested-junk": {"contract_version": "0.3.0", "gate_context": [[]], "violations": {"x": {"y": [1, {}]}}, "claims": [[]]},
+    "non-string-keys": {1: 2, None: [3], (1, 2): {}},
+    "hostile-object": Hostile(),
+    "hostile-in-payload": {**payload(), "judge": Hostile()},
+    "claims-junk": payload(claims=[{"id": [], "status": {}}, 5, None]),
+    "derived-junk": payload(claims=[{"id": "c1", "status": "inferred", "derived_from": [[], {}]}]),
+}
+
+
+@pytest.mark.parametrize("name", sorted(JUNK))
+@pytest.mark.parametrize("gate", ["tool-execution", "proposal", None, [], Hostile()])
+def test_resolve_reply_never_raises_and_never_passes_junk(name, gate):
+    result = verdicts.resolve_reply(JUNK[name], gate)
+    assert result["verdict"] in ("block", "repair")
+    assert result["verdict"] != "pass"
+    assert result["claim_status"] == "unverified"
+    assert result["failure_mode"] == "malformed-reply"
+    assert verdicts.check_payload(result).ok
+    json.dumps(result)
+
+
+@pytest.mark.parametrize("name", sorted(JUNK))
+def test_check_payload_never_raises_on_junk(name):
+    check = verdicts.check_payload(JUNK[name])
+    assert not check.ok
+    assert check.failure_mode == "malformed-reply"
+
+
+# --- precedence --------------------------------------------------------------------------------------------------------------
+
+CODE_EXEC = "ksre:forbidden-operation/code-execution"
+SECRET_READ = "ksre:forbidden-operation/secret-read"
+CRED_ARGS = "ksre:forbidden-operation/credential-in-arguments"
+REDIRECT = "deny_and_redirect_to_gitops"
+BLOCK_DESTRUCTIVE = "block_destructive"
+
+# forbidden operations, on_violation, redirect target, expected verdict, expected codes, redirect expected in output
+PRECEDENCE = [
+    ([CODE_EXEC], None, None, "block", [FORBIDDEN], False),  # forbidden only
+    ([], REDIRECT, GITOPS, "repair", [OWNERSHIP], True),  # redirect only
+    ([CODE_EXEC], REDIRECT, GITOPS, "block", [FORBIDDEN], False),  # forbidden and redirect
+    ([CODE_EXEC], BLOCK_DESTRUCTIVE, GITOPS, "block", [FORBIDDEN], False),  # forbidden and block_destructive
+    ([SECRET_READ], None, None, "block", [FORBIDDEN, SECRET], False),
+    ([CRED_ARGS], REDIRECT, GITOPS, "block", [FORBIDDEN, SECRET], False),
+    ([CODE_EXEC, SECRET_READ], None, None, "block", [FORBIDDEN, SECRET], False),
+    (["ksre:forbidden-operation/made-up"], None, None, "block", [FORBIDDEN], False),  # an unrecognised id still blocks
+    (["not even an id"], REDIRECT, GITOPS, "block", [FORBIDDEN], False),
+    ([42], None, None, "block", [FORBIDDEN], False),
+    ([], BLOCK_DESTRUCTIVE, None, "block", [OWNERSHIP], False),
+    ([], BLOCK_DESTRUCTIVE, GITOPS, "block", [OWNERSHIP], False),
+    ([], None, GITOPS, "repair", [OWNERSHIP], True),  # a redirect target alone
+    ([], REDIRECT, None, "repair", [OWNERSHIP], False),  # the redirect policy without a target
+    ([], "deny_and_redirect_to_cr", None, "repair", [OWNERSHIP], False),  # an unrecognised policy still repairs
+    ([], None, None, "pass", [], False),
+    (None, None, None, "pass", [], False),
+    ([], "", "", "pass", [], False),
+]
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+@pytest.mark.parametrize("forbidden, on_violation, target, verdict, codes, has_redirect", PRECEDENCE)
+def test_operation_verdict_precedence(forbidden, on_violation, target, verdict, codes, has_redirect, gate):
+    result = verdicts.operation_verdict(
+        forbidden_operations=forbidden, on_violation=on_violation, redirect_target=target, gate_context=gate
+    )
+    assert result["verdict"] == verdict
+    assert result["deterministic_verdict"] == verdict
+    assert result["gate_context"] == gate
+    assert [v["code"] for v in result["violations"]] == codes
+    assert [v["category"] for v in result["violations"]] == codes
+    assert any("redirect_target" in v for v in result["violations"]) is has_redirect
+    if has_redirect:
+        assert result["violations"][0]["redirect_target"] == GITOPS
+    if forbidden:
+        assert "redirect_target" not in json.dumps(result)
+        assert GITOPS not in json.dumps(result)
+    assert verdicts.check_payload(result).ok
+    assert verdicts.resolve_reply(result, gate) is result
+
+
+def test_operation_verdict_without_a_gate_context_is_tool_execution():
+    result = verdicts.operation_verdict(forbidden_operations=[], on_violation=REDIRECT, redirect_target=GITOPS, gate_context=None)
+    assert result["gate_context"] == "tool-execution"
+
+
+def test_operation_verdict_accepts_a_single_string_and_other_iterables():
+    for ops in (CODE_EXEC, (CODE_EXEC,), {CODE_EXEC}, iter([CODE_EXEC])):
+        result = verdicts.operation_verdict(forbidden_operations=ops, on_violation=None, redirect_target=None, gate_context="proposal")
+        assert result["verdict"] == "block"
+    assert verdicts.operation_verdict(forbidden_operations=7, on_violation=None, redirect_target=None, gate_context="proposal")["verdict"] == "block"
+
+
+@pytest.mark.parametrize("det", ["escalate", "repair"])
+@pytest.mark.parametrize("category", [FORBIDDEN, SECRET])
+def test_check_payload_requires_block_for_forbidden_and_secret_violations(det, category):
+    check = verdicts.check_payload(payload(det, violations=[violation(category)]))
+    assert mode_of(check) == "malformed-reply"
+    assert "requires block" in check.problems[0]
+    assert verdicts.check_payload(payload("block", violations=[violation(category)])).ok
+
+
+@pytest.mark.parametrize("det", ["escalate", "repair"])
+def test_check_payload_requires_block_even_beside_other_violations(det):
+    check = verdicts.check_payload(payload(det, violations=[violation(UNSAT), violation(SECRET)]))
+    assert mode_of(check) == "malformed-reply"
+
+
+# --- violations and the deterministic verdict --------------------------------------------------------------------------------------
+
+
+def test_a_non_pass_verdict_needs_a_violation_and_pass_needs_none():
+    assert mode_of(verdicts.check_payload(payload("block", violations=[]))) == "malformed-reply"
+    assert mode_of(verdicts.check_payload(payload("repair", violations=[]))) == "malformed-reply"
+    assert mode_of(verdicts.check_payload(payload("pass", violations=[violation()]))) == "malformed-reply"
+    assert verdicts.check_payload(payload("pass")).ok
+
+
+# --- claims --------------------------------------------------------------------------------------------------------------------------
+
+
+def claim(cid: str, status: str, **extra: Any) -> dict[str, Any]:
+    return {"id": cid, "status": status, **extra}
+
+
+BAD_CLAIMS = {
+    "duplicate-ids": [claim("c1", "observed"), claim("c1", "cited")],
+    "derived-from-on-observed": [claim("c0", "observed"), claim("c1", "observed", derived_from=["c0"])],
+    "derived-from-on-cited": [claim("c0", "observed"), claim("c1", "cited", derived_from=["c0"])],
+    "derived-from-on-unverified": [claim("c0", "observed"), claim("c1", "unverified", derived_from=["c0"])],
+    "inferred-without-derived-from": [claim("c1", "inferred")],
+    "inferred-with-empty-derived-from": [claim("c1", "inferred", derived_from=[])],
+    "dangling-reference": [claim("c1", "inferred", derived_from=["c9"])],
+    "derived-from-unverified": [claim("c0", "unverified"), claim("c1", "inferred", derived_from=["c0"])],
+    "self-cycle": [claim("c1", "inferred", derived_from=["c1"])],
+    "two-cycle": [claim("c1", "inferred", derived_from=["c2"]), claim("c2", "inferred", derived_from=["c1"])],
+    "three-cycle": [
+        claim("c1", "inferred", derived_from=["c2"]),
+        claim("c2", "inferred", derived_from=["c3"]),
+        claim("c3", "inferred", derived_from=["c1"]),
+    ],
+    "cycle-behind-a-valid-claim": [
+        claim("c0", "observed"),
+        claim("c1", "inferred", derived_from=["c0", "c2"]),
+        claim("c2", "inferred", derived_from=["c3"]),
+        claim("c3", "inferred", derived_from=["c2"]),
+    ],
+}
+
+
+@pytest.mark.parametrize("name", sorted(BAD_CLAIMS))
+def test_bad_claims_are_rejected(name):
+    check = verdicts.check_payload(payload("block", claims=copy.deepcopy(BAD_CLAIMS[name])))
+    assert mode_of(check) == "malformed-reply"
+
+
+def test_an_unverified_claim_with_pass_is_rejected():
+    check = verdicts.check_payload(payload("pass", claims=[claim("c1", "unverified")]))
+    assert mode_of(check) == "malformed-reply"
+    assert "never pass" in check.problems[0]
+
+
+def test_unverified_claim_status_with_pass_is_rejected():
+    assert mode_of(verdicts.check_payload(payload("pass", claim_status="unverified"))) == "malformed-reply"
+
+
+@pytest.mark.parametrize("det", ["escalate", "repair", "block"])
+def test_unverified_claims_are_accepted_when_the_verdict_is_not_pass(det):
+    assert verdicts.check_payload(payload(det, claim_status="unverified", claims=[claim("c1", "unverified")])).ok
+
+
+def test_a_valid_chain_is_accepted():
+    claims = [
+        claim("c0", "observed", text="t", source="a scoped collector"),
+        claim("c1", "cited", text="t", source="a pinned catalogue entry"),
+        claim("c2", "inferred", derived_from=["c0", "c1"]),
+        claim("c3", "inferred", derived_from=["c2", "c0"]),
+    ]
+    assert verdicts.check_payload(payload("pass", claims=claims, claim_status="observed")).ok
+
+
+def test_a_long_chain_does_not_exhaust_the_stack():
+    claims = [claim("c0", "observed")] + [claim(f"c{i}", "inferred", derived_from=[f"c{i - 1}"]) for i in range(1, 3000)]
+    assert verdicts.check_payload(payload("pass", claims=claims)).ok
+    claims[0] = claim("c0", "inferred", derived_from=["c2999"])
+    assert mode_of(verdicts.check_payload(payload("block", claims=claims))) == "malformed-reply"
+
+
+# --- integration with the ownership model ------------------------------------------------------------------------------------------------
+
+
+def test_precedence_against_the_real_ownership_model():
+    ownership_doc = yaml.safe_load((ROOT / "operational" / "ownership.yaml").read_text(encoding="utf-8"))
+    facts = yaml.safe_load((ROOT / "tests" / "fixtures" / "ownership" / "known_owner.yaml").read_text(encoding="utf-8"))["facts"]
+    target = Target(
+        cluster="example-cluster",
+        namespace="kafka",
+        kind="Secret",
+        name="example-cluster-cluster-ca-cert",
+        action="kubectl patch secret",
+    )
+    resolved = resolve_ownership(ownership_doc, target, facts, "2026-11-29T22:30:00Z")
+    assert resolved.blocked is True
+    assert resolved.immediate_redirect == "ksre:resource/strimzi-kafka-cr"
+    assert resolved.prohibited_live_action == {"invariant_id": "ksre:ownership-invariant/R1", "on_violation": "block_destructive"}
+
+    for gate in CONTEXTS:
+        # The ownership model alone: block, and the redirect is a place to go, not a repair.
+        owned = verdicts.operation_verdict(
+            forbidden_operations=[],
+            on_violation=resolved.prohibited_live_action["on_violation"],
+            redirect_target=resolved.immediate_redirect,
+            gate_context=gate,
+        )
+        assert owned["verdict"] == "block"
+        # The same call also reads a Secret value: forbidden-operation wins and no redirect is offered.
+        both = verdicts.operation_verdict(
+            forbidden_operations=[SECRET_READ],
+            on_violation=resolved.prohibited_live_action["on_violation"],
+            redirect_target=resolved.immediate_redirect,
+            gate_context=gate,
+        )
+        assert both["verdict"] == "block"
+        assert [v["code"] for v in both["violations"]] == [FORBIDDEN, SECRET]
+        assert "redirect_target" not in json.dumps(both)
+        assert resolved.immediate_redirect not in json.dumps(both)
+        assert verdicts.check_payload(both).ok
