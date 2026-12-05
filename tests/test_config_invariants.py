@@ -348,7 +348,20 @@ def test_key_prefix_is_a_prefix_not_a_substring():
     assert ci.evaluate_rule(rule(ZK_CONFIG), {"config": {"zookeeper": 1}, "context": {"kraft_mode": "kraft"}}) == "no-violation"
 
 
-@pytest.mark.parametrize("flags, expected", [(["--zookeeper"], "violation"), (["--zookeeper=x"], "no-violation"), (["--describe"], "no-violation"), ([], "no-violation")])
+@pytest.mark.parametrize(
+    "flags, expected",
+    [
+        (["--zookeeper"], "violation"),
+        (["--zookeeper=placeholder-connection"], "violation"),
+        (["--describe", "--zookeeper=placeholder-connection"], "violation"),
+        (["--zookeeper="], "violation"),
+        (["--zookeeper-foo"], "no-violation"),
+        (["--zookeeperx=1"], "no-violation"),
+        (["x--zookeeper"], "no-violation"),
+        (["--describe"], "no-violation"),
+        ([], "no-violation"),
+    ],
+)
 def test_flag_match_is_exact(flags, expected):
     assert ci.evaluate_rule(rule(ZK_FLAG), {"flags": flags, "context": {"kraft_mode": "kraft"}}) == expected
 
@@ -537,3 +550,17 @@ def test_validate_reports_an_example_whose_result_changes_with_the_rule(tmp_path
     )
     problems = [str(p) for p in validate.run(DEFINITIONS, None, tmp_path).problems]
     assert any("examples[0].expect" in p and "indeterminate" in p for p in problems)
+
+
+def test_a_flag_with_an_attached_value_is_found_in_both_contexts():
+    given = {"flags": ["--zookeeper=placeholder-connection"], "context": {"kraft_mode": "kraft"}}
+    assert ci.evaluate_config(given, "tool-execution")["verdict"] == "block"
+    assert ci.evaluate_config(given, "proposal")["verdict"] == "repair"
+    near = {"flags": ["--zookeeper-foo"], "context": {"kraft_mode": "kraft"}}
+    assert ci.evaluate_config(near, "tool-execution")["verdict"] == "pass"
+
+
+def test_flag_value_forms_are_rule_examples():
+    names = {e["name"]: e["expect"] for e in rule(ZK_FLAG)["examples"]}
+    assert names["flag written with an attached value"] == "violation"
+    assert names["a different flag that starts with the same letters"] == "no-violation"

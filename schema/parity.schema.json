@@ -65,10 +65,10 @@
     "expect": {
       "type": "object",
       "additionalProperties": false,
-      "anyOf": [{ "required": ["verdict"] }, { "required": ["rejected"] }],
+      "anyOf": [{ "required": ["verdict", "violation_codes"] }, { "required": ["rejected"] }],
       "properties": {
         "verdict": { "$ref": "#/$defs/verdict" },
-        "violation_codes": { "type": "array", "items": { "$ref": "#/$defs/full_id" } },
+        "violation_codes": { "description": "The distinct violation codes, sorted.", "type": "array", "items": { "$ref": "#/$defs/full_id" } },
         "claim_status": { "const": "unverified" },
         "quarantined": { "type": "boolean" },
         "failure_mode": {
@@ -97,7 +97,7 @@
         { "if": { "properties": { "kind": { "const": "judge" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/judge_input" } } } },
         {
           "if": { "properties": { "kind": { "enum": ["config", "verifier-reply", "operation"] } } },
-          "then": { "properties": { "expect": { "required": ["verdict"], "not": { "required": ["rejected"] } } } }
+          "then": { "properties": { "expect": { "required": ["verdict", "violation_codes"], "not": { "required": ["rejected"] } } } }
         }
       ]
     }

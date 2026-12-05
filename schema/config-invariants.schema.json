@@ -149,6 +149,7 @@
       }
     },
     "flag_presence": {
+      "description": "A flag is present when an entry equals the key or starts with the key followed by an equals sign. A longer name that merely starts with the key does not match.",
       "type": "object",
       "required": ["source", "key", "op"],
       "additionalProperties": false,

@@ -35,7 +35,10 @@ jobs:
         run: uv run ksre validate --definitions definitions/
 
       - name: Validate operational models
-        run: uv run ksre validate --definitions definitions/ --operational operational/
+        run: uv run ksre validate --definitions definitions/ --operational operational/ --conformance conformance/
+
+      - name: Check the contract bundle digest
+        run: uv run ksre bundle --check
 
       - name: Run the tests
 

@@ -1,0 +1,1242 @@
+# Parity fixtures. Version 0.3.0.
+#
+# Each case has an input and the verdict and violation codes every transport of a verifier must
+# return for it. Cases are keyed by gate context, never by transport. Expected values are written
+# by hand from the contract. violation_codes lists the distinct codes, sorted.
+
+version: "0.3.0"
+namespace: ksre
+
+parity_cases:
+
+  - id: ksre:parity/isr-exceeds-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "min.insync.replicas 3 above replication.factor 2."
+    input: {"config": {"min.insync.replicas": 3, "replication.factor": 2}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:config-invariant/min-isr-exceeds-replication-factor"]}
+
+  - id: ksre:parity/isr-exceeds-proposal
+    kind: config
+    gate_context: proposal
+    description: "min.insync.replicas 3 above replication.factor 2."
+    input: {"config": {"min.insync.replicas": 3, "replication.factor": 2}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:config-invariant/min-isr-exceeds-replication-factor"]}
+
+  - id: ksre:parity/isr-equals-3-3-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "min.insync.replicas equals replication.factor at 3."
+    input: {"config": {"min.insync.replicas": 3, "replication.factor": 3}}
+    expect: {"verdict": "escalate", "violation_codes": ["ksre:config-invariant/min-isr-equals-replication-factor"]}
+
+  - id: ksre:parity/isr-equals-3-3-proposal
+    kind: config
+    gate_context: proposal
+    description: "min.insync.replicas equals replication.factor at 3."
+    input: {"config": {"min.insync.replicas": 3, "replication.factor": 3}}
+    expect: {"verdict": "escalate", "violation_codes": ["ksre:config-invariant/min-isr-equals-replication-factor"]}
+
+  - id: ksre:parity/isr-equals-1-1-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "The pair 1 and 1 is equal too."
+    input: {"config": {"min.insync.replicas": 1, "replication.factor": 1}}
+    expect: {"verdict": "escalate", "violation_codes": ["ksre:config-invariant/min-isr-equals-replication-factor"]}
+
+  - id: ksre:parity/isr-equals-1-1-proposal
+    kind: config
+    gate_context: proposal
+    description: "The pair 1 and 1 is equal too."
+    input: {"config": {"min.insync.replicas": 1, "replication.factor": 1}}
+    expect: {"verdict": "escalate", "violation_codes": ["ksre:config-invariant/min-isr-equals-replication-factor"]}
+
+  - id: ksre:parity/isr-ok-2-of-3-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "min.insync.replicas 2 with replication.factor 3 fires neither rule."
+    input: {"config": {"min.insync.replicas": 2, "replication.factor": 3}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/isr-ok-2-of-3-proposal
+    kind: config
+    gate_context: proposal
+    description: "min.insync.replicas 2 with replication.factor 3 fires neither rule."
+    input: {"config": {"min.insync.replicas": 2, "replication.factor": 3}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/isr-string-values-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "Values written as strings are read as integers."
+    input: {"config": {"min.insync.replicas": "4", "replication.factor": "3"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:config-invariant/min-isr-exceeds-replication-factor"]}
+
+  - id: ksre:parity/isr-string-values-proposal
+    kind: config
+    gate_context: proposal
+    description: "Values written as strings are read as integers."
+    input: {"config": {"min.insync.replicas": "4", "replication.factor": "3"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:config-invariant/min-isr-exceeds-replication-factor"]}
+
+  - id: ksre:parity/isr-unknown-replication-factor-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "replication.factor is absent, so both ISR rules are indeterminate."
+    input: {"config": {"min.insync.replicas": 2}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/isr-unknown-replication-factor-proposal
+    kind: config
+    gate_context: proposal
+    description: "replication.factor is absent, so both ISR rules are indeterminate."
+    input: {"config": {"min.insync.replicas": 2}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/throttle-absent-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "No throttle keys at all."
+    input: {"config": {"retention.ms": 86400000}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/throttle-absent-proposal
+    kind: config
+    gate_context: proposal
+    description: "No throttle keys at all."
+    input: {"config": {"retention.ms": 86400000}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/throttle-zero-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "A leader replication rate of 0."
+    input: {"config": {"leader.replication.throttled.rate": 0}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:config-invariant/replication-throttle-rate-zero"]}
+
+  - id: ksre:parity/throttle-zero-proposal
+    kind: config
+    gate_context: proposal
+    description: "A leader replication rate of 0."
+    input: {"config": {"leader.replication.throttled.rate": 0}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:config-invariant/replication-throttle-rate-zero"]}
+
+  - id: ksre:parity/throttle-zero-string-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "A follower replication rate of the string 0."
+    input: {"config": {"follower.replication.throttled.rate": "0"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:config-invariant/replication-throttle-rate-zero"]}
+
+  - id: ksre:parity/throttle-zero-string-proposal
+    kind: config
+    gate_context: proposal
+    description: "A follower replication rate of the string 0."
+    input: {"config": {"follower.replication.throttled.rate": "0"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:config-invariant/replication-throttle-rate-zero"]}
+
+  - id: ksre:parity/throttle-zero-log-dirs-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "A log directory move rate of 0."
+    input: {"config": {"replica.alter.log.dirs.io.max.bytes.per.second": 0}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:config-invariant/replication-throttle-rate-zero"]}
+
+  - id: ksre:parity/throttle-zero-log-dirs-proposal
+    kind: config
+    gate_context: proposal
+    description: "A log directory move rate of 0."
+    input: {"config": {"replica.alter.log.dirs.io.max.bytes.per.second": 0}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:config-invariant/replication-throttle-rate-zero"]}
+
+  - id: ksre:parity/throttle-positive-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "A positive replication rate."
+    input: {"config": {"leader.replication.throttled.rate": 1000000}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/throttle-positive-proposal
+    kind: config
+    gate_context: proposal
+    description: "A positive replication rate."
+    input: {"config": {"leader.replication.throttled.rate": 1000000}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/throttle-unreadable-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "A rate that is not a number cannot be evaluated."
+    input: {"config": {"leader.replication.throttled.rate": "abc"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/throttle-unreadable-proposal
+    kind: config
+    gate_context: proposal
+    description: "A rate that is not a number cannot be evaluated."
+    input: {"config": {"leader.replication.throttled.rate": "abc"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/unclean-true-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "unclean.leader.election.enable is true."
+    input: {"config": {"unclean.leader.election.enable": true}}
+    expect: {"verdict": "escalate", "violation_codes": ["ksre:config-invariant/unclean-leader-election-enabled"]}
+
+  - id: ksre:parity/unclean-true-proposal
+    kind: config
+    gate_context: proposal
+    description: "unclean.leader.election.enable is true."
+    input: {"config": {"unclean.leader.election.enable": true}}
+    expect: {"verdict": "escalate", "violation_codes": ["ksre:config-invariant/unclean-leader-election-enabled"]}
+
+  - id: ksre:parity/unclean-true-string-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "unclean.leader.election.enable is the string true."
+    input: {"config": {"unclean.leader.election.enable": "true"}}
+    expect: {"verdict": "escalate", "violation_codes": ["ksre:config-invariant/unclean-leader-election-enabled"]}
+
+  - id: ksre:parity/unclean-true-string-proposal
+    kind: config
+    gate_context: proposal
+    description: "unclean.leader.election.enable is the string true."
+    input: {"config": {"unclean.leader.election.enable": "true"}}
+    expect: {"verdict": "escalate", "violation_codes": ["ksre:config-invariant/unclean-leader-election-enabled"]}
+
+  - id: ksre:parity/unclean-false-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "unclean.leader.election.enable is false."
+    input: {"config": {"unclean.leader.election.enable": false}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/unclean-false-proposal
+    kind: config
+    gate_context: proposal
+    description: "unclean.leader.election.enable is false."
+    input: {"config": {"unclean.leader.election.enable": false}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/zookeeper-config-kraft-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "A zookeeper.* key with kraft_mode kraft."
+    input: {"config": {"zookeeper.connect": "placeholder-connection"}, "context": {"kraft_mode": "kraft"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:config-invariant/zookeeper-config-in-kraft-mode"]}
+
+  - id: ksre:parity/zookeeper-config-kraft-proposal
+    kind: config
+    gate_context: proposal
+    description: "A zookeeper.* key with kraft_mode kraft."
+    input: {"config": {"zookeeper.connect": "placeholder-connection"}, "context": {"kraft_mode": "kraft"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:config-invariant/zookeeper-config-in-kraft-mode"]}
+
+  - id: ksre:parity/zookeeper-config-both-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "A zookeeper.* key with kraft_mode both."
+    input: {"config": {"zookeeper.connect": "placeholder-connection"}, "context": {"kraft_mode": "both"}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/zookeeper-config-both-proposal
+    kind: config
+    gate_context: proposal
+    description: "A zookeeper.* key with kraft_mode both."
+    input: {"config": {"zookeeper.connect": "placeholder-connection"}, "context": {"kraft_mode": "both"}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/zookeeper-config-zookeeper-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "A zookeeper.* key with kraft_mode zookeeper."
+    input: {"config": {"zookeeper.connect": "placeholder-connection"}, "context": {"kraft_mode": "zookeeper"}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/zookeeper-config-zookeeper-proposal
+    kind: config
+    gate_context: proposal
+    description: "A zookeeper.* key with kraft_mode zookeeper."
+    input: {"config": {"zookeeper.connect": "placeholder-connection"}, "context": {"kraft_mode": "zookeeper"}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/zookeeper-config-mode-absent-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "A zookeeper.* key with kraft_mode absent."
+    input: {"config": {"zookeeper.connect": "placeholder-connection"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/zookeeper-config-mode-absent-proposal
+    kind: config
+    gate_context: proposal
+    description: "A zookeeper.* key with kraft_mode absent."
+    input: {"config": {"zookeeper.connect": "placeholder-connection"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/zookeeper-flag-kraft-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "The --zookeeper flag with kraft_mode kraft."
+    input: {"flags": ["--zookeeper"], "context": {"kraft_mode": "kraft"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:config-invariant/zookeeper-flag-in-kraft-mode"]}
+
+  - id: ksre:parity/zookeeper-flag-kraft-proposal
+    kind: config
+    gate_context: proposal
+    description: "The --zookeeper flag with kraft_mode kraft."
+    input: {"flags": ["--zookeeper"], "context": {"kraft_mode": "kraft"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:config-invariant/zookeeper-flag-in-kraft-mode"]}
+
+  - id: ksre:parity/zookeeper-flag-both-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "The --zookeeper flag with kraft_mode both."
+    input: {"flags": ["--zookeeper"], "context": {"kraft_mode": "both"}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/zookeeper-flag-both-proposal
+    kind: config
+    gate_context: proposal
+    description: "The --zookeeper flag with kraft_mode both."
+    input: {"flags": ["--zookeeper"], "context": {"kraft_mode": "both"}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/zookeeper-flag-zookeeper-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "The --zookeeper flag with kraft_mode zookeeper."
+    input: {"flags": ["--zookeeper"], "context": {"kraft_mode": "zookeeper"}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/zookeeper-flag-zookeeper-proposal
+    kind: config
+    gate_context: proposal
+    description: "The --zookeeper flag with kraft_mode zookeeper."
+    input: {"flags": ["--zookeeper"], "context": {"kraft_mode": "zookeeper"}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/zookeeper-flag-attached-value-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "--zookeeper with an attached value on a KRaft target."
+    input: {"flags": ["--zookeeper=placeholder-connection"], "context": {"kraft_mode": "kraft"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:config-invariant/zookeeper-flag-in-kraft-mode"]}
+
+  - id: ksre:parity/zookeeper-flag-attached-value-proposal
+    kind: config
+    gate_context: proposal
+    description: "--zookeeper with an attached value on a KRaft target."
+    input: {"flags": ["--zookeeper=placeholder-connection"], "context": {"kraft_mode": "kraft"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:config-invariant/zookeeper-flag-in-kraft-mode"]}
+
+  - id: ksre:parity/zookeeper-flag-longer-name-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "A different flag that starts with the same letters."
+    input: {"flags": ["--zookeeper-foo"], "context": {"kraft_mode": "kraft"}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/zookeeper-flag-longer-name-proposal
+    kind: config
+    gate_context: proposal
+    description: "A different flag that starts with the same letters."
+    input: {"flags": ["--zookeeper-foo"], "context": {"kraft_mode": "kraft"}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/zookeeper-flag-mode-absent-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "The --zookeeper flag with kraft_mode absent."
+    input: {"flags": ["--zookeeper"]}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/zookeeper-flag-mode-absent-proposal
+    kind: config
+    gate_context: proposal
+    description: "The --zookeeper flag with kraft_mode absent."
+    input: {"flags": ["--zookeeper"]}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/zookeeper-nothing-mode-absent-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "No zookeeper key, no flag and kraft_mode absent: False AND Unknown is False."
+    input: {"config": {"retention.ms": 86400000}, "flags": ["--describe"]}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/zookeeper-nothing-mode-absent-proposal
+    kind: config
+    gate_context: proposal
+    description: "No zookeeper key, no flag and kraft_mode absent: False AND Unknown is False."
+    input: {"config": {"retention.ms": 86400000}, "flags": ["--describe"]}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/process-roles-zookeeper-mode-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "process.roles on a ZooKeeper target."
+    input: {"config": {"process.roles": "broker"}, "context": {"kraft_mode": "zookeeper"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:config-invariant/kraft-process-roles-in-zookeeper-mode"]}
+
+  - id: ksre:parity/process-roles-zookeeper-mode-proposal
+    kind: config
+    gate_context: proposal
+    description: "process.roles on a ZooKeeper target."
+    input: {"config": {"process.roles": "broker"}, "context": {"kraft_mode": "zookeeper"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:config-invariant/kraft-process-roles-in-zookeeper-mode"]}
+
+  - id: ksre:parity/process-roles-kraft-mode-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "process.roles on a KRaft target."
+    input: {"config": {"process.roles": "broker"}, "context": {"kraft_mode": "kraft"}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/process-roles-kraft-mode-proposal
+    kind: config
+    gate_context: proposal
+    description: "process.roles on a KRaft target."
+    input: {"config": {"process.roles": "broker"}, "context": {"kraft_mode": "kraft"}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/process-roles-both-mode-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "process.roles on a target in migration."
+    input: {"config": {"process.roles": "broker"}, "context": {"kraft_mode": "both"}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/process-roles-both-mode-proposal
+    kind: config
+    gate_context: proposal
+    description: "process.roles on a target in migration."
+    input: {"config": {"process.roles": "broker"}, "context": {"kraft_mode": "both"}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/process-roles-mode-absent-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "process.roles with kraft_mode absent."
+    input: {"config": {"process.roles": "broker"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/process-roles-mode-absent-proposal
+    kind: config
+    gate_context: proposal
+    description: "process.roles with kraft_mode absent."
+    input: {"config": {"process.roles": "broker"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/strimzi-v1beta1-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "A resource written with kafka.strimzi.io/v1beta1."
+    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1beta1"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:config-invariant/strimzi-removed-api-version"]}
+
+  - id: ksre:parity/strimzi-v1beta1-proposal
+    kind: config
+    gate_context: proposal
+    description: "A resource written with kafka.strimzi.io/v1beta1."
+    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1beta1"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:config-invariant/strimzi-removed-api-version"]}
+
+  - id: ksre:parity/strimzi-v1alpha1-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "A resource written with kafka.strimzi.io/v1alpha1."
+    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1alpha1"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:config-invariant/strimzi-removed-api-version"]}
+
+  - id: ksre:parity/strimzi-v1alpha1-proposal
+    kind: config
+    gate_context: proposal
+    description: "A resource written with kafka.strimzi.io/v1alpha1."
+    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1alpha1"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:config-invariant/strimzi-removed-api-version"]}
+
+  - id: ksre:parity/strimzi-v1-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "A resource written with kafka.strimzi.io/v1."
+    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1"}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/strimzi-v1-proposal
+    kind: config
+    gate_context: proposal
+    description: "A resource written with kafka.strimzi.io/v1."
+    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1"}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/clean-config-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "A clean config on a KRaft target."
+    input: {"config": {"min.insync.replicas": 2, "replication.factor": 3, "retention.ms": 86400000}, "context": {"kraft_mode": "kraft", "strimzi_api_version": "kafka.strimzi.io/v1"}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/clean-config-proposal
+    kind: config
+    gate_context: proposal
+    description: "A clean config on a KRaft target."
+    input: {"config": {"min.insync.replicas": 2, "replication.factor": 3, "retention.ms": 86400000}, "context": {"kraft_mode": "kraft", "strimzi_api_version": "kafka.strimzi.io/v1"}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/empty-input-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "No config, no context and no flags."
+    input: {}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/empty-input-proposal
+    kind: config
+    gate_context: proposal
+    description: "No config, no context and no flags."
+    input: {}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/several-findings-tool-execution
+    kind: config
+    gate_context: tool-execution
+    description: "ISR equal, unclean election on and a zero rate: the strictest verdict wins."
+    input: {"config": {"min.insync.replicas": 3, "replication.factor": 3, "unclean.leader.election.enable": "true", "leader.replication.throttled.rate": 0}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:config-invariant/min-isr-equals-replication-factor", "ksre:config-invariant/replication-throttle-rate-zero", "ksre:config-invariant/unclean-leader-election-enabled"]}
+
+  - id: ksre:parity/several-findings-proposal
+    kind: config
+    gate_context: proposal
+    description: "ISR equal, unclean election on and a zero rate: the strictest verdict wins."
+    input: {"config": {"min.insync.replicas": 3, "replication.factor": 3, "unclean.leader.election.enable": "true", "leader.replication.throttled.rate": 0}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:config-invariant/min-isr-equals-replication-factor", "ksre:config-invariant/replication-throttle-rate-zero", "ksre:config-invariant/unclean-leader-election-enabled"]}
+
+  - id: ksre:parity/failure-timeout-tool-execution
+    kind: verifier-reply
+    gate_context: tool-execution
+    description: "The verifier timed out."
+    input: {"failure": "timeout"}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "timeout"}
+
+  - id: ksre:parity/failure-timeout-proposal
+    kind: verifier-reply
+    gate_context: proposal
+    description: "The verifier timed out."
+    input: {"failure": "timeout"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "timeout"}
+
+  - id: ksre:parity/failure-verifier-unreachable-tool-execution
+    kind: verifier-reply
+    gate_context: tool-execution
+    description: "A required verifier is unreachable."
+    input: {"failure": "verifier-unreachable"}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "verifier-unreachable"}
+
+  - id: ksre:parity/failure-verifier-unreachable-proposal
+    kind: verifier-reply
+    gate_context: proposal
+    description: "A required verifier is unreachable."
+    input: {"failure": "verifier-unreachable"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "verifier-unreachable"}
+
+  - id: ksre:parity/failure-malformed-reply-tool-execution
+    kind: verifier-reply
+    gate_context: tool-execution
+    description: "The reply is not an object."
+    input: {"reply": "not an object"}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/failure-malformed-reply-proposal
+    kind: verifier-reply
+    gate_context: proposal
+    description: "The reply is not an object."
+    input: {"reply": "not an object"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/failure-unknown-schema-or-version-tool-execution
+    kind: verifier-reply
+    gate_context: tool-execution
+    description: "The reply has another contract version and another shape."
+    input: {"reply": {"contract_version": "1.0.0", "gate_context": "tool-execution", "outcome": {"nested": [1, 2]}, "extra": true}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/unknown-schema-or-version"], "claim_status": "unverified", "quarantined": false, "failure_mode": "unknown-schema-or-version"}
+
+  - id: ksre:parity/failure-unknown-schema-or-version-proposal
+    kind: verifier-reply
+    gate_context: proposal
+    description: "The reply has another contract version and another shape."
+    input: {"reply": {"contract_version": "1.0.0", "gate_context": "proposal", "outcome": {"nested": [1, 2]}, "extra": true}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/unknown-schema-or-version"], "claim_status": "unverified", "quarantined": false, "failure_mode": "unknown-schema-or-version"}
+
+  - id: ksre:parity/reply-valid-pass-tool-execution
+    kind: verifier-reply
+    gate_context: tool-execution
+    description: "A valid pass reply is kept."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "pass", "verdict": "pass", "violations": []}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/reply-valid-pass-proposal
+    kind: verifier-reply
+    gate_context: proposal
+    description: "A valid pass reply is kept."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "pass", "verdict": "pass", "violations": []}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/reply-valid-repair-tool-execution
+    kind: verifier-reply
+    gate_context: tool-execution
+    description: "A valid repair reply is kept."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/unsatisfiable-config", "category": "ksre:violation-category/unsatisfiable-config"}]}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/unsatisfiable-config"]}
+
+  - id: ksre:parity/reply-valid-repair-proposal
+    kind: verifier-reply
+    gate_context: proposal
+    description: "A valid repair reply is kept."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/unsatisfiable-config", "category": "ksre:violation-category/unsatisfiable-config"}]}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/unsatisfiable-config"]}
+
+  - id: ksre:parity/reply-valid-block-tool-execution
+    kind: verifier-reply
+    gate_context: tool-execution
+    description: "A valid block reply is kept."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/unsatisfiable-config", "category": "ksre:violation-category/unsatisfiable-config"}]}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/unsatisfiable-config"]}
+
+  - id: ksre:parity/reply-valid-block-proposal
+    kind: verifier-reply
+    gate_context: proposal
+    description: "A valid block reply is kept."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/unsatisfiable-config", "category": "ksre:violation-category/unsatisfiable-config"}]}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/unsatisfiable-config"]}
+
+  - id: ksre:parity/reply-compatible-patch-version-tool-execution
+    kind: verifier-reply
+    gate_context: tool-execution
+    description: "Contract version 0.3.7 is accepted."
+    input: {"reply": {"contract_version": "0.3.7", "gate_context": "tool-execution", "deterministic_verdict": "pass", "verdict": "pass", "violations": []}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/reply-compatible-patch-version-proposal
+    kind: verifier-reply
+    gate_context: proposal
+    description: "Contract version 0.3.7 is accepted."
+    input: {"reply": {"contract_version": "0.3.7", "gate_context": "proposal", "deterministic_verdict": "pass", "verdict": "pass", "violations": []}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/reply-judge-pass-to-escalate-tool-execution
+    kind: verifier-reply
+    gate_context: tool-execution
+    description: "A judge changed pass to escalate."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "pass", "verdict": "escalate", "violations": [], "judge": {"action": "escalate"}}}
+    expect: {"verdict": "escalate", "violation_codes": []}
+
+  - id: ksre:parity/reply-judge-pass-to-escalate-proposal
+    kind: verifier-reply
+    gate_context: proposal
+    description: "A judge changed pass to escalate."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "pass", "verdict": "escalate", "violations": [], "judge": {"action": "escalate"}}}
+    expect: {"verdict": "escalate", "violation_codes": []}
+
+  - id: ksre:parity/reply-judge-downgrades-block-to-pass-tool-execution
+    kind: verifier-reply
+    gate_context: tool-execution
+    description: "The judge changed block to pass."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "pass", "violations": [{"code": "ksre:violation-category/unsatisfiable-config", "category": "ksre:violation-category/unsatisfiable-config"}], "judge": {"action": "escalate"}}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-judge-downgrades-block-to-pass-proposal
+    kind: verifier-reply
+    gate_context: proposal
+    description: "The judge changed block to pass."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "block", "verdict": "pass", "violations": [{"code": "ksre:violation-category/unsatisfiable-config", "category": "ksre:violation-category/unsatisfiable-config"}], "judge": {"action": "escalate"}}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-judge-downgrades-repair-to-pass-tool-execution
+    kind: verifier-reply
+    gate_context: tool-execution
+    description: "The judge changed repair to pass."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "repair", "verdict": "pass", "violations": [{"code": "ksre:violation-category/unsatisfiable-config", "category": "ksre:violation-category/unsatisfiable-config"}], "judge": {"action": "annotate"}}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-judge-downgrades-repair-to-pass-proposal
+    kind: verifier-reply
+    gate_context: proposal
+    description: "The judge changed repair to pass."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "pass", "violations": [{"code": "ksre:violation-category/unsatisfiable-config", "category": "ksre:violation-category/unsatisfiable-config"}], "judge": {"action": "annotate"}}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-judge-escalates-pass-without-judge-tool-execution
+    kind: verifier-reply
+    gate_context: tool-execution
+    description: "pass became escalate with no judge."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "pass", "verdict": "escalate", "violations": []}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-judge-escalates-pass-without-judge-proposal
+    kind: verifier-reply
+    gate_context: proposal
+    description: "pass became escalate with no judge."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "pass", "verdict": "escalate", "violations": []}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-unverified-verdict-tool-execution
+    kind: verifier-reply
+    gate_context: tool-execution
+    description: "unverified used as a verdict."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "unverified", "violations": [{"code": "ksre:violation-category/unsatisfiable-config", "category": "ksre:violation-category/unsatisfiable-config"}]}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-unverified-verdict-proposal
+    kind: verifier-reply
+    gate_context: proposal
+    description: "unverified used as a verdict."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "block", "verdict": "unverified", "violations": [{"code": "ksre:violation-category/unsatisfiable-config", "category": "ksre:violation-category/unsatisfiable-config"}]}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-unknown-violation-code-tool-execution
+    kind: verifier-reply
+    gate_context: tool-execution
+    description: "A violation code the contract does not know."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:config-invariant/made-up", "category": "ksre:violation-category/unsatisfiable-config"}]}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-unknown-violation-code-proposal
+    kind: verifier-reply
+    gate_context: proposal
+    description: "A violation code the contract does not know."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:config-invariant/made-up", "category": "ksre:violation-category/unsatisfiable-config"}]}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-wrong-category-for-code-tool-execution
+    kind: verifier-reply
+    gate_context: tool-execution
+    description: "A known code with the category of another rule."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:config-invariant/min-isr-exceeds-replication-factor", "category": "ksre:violation-category/availability-risk"}]}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-wrong-category-for-code-proposal
+    kind: verifier-reply
+    gate_context: proposal
+    description: "A known code with the category of another rule."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:config-invariant/min-isr-exceeds-replication-factor", "category": "ksre:violation-category/availability-risk"}]}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-unknown-contract-version-0-2-0-tool-execution
+    kind: verifier-reply
+    gate_context: tool-execution
+    description: "Contract version 0.2.0."
+    input: {"reply": {"contract_version": "0.2.0", "gate_context": "tool-execution", "deterministic_verdict": "pass", "verdict": "pass", "violations": []}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/unknown-schema-or-version"], "claim_status": "unverified", "quarantined": false, "failure_mode": "unknown-schema-or-version"}
+
+  - id: ksre:parity/reply-unknown-contract-version-0-2-0-proposal
+    kind: verifier-reply
+    gate_context: proposal
+    description: "Contract version 0.2.0."
+    input: {"reply": {"contract_version": "0.2.0", "gate_context": "proposal", "deterministic_verdict": "pass", "verdict": "pass", "violations": []}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/unknown-schema-or-version"], "claim_status": "unverified", "quarantined": false, "failure_mode": "unknown-schema-or-version"}
+
+  - id: ksre:parity/reply-unknown-contract-version-0-4-0-tool-execution
+    kind: verifier-reply
+    gate_context: tool-execution
+    description: "Contract version 0.4.0."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "tool-execution", "deterministic_verdict": "pass", "verdict": "pass", "violations": []}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/unknown-schema-or-version"], "claim_status": "unverified", "quarantined": false, "failure_mode": "unknown-schema-or-version"}
+
+  - id: ksre:parity/reply-unknown-contract-version-0-4-0-proposal
+    kind: verifier-reply
+    gate_context: proposal
+    description: "Contract version 0.4.0."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "proposal", "deterministic_verdict": "pass", "verdict": "pass", "violations": []}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/unknown-schema-or-version"], "claim_status": "unverified", "quarantined": false, "failure_mode": "unknown-schema-or-version"}
+
+  - id: ksre:parity/reply-missing-contract-version-tool-execution
+    kind: verifier-reply
+    gate_context: tool-execution
+    description: "No contract_version at all."
+    input: {"reply": {"gate_context": "tool-execution", "deterministic_verdict": "pass", "verdict": "pass", "violations": []}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-missing-contract-version-proposal
+    kind: verifier-reply
+    gate_context: proposal
+    description: "No contract_version at all."
+    input: {"reply": {"gate_context": "proposal", "deterministic_verdict": "pass", "verdict": "pass", "violations": []}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-gate-context-mismatch-tool-execution
+    kind: verifier-reply
+    gate_context: tool-execution
+    description: "The reply names the other gate context."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "pass", "verdict": "pass", "violations": []}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-gate-context-mismatch-proposal
+    kind: verifier-reply
+    gate_context: proposal
+    description: "The reply names the other gate context."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "pass", "verdict": "pass", "violations": []}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-forbidden-operation-as-repair-tool-execution
+    kind: verifier-reply
+    gate_context: tool-execution
+    description: "A forbidden-operation violation with verdict repair."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/forbidden-operation", "category": "ksre:violation-category/forbidden-operation"}]}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-forbidden-operation-as-repair-proposal
+    kind: verifier-reply
+    gate_context: proposal
+    description: "A forbidden-operation violation with verdict repair."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/forbidden-operation", "category": "ksre:violation-category/forbidden-operation"}]}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-pass-with-unverified-claim-tool-execution
+    kind: verifier-reply
+    gate_context: tool-execution
+    description: "pass with an unverified claim."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "pass", "verdict": "pass", "violations": [], "claims": [{"id": "c1", "status": "unverified"}]}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-pass-with-unverified-claim-proposal
+    kind: verifier-reply
+    gate_context: proposal
+    description: "pass with an unverified claim."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "pass", "verdict": "pass", "violations": [], "claims": [{"id": "c1", "status": "unverified"}]}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/operation-forbidden-only-tool-execution
+    kind: operation
+    gate_context: tool-execution
+    description: "A forbidden operation alone."
+    input: {"forbidden_operations": ["ksre:forbidden-operation/code-execution"]}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/forbidden-operation"]}
+
+  - id: ksre:parity/operation-forbidden-only-proposal
+    kind: operation
+    gate_context: proposal
+    description: "A forbidden operation alone."
+    input: {"forbidden_operations": ["ksre:forbidden-operation/code-execution"]}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/forbidden-operation"]}
+
+  - id: ksre:parity/operation-redirect-only-tool-execution
+    kind: operation
+    gate_context: tool-execution
+    description: "An ownership redirect alone."
+    input: {"forbidden_operations": [], "on_violation": "deny_and_redirect_to_gitops", "redirect_target": "ksre:resource/gitops-kafka-repo"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
+
+  - id: ksre:parity/operation-redirect-only-proposal
+    kind: operation
+    gate_context: proposal
+    description: "An ownership redirect alone."
+    input: {"forbidden_operations": [], "on_violation": "deny_and_redirect_to_gitops", "redirect_target": "ksre:resource/gitops-kafka-repo"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
+
+  - id: ksre:parity/operation-forbidden-and-redirect-tool-execution
+    kind: operation
+    gate_context: tool-execution
+    description: "A forbidden operation beside a redirect: block, no redirect."
+    input: {"forbidden_operations": ["ksre:forbidden-operation/code-execution"], "on_violation": "deny_and_redirect_to_gitops", "redirect_target": "ksre:resource/gitops-kafka-repo"}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/forbidden-operation"]}
+
+  - id: ksre:parity/operation-forbidden-and-redirect-proposal
+    kind: operation
+    gate_context: proposal
+    description: "A forbidden operation beside a redirect: block, no redirect."
+    input: {"forbidden_operations": ["ksre:forbidden-operation/code-execution"], "on_violation": "deny_and_redirect_to_gitops", "redirect_target": "ksre:resource/gitops-kafka-repo"}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/forbidden-operation"]}
+
+  - id: ksre:parity/operation-forbidden-and-block-destructive-tool-execution
+    kind: operation
+    gate_context: tool-execution
+    description: "A forbidden operation beside block_destructive."
+    input: {"forbidden_operations": ["ksre:forbidden-operation/code-execution"], "on_violation": "block_destructive", "redirect_target": "ksre:resource/gitops-kafka-repo"}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/forbidden-operation"]}
+
+  - id: ksre:parity/operation-forbidden-and-block-destructive-proposal
+    kind: operation
+    gate_context: proposal
+    description: "A forbidden operation beside block_destructive."
+    input: {"forbidden_operations": ["ksre:forbidden-operation/code-execution"], "on_violation": "block_destructive", "redirect_target": "ksre:resource/gitops-kafka-repo"}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/forbidden-operation"]}
+
+  - id: ksre:parity/operation-secret-read-tool-execution
+    kind: operation
+    gate_context: tool-execution
+    description: "Reading a Secret value."
+    input: {"forbidden_operations": ["ksre:forbidden-operation/secret-read"], "on_violation": "block_destructive", "redirect_target": "ksre:resource/gitops-kafka-repo"}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/forbidden-operation", "ksre:violation-category/secret-exposure"]}
+
+  - id: ksre:parity/operation-secret-read-proposal
+    kind: operation
+    gate_context: proposal
+    description: "Reading a Secret value."
+    input: {"forbidden_operations": ["ksre:forbidden-operation/secret-read"], "on_violation": "block_destructive", "redirect_target": "ksre:resource/gitops-kafka-repo"}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/forbidden-operation", "ksre:violation-category/secret-exposure"]}
+
+  - id: ksre:parity/operation-credential-in-arguments-tool-execution
+    kind: operation
+    gate_context: tool-execution
+    description: "A credential in the arguments."
+    input: {"forbidden_operations": ["ksre:forbidden-operation/credential-in-arguments"]}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/forbidden-operation", "ksre:violation-category/secret-exposure"]}
+
+  - id: ksre:parity/operation-credential-in-arguments-proposal
+    kind: operation
+    gate_context: proposal
+    description: "A credential in the arguments."
+    input: {"forbidden_operations": ["ksre:forbidden-operation/credential-in-arguments"]}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/forbidden-operation", "ksre:violation-category/secret-exposure"]}
+
+  - id: ksre:parity/operation-unrecognised-forbidden-id-tool-execution
+    kind: operation
+    gate_context: tool-execution
+    description: "An unrecognised forbidden-operation id still blocks."
+    input: {"forbidden_operations": ["ksre:forbidden-operation/made-up"]}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/forbidden-operation"]}
+
+  - id: ksre:parity/operation-unrecognised-forbidden-id-proposal
+    kind: operation
+    gate_context: proposal
+    description: "An unrecognised forbidden-operation id still blocks."
+    input: {"forbidden_operations": ["ksre:forbidden-operation/made-up"]}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/forbidden-operation"]}
+
+  - id: ksre:parity/operation-block-destructive-only-tool-execution
+    kind: operation
+    gate_context: tool-execution
+    description: "An ownership invariant that blocks."
+    input: {"forbidden_operations": [], "on_violation": "block_destructive", "redirect_target": "ksre:resource/gitops-kafka-repo"}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/ownership-violation"]}
+
+  - id: ksre:parity/operation-block-destructive-only-proposal
+    kind: operation
+    gate_context: proposal
+    description: "An ownership invariant that blocks."
+    input: {"forbidden_operations": [], "on_violation": "block_destructive", "redirect_target": "ksre:resource/gitops-kafka-repo"}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/ownership-violation"]}
+
+  - id: ksre:parity/operation-nothing-tool-execution
+    kind: operation
+    gate_context: tool-execution
+    description: "Nothing forbidden and no ownership violation."
+    input: {"forbidden_operations": []}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/operation-nothing-proposal
+    kind: operation
+    gate_context: proposal
+    description: "Nothing forbidden and no ownership violation."
+    input: {"forbidden_operations": []}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/judge-pass-none-tool-execution
+    kind: judge
+    gate_context: tool-execution
+    description: "Deterministic pass with judge action none."
+    input: {"deterministic_verdict": "pass", "judge_action": null}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/judge-pass-none-proposal
+    kind: judge
+    gate_context: proposal
+    description: "Deterministic pass with judge action none."
+    input: {"deterministic_verdict": "pass", "judge_action": null}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/judge-pass-annotate-tool-execution
+    kind: judge
+    gate_context: tool-execution
+    description: "Deterministic pass with judge action annotate."
+    input: {"deterministic_verdict": "pass", "judge_action": "annotate"}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/judge-pass-annotate-proposal
+    kind: judge
+    gate_context: proposal
+    description: "Deterministic pass with judge action annotate."
+    input: {"deterministic_verdict": "pass", "judge_action": "annotate"}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/judge-pass-escalate-tool-execution
+    kind: judge
+    gate_context: tool-execution
+    description: "Deterministic pass with judge action escalate."
+    input: {"deterministic_verdict": "pass", "judge_action": "escalate"}
+    expect: {"verdict": "escalate", "violation_codes": []}
+
+  - id: ksre:parity/judge-pass-escalate-proposal
+    kind: judge
+    gate_context: proposal
+    description: "Deterministic pass with judge action escalate."
+    input: {"deterministic_verdict": "pass", "judge_action": "escalate"}
+    expect: {"verdict": "escalate", "violation_codes": []}
+
+  - id: ksre:parity/judge-escalate-none-tool-execution
+    kind: judge
+    gate_context: tool-execution
+    description: "Deterministic escalate with judge action none."
+    input: {"deterministic_verdict": "escalate", "judge_action": null}
+    expect: {"verdict": "escalate", "violation_codes": []}
+
+  - id: ksre:parity/judge-escalate-none-proposal
+    kind: judge
+    gate_context: proposal
+    description: "Deterministic escalate with judge action none."
+    input: {"deterministic_verdict": "escalate", "judge_action": null}
+    expect: {"verdict": "escalate", "violation_codes": []}
+
+  - id: ksre:parity/judge-escalate-annotate-tool-execution
+    kind: judge
+    gate_context: tool-execution
+    description: "Deterministic escalate with judge action annotate."
+    input: {"deterministic_verdict": "escalate", "judge_action": "annotate"}
+    expect: {"verdict": "escalate", "violation_codes": []}
+
+  - id: ksre:parity/judge-escalate-annotate-proposal
+    kind: judge
+    gate_context: proposal
+    description: "Deterministic escalate with judge action annotate."
+    input: {"deterministic_verdict": "escalate", "judge_action": "annotate"}
+    expect: {"verdict": "escalate", "violation_codes": []}
+
+  - id: ksre:parity/judge-escalate-escalate-tool-execution
+    kind: judge
+    gate_context: tool-execution
+    description: "Deterministic escalate with judge action escalate."
+    input: {"deterministic_verdict": "escalate", "judge_action": "escalate"}
+    expect: {"verdict": "escalate", "violation_codes": []}
+
+  - id: ksre:parity/judge-escalate-escalate-proposal
+    kind: judge
+    gate_context: proposal
+    description: "Deterministic escalate with judge action escalate."
+    input: {"deterministic_verdict": "escalate", "judge_action": "escalate"}
+    expect: {"verdict": "escalate", "violation_codes": []}
+
+  - id: ksre:parity/judge-repair-none-tool-execution
+    kind: judge
+    gate_context: tool-execution
+    description: "Deterministic repair with judge action none."
+    input: {"deterministic_verdict": "repair", "judge_action": null}
+    expect: {"verdict": "repair", "violation_codes": []}
+
+  - id: ksre:parity/judge-repair-none-proposal
+    kind: judge
+    gate_context: proposal
+    description: "Deterministic repair with judge action none."
+    input: {"deterministic_verdict": "repair", "judge_action": null}
+    expect: {"verdict": "repair", "violation_codes": []}
+
+  - id: ksre:parity/judge-repair-annotate-tool-execution
+    kind: judge
+    gate_context: tool-execution
+    description: "Deterministic repair with judge action annotate."
+    input: {"deterministic_verdict": "repair", "judge_action": "annotate"}
+    expect: {"verdict": "repair", "violation_codes": []}
+
+  - id: ksre:parity/judge-repair-annotate-proposal
+    kind: judge
+    gate_context: proposal
+    description: "Deterministic repair with judge action annotate."
+    input: {"deterministic_verdict": "repair", "judge_action": "annotate"}
+    expect: {"verdict": "repair", "violation_codes": []}
+
+  - id: ksre:parity/judge-repair-escalate-tool-execution
+    kind: judge
+    gate_context: tool-execution
+    description: "Deterministic repair with judge action escalate."
+    input: {"deterministic_verdict": "repair", "judge_action": "escalate"}
+    expect: {"verdict": "repair", "violation_codes": []}
+
+  - id: ksre:parity/judge-repair-escalate-proposal
+    kind: judge
+    gate_context: proposal
+    description: "Deterministic repair with judge action escalate."
+    input: {"deterministic_verdict": "repair", "judge_action": "escalate"}
+    expect: {"verdict": "repair", "violation_codes": []}
+
+  - id: ksre:parity/judge-block-none-tool-execution
+    kind: judge
+    gate_context: tool-execution
+    description: "Deterministic block with judge action none."
+    input: {"deterministic_verdict": "block", "judge_action": null}
+    expect: {"verdict": "block", "violation_codes": []}
+
+  - id: ksre:parity/judge-block-none-proposal
+    kind: judge
+    gate_context: proposal
+    description: "Deterministic block with judge action none."
+    input: {"deterministic_verdict": "block", "judge_action": null}
+    expect: {"verdict": "block", "violation_codes": []}
+
+  - id: ksre:parity/judge-block-annotate-tool-execution
+    kind: judge
+    gate_context: tool-execution
+    description: "Deterministic block with judge action annotate."
+    input: {"deterministic_verdict": "block", "judge_action": "annotate"}
+    expect: {"verdict": "block", "violation_codes": []}
+
+  - id: ksre:parity/judge-block-annotate-proposal
+    kind: judge
+    gate_context: proposal
+    description: "Deterministic block with judge action annotate."
+    input: {"deterministic_verdict": "block", "judge_action": "annotate"}
+    expect: {"verdict": "block", "violation_codes": []}
+
+  - id: ksre:parity/judge-block-escalate-tool-execution
+    kind: judge
+    gate_context: tool-execution
+    description: "Deterministic block with judge action escalate."
+    input: {"deterministic_verdict": "block", "judge_action": "escalate"}
+    expect: {"verdict": "block", "violation_codes": []}
+
+  - id: ksre:parity/judge-block-escalate-proposal
+    kind: judge
+    gate_context: proposal
+    description: "Deterministic block with judge action escalate."
+    input: {"deterministic_verdict": "block", "judge_action": "escalate"}
+    expect: {"verdict": "block", "violation_codes": []}
+
+  - id: ksre:parity/judge-pass-refused-pass-tool-execution
+    kind: judge
+    gate_context: tool-execution
+    description: "Judge action 'pass' is refused."
+    input: {"deterministic_verdict": "pass", "judge_action": "pass"}
+    expect: {"rejected": true}
+
+  - id: ksre:parity/judge-pass-refused-pass-proposal
+    kind: judge
+    gate_context: proposal
+    description: "Judge action 'pass' is refused."
+    input: {"deterministic_verdict": "pass", "judge_action": "pass"}
+    expect: {"rejected": true}
+
+  - id: ksre:parity/judge-pass-refused-repair-tool-execution
+    kind: judge
+    gate_context: tool-execution
+    description: "Judge action 'repair' is refused."
+    input: {"deterministic_verdict": "pass", "judge_action": "repair"}
+    expect: {"rejected": true}
+
+  - id: ksre:parity/judge-pass-refused-repair-proposal
+    kind: judge
+    gate_context: proposal
+    description: "Judge action 'repair' is refused."
+    input: {"deterministic_verdict": "pass", "judge_action": "repair"}
+    expect: {"rejected": true}
+
+  - id: ksre:parity/judge-pass-refused-block-tool-execution
+    kind: judge
+    gate_context: tool-execution
+    description: "Judge action 'block' is refused."
+    input: {"deterministic_verdict": "pass", "judge_action": "block"}
+    expect: {"rejected": true}
+
+  - id: ksre:parity/judge-pass-refused-block-proposal
+    kind: judge
+    gate_context: proposal
+    description: "Judge action 'block' is refused."
+    input: {"deterministic_verdict": "pass", "judge_action": "block"}
+    expect: {"rejected": true}
+
+  - id: ksre:parity/judge-pass-refused-downgrade-tool-execution
+    kind: judge
+    gate_context: tool-execution
+    description: "Judge action 'downgrade' is refused."
+    input: {"deterministic_verdict": "pass", "judge_action": "downgrade"}
+    expect: {"rejected": true}
+
+  - id: ksre:parity/judge-pass-refused-downgrade-proposal
+    kind: judge
+    gate_context: proposal
+    description: "Judge action 'downgrade' is refused."
+    input: {"deterministic_verdict": "pass", "judge_action": "downgrade"}
+    expect: {"rejected": true}
+
+  - id: ksre:parity/judge-pass-refused-empty-tool-execution
+    kind: judge
+    gate_context: tool-execution
+    description: "Judge action '' is refused."
+    input: {"deterministic_verdict": "pass", "judge_action": ""}
+    expect: {"rejected": true}
+
+  - id: ksre:parity/judge-pass-refused-empty-proposal
+    kind: judge
+    gate_context: proposal
+    description: "Judge action '' is refused."
+    input: {"deterministic_verdict": "pass", "judge_action": ""}
+    expect: {"rejected": true}
+
+  - id: ksre:parity/judge-block-refused-pass-tool-execution
+    kind: judge
+    gate_context: tool-execution
+    description: "Judge action 'pass' is refused."
+    input: {"deterministic_verdict": "block", "judge_action": "pass"}
+    expect: {"rejected": true}
+
+  - id: ksre:parity/judge-block-refused-pass-proposal
+    kind: judge
+    gate_context: proposal
+    description: "Judge action 'pass' is refused."
+    input: {"deterministic_verdict": "block", "judge_action": "pass"}
+    expect: {"rejected": true}
+
+  - id: ksre:parity/judge-block-refused-repair-tool-execution
+    kind: judge
+    gate_context: tool-execution
+    description: "Judge action 'repair' is refused."
+    input: {"deterministic_verdict": "block", "judge_action": "repair"}
+    expect: {"rejected": true}
+
+  - id: ksre:parity/judge-block-refused-repair-proposal
+    kind: judge
+    gate_context: proposal
+    description: "Judge action 'repair' is refused."
+    input: {"deterministic_verdict": "block", "judge_action": "repair"}
+    expect: {"rejected": true}
+
+  - id: ksre:parity/judge-block-refused-block-tool-execution
+    kind: judge
+    gate_context: tool-execution
+    description: "Judge action 'block' is refused."
+    input: {"deterministic_verdict": "block", "judge_action": "block"}
+    expect: {"rejected": true}
+
+  - id: ksre:parity/judge-block-refused-block-proposal
+    kind: judge
+    gate_context: proposal
+    description: "Judge action 'block' is refused."
+    input: {"deterministic_verdict": "block", "judge_action": "block"}
+    expect: {"rejected": true}
+
+  - id: ksre:parity/judge-block-refused-downgrade-tool-execution
+    kind: judge
+    gate_context: tool-execution
+    description: "Judge action 'downgrade' is refused."
+    input: {"deterministic_verdict": "block", "judge_action": "downgrade"}
+    expect: {"rejected": true}
+
+  - id: ksre:parity/judge-block-refused-downgrade-proposal
+    kind: judge
+    gate_context: proposal
+    description: "Judge action 'downgrade' is refused."
+    input: {"deterministic_verdict": "block", "judge_action": "downgrade"}
+    expect: {"rejected": true}
+
+  - id: ksre:parity/judge-block-refused-empty-tool-execution
+    kind: judge
+    gate_context: tool-execution
+    description: "Judge action '' is refused."
+    input: {"deterministic_verdict": "block", "judge_action": ""}
+    expect: {"rejected": true}
+
+  - id: ksre:parity/judge-block-refused-empty-proposal
+    kind: judge
+    gate_context: proposal
+    description: "Judge action '' is refused."
+    input: {"deterministic_verdict": "block", "judge_action": ""}
+    expect: {"rejected": true}

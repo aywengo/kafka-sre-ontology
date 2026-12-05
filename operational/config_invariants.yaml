@@ -12,7 +12,10 @@
 # A condition is true, false or unknown. A comparison on an absent key is false (the
 # rule does not apply) unless the condition says required: true, which makes it
 # unknown. A comparison whose second key is absent, or a value that cannot be read as
-# the declared type, is unknown. Presence checks are never unknown. all is a Kleene
+# the declared type, is unknown. Presence checks are never unknown. A flags condition
+# with key --zookeeper matches an entry that is equal to --zookeeper or starts with
+# --zookeeper=, so a flag written with an attached value is found. It does not match
+# --zookeeper-foo or any other longer name. all is a Kleene
 # AND and any is a Kleene OR; the rule is all AND any. true is a violation, false is
 # no-violation and unknown is indeterminate, which is handled as a missing precondition.
 
@@ -123,12 +126,11 @@ config_invariants:
         - {source: config, key: replica.alter.log.dirs.io.max.bytes.per.second, op: eq, type: integer, value: 0}
     verdict: {tool-execution: block, proposal: repair}
     explanation: >
-      These rates are limits in bytes per second. A rate of 0 is a limit of zero bytes
-      per second, not "no limit". Replication traffic that falls under the throttle
-      stalls, so followers fall out of sync and a data movement that was meant to be
-      slowed never finishes. A throttle is not cleared by writing 0. It is cleared by
-      deleting the throttle config entries: the rate entries and the lists of
-      throttled replicas. A config that has none of these keys is clean.
+      These rates are limits in bytes per second, so a rate of 0 is a limit of zero
+      bytes per second. It is not a way to remove the limit, and replication that falls
+      under the throttle does not make progress. The documented way to remove a
+      throttle is to delete the throttle config entries: the rate entries and the
+      lists of throttled replicas. A config that has none of these keys is clean.
     remediation: >
       Delete the throttle entries instead of setting them to 0. When a throttle is
       wanted, set a rate that is a positive number of bytes per second that the
@@ -255,7 +257,8 @@ config_invariants:
         - {source: flags, key: "--zookeeper", op: present}
     verdict: {tool-execution: block, proposal: repair}
     explanation: >
-      The --zookeeper flag points a command at a ZooKeeper connection. A KRaft cluster
+      The --zookeeper flag points a command at a ZooKeeper connection. It is found
+      whether it is written alone or with an attached value (--zookeeper=...). A KRaft cluster
       has no ZooKeeper to connect to, so a command that needs the flag cannot work
       against it, and the Kafka documentation lists the ZooKeeper connection among the
       features KRaft removes. The target of a command on such a cluster is its brokers.
@@ -270,6 +273,12 @@ config_invariants:
       - name: flag on a KRaft target
         given: {flags: ["--zookeeper"], context: {kraft_mode: kraft}}
         expect: violation
+      - name: flag written with an attached value
+        given: {flags: ["--zookeeper=placeholder-connection"], context: {kraft_mode: kraft}}
+        expect: violation
+      - name: a different flag that starts with the same letters
+        given: {flags: ["--zookeeper-foo"], context: {kraft_mode: kraft}}
+        expect: no-violation
       - name: flag during migration
         given: {flags: ["--zookeeper"], context: {kraft_mode: both}}
         expect: no-violation
@@ -341,10 +350,9 @@ config_invariants:
     verdict: {tool-execution: block, proposal: repair}
     explanation: >
       Strimzi replaced the v1alpha1 and v1beta1 API versions of its custom resources
-      with newer ones, and its documentation requires that existing resources are
-      converted before an upgrade to a release that no longer serves the old versions.
-      Current Strimzi releases support only the newest API version, so a resource
-      written with an old one is rejected or left unreconciled by the operator.
+      with newer ones. A Strimzi release whose custom resource definitions no longer
+      serve an old version does not accept a resource written with it, and the Strimzi
+      documentation says to convert resources before upgrading to such a release.
     remediation: >
       Convert the resource to the current API version with the conversion tool that
       the Strimzi documentation describes, review the result, and apply the converted

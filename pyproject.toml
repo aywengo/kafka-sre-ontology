@@ -1,6 +1,6 @@
 [project]
 name = "ksre"
-version = "0.2.0"
+version = "0.3.0"
 description = "Shared safety terms and operational models for Kafka SRE tooling, schemas, and drift reports."
 
 readme = "README.md"
@@ -32,6 +32,8 @@ packages = ["src/ksre"]
 "schema" = "ksre/schema"
 "operational" = "ksre/operational"
 "definitions" = "ksre/definitions"
+"conformance" = "ksre/conformance"
+"contract-manifest.json" = "ksre/contract-manifest.json"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

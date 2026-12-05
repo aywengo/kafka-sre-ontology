@@ -45,6 +45,7 @@ class Result:
     mapping_files: int = 0
     mapping_rows: int = 0
     operational_files: int = 0
+    parity_cases: int = 0
 
 
 
@@ -575,6 +576,59 @@ def check_config_invariants(
     return problems
 
 
+def check_parity(
+    path: Path,
+    doc: dict[str, Any],
+    known_codes: set[str],
+    known_verdicts: set[str],
+    known_contexts: set[str],
+    known_failure_modes: set[str],
+    known_claim_statuses: set[str],
+    seen_case_ids: set[str],
+) -> list[Problem]:
+    """Reference checks for a parity file. An empty known set means the term is not known and its check is skipped."""
+    problems: list[Problem] = []
+
+    def unknown(word: Any, known: set[str]) -> bool:
+        return bool(known) and word not in known
+
+    for ci, case in enumerate(doc.get("parity_cases", [])):
+        at = f"parity_cases[{ci}]"
+        cid = case["id"]
+        if cid in seen_case_ids:
+            problems.append(Problem(str(path), f"{at}.id", f"duplicate parity case id {cid!r}"))
+        else:
+            seen_case_ids.add(cid)
+        if unknown(case["gate_context"], known_contexts):
+            problems.append(Problem(str(path), f"{at}.gate_context", f"gate context {case['gate_context']!r} is not a member of ksre:gate-context"))
+        given = case.get("input", {})
+        if case["kind"] == "judge" and isinstance(given, dict) and unknown(given.get("deterministic_verdict"), known_verdicts):
+            problems.append(
+                Problem(str(path), f"{at}.input.deterministic_verdict", f"verdict {given.get('deterministic_verdict')!r} is not a member of ksre:verification-verdict")
+            )
+        expect = case["expect"]
+        if "verdict" in expect and unknown(expect["verdict"], known_verdicts):
+            problems.append(Problem(str(path), f"{at}.expect.verdict", f"verdict {expect['verdict']!r} is not a member of ksre:verification-verdict"))
+        if "failure_mode" in expect and unknown(expect["failure_mode"], known_failure_modes):
+            problems.append(
+                Problem(str(path), f"{at}.expect.failure_mode", f"failure mode {expect['failure_mode']!r} is not a member of ksre:verifier-failure-mode")
+            )
+        if "claim_status" in expect and unknown(expect["claim_status"], known_claim_statuses):
+            problems.append(
+                Problem(str(path), f"{at}.expect.claim_status", f"claim status {expect['claim_status']!r} is not a member of ksre:claim-evidence-status")
+            )
+        if case["kind"] == "verifier-reply" and isinstance(given, dict) and "failure" in given and unknown(given["failure"], known_failure_modes):
+            problems.append(
+                Problem(str(path), f"{at}.input.failure", f"failure mode {given['failure']!r} is not a member of ksre:verifier-failure-mode")
+            )
+        for vi, code in enumerate(expect.get("violation_codes", [])):
+            if code not in known_codes:
+                problems.append(Problem(str(path), f"{at}.expect.violation_codes[{vi}]", f"unknown violation code {code!r}"))
+        if expect.get("violation_codes", []) != sorted(expect.get("violation_codes", [])):
+            problems.append(Problem(str(path), f"{at}.expect.violation_codes", "violation codes are not sorted"))
+    return problems
+
+
 def detect_operational_document_type(data: Any) -> str | None:
     if not isinstance(data, dict):
         return None
@@ -771,10 +825,54 @@ def check_causal(
     return problems
 
 
+def check_conformance_path(conformance: Path, result: Result, terms: dict[str, Term], rule_ids: set[str]) -> list[Problem]:
+    """Schema-check and reference-check the parity files at a path (a file or a directory)."""
+    problems: list[Problem] = []
+    if conformance.is_dir():
+        paths = yaml_files(conformance)
+        if not paths:
+            problems.append(Problem(str(conformance), "", "no .yaml or .yml files found"))
+    elif conformance.is_file():
+        paths = [conformance]
+    else:
+        problems.append(Problem(str(conformance), "", "no such file or directory"))
+        paths = []
+
+    def members(term_id: str, short: bool) -> set[str]:
+        found = term_member_ids(terms, term_id) or _load_bundled_term_members(term_id)
+        return {short_name(m) for m in found} if short else found
+
+    categories = members("ksre:violation-category", False)
+    known_codes = categories | (rule_ids or {r["id"] for r in config_invariants.load_rules()})
+    known_verdicts = members("ksre:verification-verdict", True)
+    known_contexts = members("ksre:gate-context", True)
+    known_modes = members("ksre:verifier-failure-mode", True)
+    known_statuses = members("ksre:claim-evidence-status", True)
+    seen_case_ids: set[str] = set()
+    for path in paths:
+        data = load_yaml(path, problems)
+        if data is None:
+            continue
+        found = schema_problems(path, data, schemas.PARITY)
+        problems.extend(found)
+        if found:
+            continue
+        result.parity_cases += len(data["parity_cases"])
+        problems.extend(
+            check_parity(path, data, known_codes, known_verdicts, known_contexts, known_modes, known_statuses, seen_case_ids)
+        )
+    return problems
+
+
 # --- entry point -----------------------------------------------------------------
 
 
-def run(definitions: Path, mappings: Path | None, operational: Path | None = None) -> Result:
+def run(
+    definitions: Path,
+    mappings: Path | None,
+    operational: Path | None = None,
+    conformance: Path | None = None,
+) -> Result:
     problems: list[Problem] = []
 
     if definitions.is_dir():
@@ -933,6 +1031,9 @@ def run(definitions: Path, mappings: Path | None, operational: Path | None = Non
             elif doc_type == "single_fact":
                 problems.extend(check_facts(path, [data], known_collector_ids))
 
+
+    if conformance is not None:
+        problems.extend(check_conformance_path(conformance, result, terms, seen_rule_ids))
 
     if mappings is None:
         return result

@@ -1,0 +1,130 @@
+"""The contract bundle: which files make it up, and its SHA-256 digest.
+
+The bundle is every definitions/*.yaml, operational/*.yaml, schema/*.json and
+conformance/*.yaml file under the bundle root. The root is the parent of the schema
+directory, so a source checkout and an installed wheel hash the same logical paths. The
+manifest and the README are not part of the bundle.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+import ksre
+
+from . import schemas
+
+MANIFEST_NAME = "contract-manifest.json"
+ALGORITHM = "sha256"
+PATTERNS = (("definitions", "*.yaml"), ("operational", "*.yaml"), ("schema", "*.json"), ("conformance", "*.yaml"))
+
+
+def bundle_root() -> Path:
+    """The directory that holds definitions/, operational/, schema/ and conformance/."""
+    return schemas.schema_dir().parent
+
+
+def manifest_path(root: Path | None = None) -> Path:
+    return (root if root is not None else bundle_root()) / MANIFEST_NAME
+
+
+def bundle_files(root: Path | None = None) -> list[str]:
+    """Logical (posix) paths of the bundle files, sorted."""
+    base = root if root is not None else bundle_root()
+    found = [
+        p.relative_to(base).as_posix()
+        for directory, pattern in PATTERNS
+        if (base / directory).is_dir()
+        for p in (base / directory).glob(pattern)
+        if p.is_file()
+    ]
+    return sorted(found)
+
+
+def file_sha256(path: Path) -> str:
+    """SHA-256 of the file bytes after replacing CRLF with LF."""
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def digest_of(entries: list[dict[str, str]]) -> str:
+    """The digest of a list of {path, sha256} entries, whatever their order."""
+    text = "".join(f"{e['sha256']}  {e['path']}\n" for e in sorted(entries, key=lambda e: e["path"]))
+    return f"{ALGORITHM}:{hashlib.sha256(text.encode('utf-8')).hexdigest()}"
+
+
+def entries(root: Path | None = None) -> list[dict[str, str]]:
+    base = root if root is not None else bundle_root()
+    return [{"path": rel, "sha256": file_sha256(base / rel)} for rel in bundle_files(base)]
+
+
+def compute(root: Path | None = None, version: str | None = None) -> dict[str, Any]:
+    """The manifest for the files under root."""
+    files = entries(root)
+    return {
+        "contract_version": version if version is not None else ksre.__version__,
+        "algorithm": ALGORITHM,
+        "digest": digest_of(files),
+        "files": files,
+    }
+
+
+def definitions_version(root: Path | None = None) -> str | None:
+    base = root if root is not None else bundle_root()
+    try:
+        doc = yaml.safe_load((base / "definitions" / "verification.yaml").read_text(encoding="utf-8"))
+        return str(doc["version"])
+    except (OSError, yaml.YAMLError, KeyError, TypeError):
+        return None
+
+
+def render(manifest: dict[str, Any]) -> str:
+    return json.dumps(manifest, indent=2) + "\n"
+
+
+def write(root: Path | None = None, version: str | None = None) -> dict[str, Any]:
+    """Regenerate the manifest. Refuses when the versions disagree."""
+    wanted = version if version is not None else ksre.__version__
+    in_yaml = definitions_version(root)
+    if in_yaml != wanted:
+        raise ValueError(f"version {wanted!r} differs from the version of definitions/verification.yaml ({in_yaml!r})")
+    manifest = compute(root, wanted)
+    manifest_path(root).write_text(render(manifest), encoding="utf-8")
+    return manifest
+
+
+def check(root: Path | None = None, version: str | None = None) -> list[str]:
+    """Differences between the committed manifest and the files. Empty when they agree."""
+    wanted = version if version is not None else ksre.__version__
+    problems: list[str] = []
+    path = manifest_path(root)
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        committed = {e["path"]: e["sha256"] for e in manifest["files"]}
+        if manifest.get("algorithm") != ALGORITHM or not isinstance(manifest.get("digest"), str):
+            raise ValueError("bad algorithm or digest")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return [f"{path}: cannot read the manifest: {exc}"]
+    if manifest.get("contract_version") != wanted:
+        problems.append(f"manifest contract_version {manifest.get('contract_version')!r} differs from the package version {wanted!r}")
+    in_yaml = definitions_version(root)
+    if manifest.get("contract_version") != in_yaml:
+        problems.append(
+            f"manifest contract_version {manifest.get('contract_version')!r} differs from the version of definitions/verification.yaml ({in_yaml!r})"
+        )
+    actual = {e["path"]: e["sha256"] for e in entries(root)}
+    for rel in sorted(set(committed) - set(actual)):
+        problems.append(f"{rel}: listed in the manifest but missing")
+    for rel in sorted(set(actual) - set(committed)):
+        problems.append(f"{rel}: in the bundle but not in the manifest")
+    for rel in sorted(set(actual) & set(committed)):
+        if actual[rel] != committed[rel]:
+            problems.append(f"{rel}: changed since the manifest was written")
+    recomputed = digest_of([{"path": p, "sha256": h} for p, h in actual.items()])
+    if manifest["digest"] != recomputed:
+        problems.append(f"manifest digest {manifest['digest']} differs from the digest of the files {recomputed}")
+    return problems

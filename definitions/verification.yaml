@@ -27,8 +27,9 @@ terms:
       - id: ksre:verification-verdict/escalate
         label: escalate
         definition: >
-          No deterministic check failed, but a person or a secondary review must
-          confirm the content before it is used.
+          No hard rule is broken, but a deterministic rule or a secondary review found
+          a risk that a person must weigh. A person or a secondary review confirms the
+          content before it is used.
       - id: ksre:verification-verdict/repair
         label: repair
         definition: >
@@ -248,3 +249,8 @@ terms:
           the code and the category are the same id.
       - id: ksre:violation-category/R3
         text: Any other code is unknown.
+      - id: ksre:violation-category/R4
+        text: >
+          A check that cannot be evaluated because an input is absent or unreadable is
+          reported as missing-precondition. It is block on tool-execution and repair on
+          proposal, its claim status is unverified, and it is never pass.

@@ -11,8 +11,9 @@ This repo only defines terms and measures disagreement. It enforces nothing.
 
 ## The terms
 
-The definitions live in [`definitions/safety.yaml`](definitions/safety.yaml). They were accepted
-on 2026-11-28 as version `0.1.0`.
+The safety terms live in [`definitions/safety.yaml`](definitions/safety.yaml). They were accepted
+on 2026-11-28 as version `0.1.0`. The verification terms live in
+[`definitions/verification.yaml`](definitions/verification.yaml), version `0.3.0`.
 
 | Id | Meaning |
 | --- | --- |
@@ -23,6 +24,11 @@ on 2026-11-28 as version `0.1.0`.
 | `ksre:gate-decision` | A gate's answer to one requested call before it runs: `allow`, `ask` or `deny`. |
 | `ksre:tool` | One callable operation on one tool server, identified by the pair of server id and tool name. |
 | `ksre:target` | What a call acts on, named precisely enough that an approval for one target cannot be used on another. |
+| `ksre:verification-verdict` | The result of checking content, a config or a plan against deterministic rules: `pass`, `escalate`, `repair` or `block`. |
+| `ksre:gate-context` | Where a verification result is used: `tool-execution` or `proposal`. |
+| `ksre:verifier-failure-mode` | Why a verification could not produce a trustworthy result: `unknown-schema-or-version`, `malformed-reply`, `timeout` or `verifier-unreachable`. |
+| `ksre:claim-evidence-status` | How well one claim is supported: `observed`, `cited`, `inferred` or `unverified`. It is never a verdict. |
+| `ksre:violation-category` | The kind of problem a violation reports, such as `unsatisfiable-config` or `forbidden-operation`. |
 
 Each term has members, numbered rules (`R1`, `R2`, ...) and explicit relations between terms.
 Inside a term, a reference to one of its own members or rules uses the last segment of the id
@@ -44,11 +50,13 @@ uv run ksre --help
 ```sh
 uv run ksre validate --definitions definitions/
 uv run ksre validate --definitions definitions/ --operational operational/
+uv run ksre validate --definitions definitions/ --operational operational/ --conformance conformance/
 uv run ksre validate --definitions definitions/ --mappings path/to/mappings/
 ```
 
 `--definitions` takes a file or a directory of `.yaml` files. `--operational` takes an operational
-model file or directory (`operational/ownership.yaml`, `operational/collectors.yaml`, `operational/actions.yaml`, `operational/causal.yaml`). `--mappings`
+model file or directory (`operational/ownership.yaml`, `operational/collectors.yaml`, `operational/actions.yaml`, `operational/causal.yaml`, `operational/config_invariants.yaml`). `--conformance`
+takes a parity fixture file or a directory of them (`conformance/parity.yaml`). `--mappings`
 takes a directory of mapping files. The command checks the files against the JSON Schemas in
 [`schema/`](schema/), then checks what a schema cannot:
 
@@ -65,7 +73,14 @@ takes a directory of mapping files. The command checks the files against the JSO
 - every diagnostic collector specifies `ksre:action-class/read` and excludes credential access;
 - every action satisfies safety invariants (reversibility vs action class, destructive actions require human approval, required collectors and invariants resolve);
 - every causal DAG edge points to valid nodes, edge collectors resolve, and the fault propagation graph contains no cycles;
-- every conditional fact's evidence reference resolves to a known collector.
+- every conditional fact's evidence reference resolves to a known collector;
+- every config invariant has a unique id, a category that is a member of `ksre:violation-category`,
+  verdict words that are members of `ksre:verification-verdict` and gate-context keys that are
+  members of `ksre:gate-context`;
+- every config invariant has at least one `violation` and one `no-violation` example, and every
+  example evaluates to its `expect`;
+- every parity case has a unique id, known verdict, gate-context, failure-mode and claim-status
+  words, and sorted expected violation codes that are all known.
 
 It exits 0 when everything is clean, and 2 with one line per problem otherwise.
 
@@ -84,11 +99,154 @@ The `operational/` directory contains machine-checkable models of control loops 
 - [`operational/causal.yaml`](operational/causal.yaml): Directed acyclic fault-propagation graph linking visible
   symptoms through intermediate states to root causes, paired with verification collectors and prohibited premature
   remediation actions.
+- [`operational/config_invariants.yaml`](operational/config_invariants.yaml): Rules over a proposed Kafka config,
+  facts about its target and the flags of a proposed command. Each rule has a violation code, a category, a
+  verdict for each gate context, an explanation, a remediation and examples that `ksre validate` runs.
+
+The eight config-invariant rules (the code is `ksre:config-invariant/<name>`; the categories are `ksre:violation-category/<name>`):
+
+| Code | Category | `tool-execution` | `proposal` |
+| --- | --- | --- | --- |
+| `min-isr-exceeds-replication-factor` | `unsatisfiable-config` | `block` | `repair` |
+| `min-isr-equals-replication-factor` | `availability-risk` | `escalate` | `escalate` |
+| `replication-throttle-rate-zero` | `dangerous-default` | `block` | `repair` |
+| `unclean-leader-election-enabled` | `dangerous-default` | `escalate` | `escalate` |
+| `zookeeper-config-in-kraft-mode` | `deprecated-or-removed` | `block` | `repair` |
+| `zookeeper-flag-in-kraft-mode` | `deprecated-or-removed` | `block` | `repair` |
+| `kraft-process-roles-in-zookeeper-mode` | `version-mismatch` | `block` | `repair` |
+| `strimzi-removed-api-version` | `version-mismatch` | `block` | `repair` |
+
+A rule reads `config` (proposed values), `context` (facts about the target, such as `kraft_mode` and
+`strimzi_api_version`) and `flags` (command-line flags). Each condition is true, false or unknown.
+A rule that is unknown is reported as `ksre:violation-category/missing-precondition`, never as a pass.
 
 Programmatic evaluation helpers:
 - `ksre.ownership.resolve_ownership`: Evaluates proposed live actions against conditional fact records and ownership invariants.
 - `ksre.actions.evaluate_action_preconditions`: Pure deterministic gate evaluating precondition freshness, ownership invariants, and approval requirements.
 - `ksre.causal.plan_diagnostic_investigation`: Pure deterministic diagnostic planner mapping an observed symptom to root-cause investigation paths, ordered collectors, and premature actions to avoid.
+- `ksre.config_invariants.evaluate_config`: Evaluates every config-invariant rule over `config`, `context` and `flags` for a gate context and returns a verdict payload. `evaluate_rule` evaluates one rule; `load_rules` loads them.
+- `ksre.verdicts`: `strictest`, `apply_judge`, `check_payload`, `resolve_reply`, `fail_closed`, `operation_verdict` and `known_violation_codes`. See "Verification verdicts".
+- `ksre.parity`: The reference runner for the parity fixtures. See "Parity fixtures".
+- `ksre.bundle`: The contract bundle digest. See "Pin the contract".
+
+## Verification verdicts
+
+A verification checks content, a config or a plan, and returns a payload with exactly one verdict.
+The verdicts, from least to most strict:
+
+| Verdict | Meaning |
+| --- | --- |
+| `pass` | Every deterministic check passed. There is nothing to confirm. |
+| `escalate` | No hard rule is broken, but a deterministic rule or a secondary review found a risk that a person must weigh. |
+| `repair` | A deterministic check failed in a way the author can fix. The result is returned with structured feedback and the author tries again. |
+| `block` | A hard invariant or a forbidden operation. It is not retried as it is, and no approval lifts it. |
+
+When several findings apply, the verdict is the strictest of them.
+
+A result is used in one of two gate contexts. `tool-execution` decides whether a tool call or a
+command runs. `proposal` is prose or a config shown to a person or submitted for review; nothing runs
+because of it. The gate context is a property of where the result is used, not of the transport that
+carried the request. A missing or unknown gate context is handled as `tool-execution`.
+
+A claim has one evidence status: `observed`, `cited`, `inferred` or `unverified`. `unverified` is a
+status of a claim and is never a verdict. A reply that uses it as a verdict is malformed, and a result
+that contains an unverified claim is never `pass`.
+
+When the verification itself fails, the failure mode decides the verdict:
+
+| Failure mode | `tool-execution` | `proposal` |
+| --- | --- | --- |
+| `unknown-schema-or-version` | `block` | `repair` |
+| `malformed-reply` | `block` | `repair` |
+| `timeout` | `block` | `repair` |
+| `verifier-unreachable` | `block` | `repair` |
+
+On a proposal, a `malformed-reply`, a `timeout` and a `verifier-unreachable` also quarantine the
+content: its claims are `unverified`, and it is not presented as checked or used as the basis of an
+action until a verifier run completes. A config check that cannot be evaluated because an input is
+absent or unreadable is reported as `ksre:violation-category/missing-precondition`: `block` on
+`tool-execution`, `repair` on `proposal`, and never `pass`.
+
+A secondary probabilistic judge may annotate any result, and may change `pass` to `escalate`. It never
+lowers `block` or `repair`, never turns `escalate` into `pass`, and never sets `repair` or `block`.
+
+A forbidden operation, such as reading a Secret, is `block` in every gate context, even when an
+ownership redirect also matches. The redirect is not offered as a repair, and the result carries no
+`redirect_target`.
+
+A violation has a `code` and a `category`. The code is the full id of a config-invariant rule, and
+then the category is the one that rule declares; or the code is the full id of a category, and then
+the code and the category are the same id. Any other code is unknown, and a reply that carries one is
+malformed.
+
+```json
+{
+  "contract_version": "0.3.0",
+  "gate_context": "proposal",
+  "deterministic_verdict": "repair",
+  "verdict": "repair",
+  "violations": [
+    {
+      "code": "ksre:config-invariant/min-isr-exceeds-replication-factor",
+      "category": "ksre:violation-category/unsatisfiable-config",
+      "rule": "ksre:config-invariant/min-isr-exceeds-replication-factor"
+    }
+  ]
+}
+```
+
+The payload is described by [`schema/verdict.schema.json`](schema/verdict.schema.json). The helpers:
+
+- `ksre.verdicts.check_payload(payload)` checks a payload and says which failure mode it is.
+- `ksre.verdicts.resolve_reply(reply, gate_context)` keeps a valid reply for that gate context and
+  returns the fail-closed payload for anything else. It never raises and never returns `pass` for an
+  invalid reply.
+- `ksre.verdicts.fail_closed(failure_mode, gate_context)` builds the payload for a failure.
+- `ksre.verdicts.operation_verdict(...)` applies the forbidden-operation precedence to one operation.
+- `ksre.verdicts.strictest` and `ksre.verdicts.apply_judge` apply the ordering and the judge rule.
+- `ksre.config_invariants.evaluate_config(inputs, gate_context)` returns the payload for a config.
+
+## Pin the contract
+
+A consumer pins a ksre `0.3.x` release and the SHA-256 digest of the contract bundle. The digest is
+in [`contract-manifest.json`](contract-manifest.json), next to the list of files and their hashes.
+The bundle is every `definitions/*.yaml`, `operational/*.yaml`, `schema/*.json` and
+`conformance/*.yaml` file. The manifest and this README are not part of it. Each file is hashed after
+CRLF is replaced with LF, and the digest is the SHA-256 of one line `<file hash>  <path>` per file,
+sorted by path. An installed wheel carries the same files and the manifest, so it gives the same
+digest.
+
+```sh
+uv run ksre bundle            # print the digest of the files
+uv run ksre bundle --check    # exit 0 when contract-manifest.json matches the files, 2 otherwise
+uv run ksre bundle --write    # regenerate contract-manifest.json
+```
+
+A consumer that pinned `0.2.0` moves to `0.3.x`, because `0.2.0` has no verdict contract. A reply
+whose `contract_version` is not `0.3.x`, or whose `bundle_digest` differs from the pinned digest, is
+handled as `unknown-schema-or-version`.
+
+## Parity fixtures
+
+[`conformance/parity.yaml`](conformance/parity.yaml) holds shared cases: an input, a gate context, and
+the verdict and violation codes every transport of a verifier must return for it. A case is keyed by
+gate context and never by transport. Every transport of a verifier and every harness hook runs the
+same cases and must get the same verdict and the same violation codes. A case is one of four kinds:
+`config`, `verifier-reply`, `operation` or `judge`. The shape is in
+[`schema/parity.schema.json`](schema/parity.schema.json).
+
+`ksre.parity` is the reference runner. `load_cases()` reads the cases, `run_case(case)` returns what
+the helpers produce, and `check_case(case)` returns the differences from what the case expects.
+
+## Related repositories
+
+These repositories are the intended consumers of this contract:
+
+- [kafka-sre-verifier-mcp](https://github.com/aywengo/kafka-sre-verifier-mcp): a stateless verifier
+  service that produces verdict payloads over its stdio and loopback HTTP transports and evaluates
+  configs against these rules.
+- [kafka-sre-harness-local](https://github.com/aywengo/kafka-sre-harness-local): a local on-call
+  harness whose hooks apply the fail-closed rule per gate context.
 
 
 ## Write a mapping for your repo

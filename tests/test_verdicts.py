@@ -210,10 +210,48 @@ def test_schema_failures_are_malformed(bad):
     assert mode_of(verdicts.check_payload(bad)) == "malformed-reply"
 
 
-@pytest.mark.parametrize("version", ["0.2.0", "1.0.0", "0.4.0", "0.30.0", "0.3.0\n", "00.3.0"])
+@pytest.mark.parametrize("version", ["0.2.0", "1.0.0", "0.4.0", "0.30.0", "00.3.0"])
 def test_other_contract_versions_are_unknown(version):
     check = verdicts.check_payload(payload(contract_version=version))
     assert mode_of(check) == "unknown-schema-or-version"
+
+
+@pytest.mark.parametrize("version", ["0.3.0\n", "0.3", "v0.3.0", "0.3.x", "", " 0.3.0", "1.0.0-rc1"])
+def test_ill_formed_contract_versions_are_malformed(version):
+    assert mode_of(verdicts.check_payload(payload(contract_version=version))) == "malformed-reply"
+
+
+def test_missing_contract_version_is_malformed():
+    bad = payload()
+    del bad["contract_version"]
+    assert mode_of(verdicts.check_payload(bad)) == "malformed-reply"
+    assert mode_of(verdicts.check_payload({"verdict": "pass", "surprise": 1})) == "malformed-reply"
+
+
+@pytest.mark.parametrize(
+    "gate, verdict, quarantined",
+    [("tool-execution", "block", False), ("proposal", "repair", False)],
+)
+def test_another_contract_version_with_another_shape_is_unknown_schema(gate, verdict, quarantined):
+    # A 1.0.0 reply may have fields this contract does not know. The version is decided first.
+    reply = {"contract_version": "1.0.0", "gate_context": gate, "outcome": {"nested": [1, 2]}, "extra": True}
+    assert verdicts.check_payload(reply).failure_mode == "unknown-schema-or-version"
+    result = verdicts.resolve_reply(reply, gate)
+    assert result["verdict"] == verdict
+    assert result["failure_mode"] == "unknown-schema-or-version"
+    assert result["claim_status"] == "unverified"
+    assert result["quarantined"] is quarantined
+    assert [v["code"] for v in result["violations"]] == [CAT + "unknown-schema-or-version"]
+
+
+def test_the_version_is_decided_before_the_digest_and_the_schema():
+    reply = payload(contract_version="2.0.0", bundle_digest="not a digest", surprise=1)
+    assert verdicts.check_payload(reply, expected_digest=DIGEST_A).failure_mode == "unknown-schema-or-version"
+
+
+def test_missing_precondition_verdicts_are_pinned():
+    # ksre:violation-category/R4
+    assert verdicts.MISSING_PRECONDITION_VERDICT == {"tool-execution": "block", "proposal": "repair"}
 
 
 @pytest.mark.parametrize("version", ["0.3.0", "0.3.7", "0.3.12"])

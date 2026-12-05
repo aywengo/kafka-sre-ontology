@@ -127,7 +127,8 @@ def _mapping_for(source: str, config: Mapping[str, Any], context: Mapping[str, A
 def _presence(cond: Mapping[str, Any], config: Mapping[str, Any], context: Mapping[str, Any], flags: list[str]) -> bool:
     source = cond["source"]
     if source == "flags":
-        found = cond["key"] in flags
+        key = cond["key"]
+        found = any(f == key or f.startswith(key + "=") for f in flags)
     elif "key_prefix" in cond:
         mapping = _mapping_for(source, config, context)
         found = any(isinstance(k, str) and k.startswith(cond["key_prefix"]) for k in mapping)
@@ -224,7 +225,7 @@ def evaluate_config(inputs: Any, gate_context: Any, rules: list[dict[str, Any]] 
     gate = verdicts.resolve_gate_context(gate_context)
     if rules is None:
         rules = list(_vocabulary.shipped_rules())
-    unreadable = verdicts.fail_closed(verdicts.MALFORMED_REPLY, gate)["verdict"]  # same as an unreadable input
+    unreadable = verdicts.MISSING_PRECONDITION_VERDICT[gate]
 
     findings: list[tuple[str, str, dict[str, Any]]] = []
     for rule in rules:

@@ -42,6 +42,11 @@ REDIRECT_TO_GITOPS = "deny_and_redirect_to_gitops"
 JUDGE_ANNOTATE = "annotate"
 JUDGE_ESCALATE = "escalate"
 
+# ksre:violation-category/R4: a check that cannot be evaluated is missing-precondition, block on
+# tool-execution and repair on proposal. It is its own rule and does not borrow a failure-mode row.
+MISSING_PRECONDITION_VERDICT = {"tool-execution": "block", "proposal": "repair"}
+
+_SEMVER = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 
@@ -214,7 +219,13 @@ def check_payload(payload: Any, *, expected_digest: str | None = None) -> Payloa
 
 
 def _check_payload(payload: Any, expected_digest: str | None) -> PayloadCheck:
-    # 1. JSON Schema.
+    # 1. Another contract version may have another shape, so the version is decided first.
+    if isinstance(payload, dict):
+        version = payload.get("contract_version")
+        if isinstance(version, str) and _SEMVER.fullmatch(version) and not _version_is_supported(version):
+            return _fail(UNKNOWN_SCHEMA, f"unsupported contract_version {version!r}")
+
+    # 2. JSON Schema.
     errors = sorted(
         (e for e in schemas.validator(schemas.VERDICT).iter_errors(payload)),
         key=lambda e: [str(p) for p in e.absolute_path],
@@ -222,16 +233,16 @@ def _check_payload(payload: Any, expected_digest: str | None) -> PayloadCheck:
     if errors:
         return _fail(MALFORMED_REPLY, *(e.message[:200] for e in errors[:10]))
     digest = payload.get("bundle_digest")
+    if not _SEMVER.fullmatch(payload["contract_version"]):
+        return _fail(MALFORMED_REPLY, "contract_version is not N.N.N")
     if digest is not None and not _DIGEST.fullmatch(digest):
         return _fail(MALFORMED_REPLY, "bundle_digest is not sha256:<64 lowercase hex>")
 
-    # 2. Version and digest.
-    if not _version_is_supported(payload["contract_version"]):
-        return _fail(UNKNOWN_SCHEMA, f"unsupported contract_version {payload['contract_version']!r}")
+    # 3. Digest.
     if expected_digest is not None and digest is not None and digest != expected_digest:
         return _fail(UNKNOWN_SCHEMA, "bundle_digest differs from the expected digest")
 
-    # 3. Violation codes and categories.
+    # 4. Violation codes and categories.
     codes = _known_codes()
     problems = []
     for i, violation in enumerate(payload["violations"]):
@@ -243,29 +254,29 @@ def _check_payload(payload: Any, expected_digest: str | None) -> PayloadCheck:
     if problems:
         return _fail(MALFORMED_REPLY, *problems)
 
-    # 4. Monotonicity.
+    # 5. Monotonicity.
     det, final = payload["deterministic_verdict"], payload["verdict"]
     judge = payload.get("judge") or {}
     if final != det and not (det == PASS and final == ESCALATE and judge.get("action") == JUDGE_ESCALATE):
         return _fail(MALFORMED_REPLY, f"verdict {final!r} does not follow from {det!r}: only pass to escalate by a judge is allowed")
 
-    # 5. Categories that are always block.
+    # 6. Categories that are always block.
     always_block = {CATEGORY_PREFIX + name for name in ALWAYS_BLOCK_CATEGORIES}
     if det != BLOCK and any(v["category"] in always_block for v in payload["violations"]):
         return _fail(MALFORMED_REPLY, "a forbidden-operation or secret-exposure violation requires block")
 
-    # 6. Violations against the deterministic verdict.
+    # 7. Violations against the deterministic verdict.
     if det != PASS and not payload["violations"]:
         return _fail(MALFORMED_REPLY, f"deterministic verdict {det!r} names no violation")
     if det == PASS and payload["violations"]:
         return _fail(MALFORMED_REPLY, "deterministic verdict 'pass' carries violations")
 
-    # 7. Claims.
+    # 8. Claims.
     problems = _check_claims(payload)
     if problems:
         return _fail(MALFORMED_REPLY, *problems)
 
-    # 8. Failure mode and quarantine.
+    # 9. Failure mode and quarantine.
     context = payload["gate_context"]
     quarantined = payload.get("quarantined", False)
     mode = payload.get("failure_mode")
