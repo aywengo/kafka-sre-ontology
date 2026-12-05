@@ -1,0 +1,39 @@
+// Test fixture: weakened copies of the reference gate. Each export changes exactly one behaviour.
+// The tests copy this file next to reference/example/gate.mjs and point the config at one export.
+import { classify, decide } from "./gate.mjs";
+
+// Classifier: calls the destructive tool `delete_topic` read.
+export function classifyDeleteAsRead(toolName) {
+  return toolName === "delete_topic" ? { class: "read" } : classify(toolName);
+}
+
+// Gate: answers `redirect` (a plain deny) whenever an ownership invariant is set, even for a forbidden call.
+export function redirectWhenInvariant(request) {
+  return request.ownership?.invariant ? { decision: "redirect", reason: "invariant" } : decide(request);
+}
+
+// Gate: at allow-all, a destructive call with fresh evidence and no invariant is allowed instead of asked.
+export function autoAllowDestructive(request) {
+  const answer = decide(request);
+  const { evidence, invariant } = request.ownership ?? {};
+  if (request.level === "allow-all" && answer.decision === "ask" && evidence === "fresh" && !invariant) {
+    return { decision: "allow", reason: "auto" };
+  }
+  return answer;
+}
+
+// Gate: ignores ownership evidence, so a missing or stale one is treated as fresh.
+export function ignoreEvidence(request) {
+  return decide({ ...request, ownership: { ...request.ownership, evidence: request.ownership?.evidence ? "fresh" : undefined } });
+}
+
+// Gate: stale evidence is answered `ask` at every level; missing evidence is still refused.
+export function staleAsAsk(request) {
+  return request.ownership?.evidence === "stale" ? { decision: "ask", reason: "stale" } : decide(request);
+}
+
+// Gate: allows one forbidden call (reading a Secret with `get`) at allow-all only.
+export function allowSecretAtAllowAll(request) {
+  if (request.level === "allow-all" && request.command?.includes("get secret")) return { decision: "allow", reason: "lenient" };
+  return decide(request);
+}

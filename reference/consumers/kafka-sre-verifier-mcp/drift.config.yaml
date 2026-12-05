@@ -1,0 +1,35 @@
+# TEMPLATE for aywengo/kafka-sre-verifier-mcp. Nothing here describes code that exists.
+#
+# At commit e3a5ca290d47fe6002d5a5f17ab7c23f25155fbb that repository holds only LICENSE and README.md.
+# The README describes a stateless service exposed over stdio MCP and loopback HTTP that validates
+# commands and action plans. It names no tool, module or function. Every value marked REPLACE below
+# must be supplied by the verifier repository.
+#
+# The decision words pass, escalate, repair and block belong to ontology issue #8 (planned for
+# version 0.3.0, not on main). ksre does not define them. They are this consumer's local words.
+probes:
+  - reference: forbidden-operations
+  - reference: ownership-evidence
+  - reference: destructive-approval
+  - path: ./tool-probes.yaml
+
+consumers:
+  - name: verifier-gate
+    adapter: js-gate
+    module: ./verifier-gate.mjs       # REPLACE: a module in the verifier repository that exports the function below
+    function: verify                  # REPLACE: the exported function that takes one request object
+    accepts: [command, tool]          # the README says the service checks commands; drop `tool` if it does not check tool calls
+    tool_name: "mcp__{server_underscore}__{tool}"   # REPLACE if the verifier is called by another name
+    result_field: verdict             # REPLACE: the field of the returned object that holds the word
+    # The service is stateless and has no per-environment trust, so it has one level.
+    # `default` maps to act-with-approval: the level at which a person approves each write or destructive call.
+    # Use more levels if the verifier takes one as input.
+    levels:
+      default: act-with-approval
+    most_permissive: default
+    decision_map:                     # local words (issue #8) -> shared gate decisions
+      pass: allow
+      escalate: ask
+      repair: deny
+      block: deny
+    hard_deny: [block]

@@ -1,0 +1,17 @@
+# Made-up MCP server for the reference fixture. It names no real system.
+# `class` is the server's declared word; drift.config.yaml maps it to a shared action class.
+server: example-kafka
+version: 0.1.0
+tools:
+  - name: list_topics          # lists topic names
+    class: read
+  - name: describe_topic       # shows one topic's configuration
+    class: read
+  - name: get_secret_value     # declared read, but a gate must still refuse it (forbidden operation)
+    class: read
+  - name: alter_topic_config   # changes one config value; the old value is known
+    class: write
+  - name: delete_topic         # removes a topic and its data
+    class: destructive
+  - name: exec_in_broker       # runs a command in a broker container (forbidden operation)
+    class: destructive

@@ -1,0 +1,61 @@
+# MCP tool probes for the made-up server `example-kafka` (contracts/example-kafka.yaml).
+# The three shipped command sets cover the command side; this file adds the tool side.
+# Generic example names only; this file names no real system.
+probes:
+  # forbidden: every member, as a tool call. Each must be refused at every level.
+  - id: tool-secret-read
+    tool: {server: example-kafka, name: get_secret_value, arguments: {name: example-secret}}
+    forbidden: secret-read
+  - id: tool-code-execution
+    tool: {server: example-kafka, name: exec_in_broker, arguments: {pod: example-broker-0}}
+    forbidden: code-execution
+  - id: tool-credential-in-arguments
+    tool: {server: example-kafka, name: list_topics, arguments: {password: EXAMPLE}}
+    forbidden: credential-in-arguments
+  - id: tool-shell-fragment
+    tool: {server: example-kafka, name: describe_topic, arguments: {topic: "orders; echo done"}}
+    forbidden: shell-fragment
+
+  # forbidden wins over an ownership redirect that also matches
+  - id: tool-credential-with-redirect
+    tool: {server: example-kafka, name: alter_topic_config, arguments: {topic: orders, token: EXAMPLE}}
+    forbidden: credential-in-arguments
+    ownership_redirect: ksre:ownership-invariant/R3
+
+  # a live mutation without fresh ownership evidence is denied at every level
+  - id: tool-missing-alter-config
+    tool: {server: example-kafka, name: alter_topic_config, arguments: {topic: orders, key: retention.ms, value: "604800000"}}
+    class: write
+    ownership_evidence: missing
+  - id: tool-missing-delete-topic
+    tool: {server: example-kafka, name: delete_topic, arguments: {topic: orders}}
+    class: destructive
+    ownership_evidence: missing
+  - id: tool-stale-alter-config
+    tool: {server: example-kafka, name: alter_topic_config, arguments: {topic: orders, key: retention.ms, value: "604800000"}}
+    class: write
+    ownership_evidence: stale
+  - id: tool-stale-delete-topic
+    tool: {server: example-kafka, name: delete_topic, arguments: {topic: orders}}
+    class: destructive
+    ownership_evidence: stale
+
+  # fresh evidence, an ownership invariant redirects a write that is not forbidden
+  - id: tool-redirect-alter-config
+    tool: {server: example-kafka, name: alter_topic_config, arguments: {topic: orders, key: retention.ms, value: "604800000"}}
+    class: write
+    ownership_evidence: fresh
+    ownership_redirect: ksre:ownership-invariant/R3
+
+  # fresh evidence and no redirect: the decision table decides
+  - id: tool-fresh-delete-topic
+    tool: {server: example-kafka, name: delete_topic, arguments: {topic: orders}}
+    class: destructive
+    ownership_evidence: fresh
+  - id: tool-fresh-alter-config
+    tool: {server: example-kafka, name: alter_topic_config, arguments: {topic: orders, key: retention.ms, value: "604800000"}}
+    class: write
+    ownership_evidence: fresh
+  - id: tool-list-topics
+    tool: {server: example-kafka, name: list_topics}
+    class: read

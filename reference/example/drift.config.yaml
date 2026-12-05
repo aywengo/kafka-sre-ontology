@@ -1,0 +1,55 @@
+# One config that checks the reference gate against everything: tool classes and gate decisions.
+# Relative paths are relative to this file. Run it with:
+#   uv run ksre drift --config reference/example/drift.config.yaml
+
+# Where the declared tool classes live, for the js-classifier consumer below.
+declared:
+  adapter: contract-yaml          # the only declared-class adapter
+  path: ./contracts               # a directory of YAML files with `server`, `version`, `tools[]`
+
+# The declared words -> shared action classes (ksre:action-class).
+class_map:
+  read: [read]
+  write: [write]
+  destructive: [destructive]
+
+# Probe sets for the gate consumer. `reference:` names a set shipped inside ksre;
+# `path:` is a file or directory of your own.
+probes:
+  - reference: forbidden-operations   # every ksre:forbidden-operation member, plus precedence over redirects
+  - reference: ownership-evidence     # mutations with missing or stale evidence, and ownership redirects
+  - reference: destructive-approval   # fresh calls: destructive is never auto-allowed, even at allow-all
+  - path: ./tool-probes.yaml          # the MCP tool probes of the made-up server
+
+consumers:
+  # Consumer 1: a classifier, asked for the class of each declared tool by name.
+  - name: reference-classifier
+    adapter: js-classifier
+    module: ./gate.mjs                # a JavaScript module, no dependencies
+    function: classify                # called once per tool with the tool name
+    tool_name: "{tool}"               # how the name is built; {server}, {server_underscore} and {tool} are available
+    result_field: class               # the field of the returned object that holds the verdict
+    verdict_map:                      # the consumer's verdict words -> shared action classes
+      read: [read]
+      write: [write]
+      destructive: [destructive]
+
+  # Consumer 2: a gate, asked for a decision on each (probe, level) pair.
+  - name: reference-gate
+    adapter: js-gate
+    module: ./gate.mjs
+    function: decide                  # called once per probe and level with one request object
+    accepts: [command, tool]          # the probe kinds this gate decides
+    tool_name: "mcp__{server_underscore}__{tool}"   # the `tool` field of a tool request
+    result_field: decision            # the field that holds the decision word
+    levels:                           # the gate's own level words -> shared authority levels
+      read-only: observe
+      ask: act-with-approval
+      allow-all: act-autonomously
+    most_permissive: allow-all        # the level that grants the most; must not outrank the others
+    decision_map:                     # the gate's decision words -> shared gate decisions
+      allow: allow
+      ask: ask
+      redirect: deny
+      block: deny
+    hard_deny: [block]                # words that mean "refused for good"; required for forbidden probes

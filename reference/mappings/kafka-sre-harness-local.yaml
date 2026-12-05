@@ -1,0 +1,166 @@
+# Mapping for aywengo/kafka-sre-harness-local, checked against the source at the commit below.
+# Rows marked `checked: source` were read in src/policy.mjs, src/environments.mjs and src/gate-hook.mjs.
+repo: kafka-sre-harness-local
+commit: "862e8194f2b671bb38d4a14ed0526db247a5e1c3"
+definitions: 0.1.0
+rows:
+  # action-class: the policy has two kinds for commands and tools, `read` and `confirm`.
+  - term: action-class
+    member: read
+    local: "policy kind `read` (`allow: true`)"
+    relation: broader
+    enforced: code
+    where: "src/policy.mjs, classifyKube, classifyHelm, classifyKafka, classifyTool, classifyArgv"
+    checked: source
+    note: >-
+      Also returned for a command whose binary is not kubectl, oc, helm or a listed Kafka admin
+      tool ("Not a cluster or Kafka admin command") and for a tool name that is not an MCP tool.
+  - term: action-class
+    member: [write, destructive]
+    local: "policy kind `confirm`"
+    relation: broader
+    enforced: code
+    where: "src/policy.mjs, confirm, classifyKube, classifyHelm, classifyKafka, classifyTool"
+    checked: source
+    note: >-
+      One kind covers write and destructive together. The policy does not tell a pause from a delete.
+  - term: action-class
+    rule: R2
+    local: "a kubectl verb, helm subcommand, Kafka admin call or MCP tool that is not on the read list is `confirm`"
+    relation: narrower
+    enforced: code
+    where: "src/policy.mjs, classifyKube, classifyHelm, classifyKafka, classifyTool, classifyArgv"
+    checked: source
+    note: >-
+      Holds for kubectl, oc, helm, the listed Kafka admin tools and MCP tools. A command for any other
+      binary is `read`, not destructive.
+
+  # forbidden-operation: the policy kind `block`, never unlocked.
+  - term: forbidden-operation
+    member: secret-read
+    local: "`block`: \"Refusing to read or write Secrets.\" and \"Refusing to read or write <resource>.\""
+    relation: narrower
+    enforced: code
+    where: "src/policy.mjs, classifyKube, resourceIsSecret, tokenIsSecretPath"
+    checked: source
+    note: Applies to kubectl and oc only. helm, Kafka admin commands and MCP tool arguments are not checked for Secrets.
+  - term: forbidden-operation
+    member: credential-in-arguments
+    local: "`block`: \"The command carries a token or password on the command line.\""
+    relation: narrower
+    enforced: code
+    where: "src/policy.mjs, classifyKube"
+    checked: source
+    note: >-
+      Matches `--token` and `--password` in kubectl and oc commands only. A password inside a helm
+      `--set` value or a Kafka config value, and any MCP tool argument, are not checked.
+  - term: forbidden-operation
+    member: code-execution
+    local: "`block` for kubectl verbs exec, debug, attach and cp (`HARD_BLOCK_VERBS`)"
+    relation: narrower
+    enforced: code
+    where: "src/policy.mjs, classifyKube, HARD_BLOCK_VERBS"
+    checked: source
+    note: Applies to kubectl and oc only. The policy also blocks `kubectl config`, which the ontology does not name.
+  - term: forbidden-operation
+    member: shell-fragment
+    local: "`block`: \"Refusing shell chaining, substitution, or redirection. Run one command.\""
+    relation: narrower
+    enforced: code
+    where: "src/policy.mjs, classifyShell, META"
+    checked: source
+    note: >-
+      Covers the whole command string, quoted text included. MCP tool arguments are not checked, and the
+      ontology member also covers "an argument that carries" a fragment.
+  - term: forbidden-operation
+    rule: R1
+    local: "`block` is returned unchanged at every trust level and is refused by the hook and the Pi extension"
+    relation: exact
+    enforced: code
+    where: "src/environments.mjs, applyEnvironmentTrust; src/gate-hook.mjs, gateToolCall"
+    checked: source
+
+  # authority-level: the trust of an environment in config/clusters.json.
+  - term: authority-level
+    member: observe
+    local: "environment trust `read-only`"
+    relation: exact
+    enforced: code
+    where: "src/environments.mjs, canonicalTrust, applyEnvironmentTrust"
+    checked: source
+    note: >-
+      Refuses every `confirm` call. A command for an unrecognised binary is still allowed (see action-class
+      `read`).
+  - term: authority-level
+    member: propose
+    local: null
+    relation: none
+    checked: source
+    note: The trust words are read-only, ask and allow-all. There is no level for creating a proposal.
+  - term: authority-level
+    member: act-with-approval
+    local: "environment trust `ask`"
+    relation: exact
+    enforced: code
+    where: "src/environments.mjs, applyEnvironmentTrust; src/gate-hook.mjs, gateToolCall"
+    checked: source
+    note: A `confirm` call is put to the operator, one call at a time.
+  - term: authority-level
+    member: act-autonomously
+    local: "environment trust `allow-all`"
+    relation: broader
+    enforced: code
+    where: "src/environments.mjs, applyEnvironmentTrust"
+    checked: source
+    note: >-
+      Every `confirm` call becomes allow, destructive calls included. The ontology limits this level to
+      write-class calls.
+  - term: authority-level
+    rule: R1
+    local: "a call that matches no environment uses the strictest trust in the file"
+    relation: narrower
+    enforced: code
+    where: "src/environments.mjs, strictestTrust, applyEnvironmentTrust"
+    checked: source
+    note: Only environments are compared. The caller's own level and a job's level are not inputs.
+  - term: authority-level
+    rule: R2
+    local: null
+    relation: none
+    checked: source
+    note: >-
+      Under trust `allow-all`, applyEnvironmentTrust turns every non-block result into allow. The source
+      has no per-call approval for a destructive call at that trust.
+
+  # gate-decision: the answer of the hook, and of the Pi extension.
+  - term: gate-decision
+    member: allow
+    local: "hook action `allow` (`decision.allow`)"
+    relation: exact
+    enforced: code
+    where: "src/gate-hook.mjs, gateToolCall"
+    checked: source
+  - term: gate-decision
+    member: ask
+    local: "hook action `ask` (trust `ask`)"
+    relation: exact
+    enforced: code
+    where: "src/gate-hook.mjs, gateToolCall"
+    checked: source
+  - term: gate-decision
+    member: deny
+    local: "hook action `deny` (kind `block` or `deny`, or trust other than `ask`)"
+    relation: exact
+    enforced: code
+    where: "src/gate-hook.mjs, gateToolCall"
+    checked: source
+  - term: gate-decision
+    rule: R2
+    local: "an environment config that cannot be read or parsed, or a command that is not a string, is `deny`"
+    relation: narrower
+    enforced: code
+    where: "src/gate-hook.mjs, gateToolCall, loadEnvironments"
+    checked: source
+    note: >-
+      A config file that does not exist is not an error: the call is then checked with no environment,
+      and a `confirm` call asks only when KAFKA_SRE_ALLOW_WRITES is 1, otherwise it is denied.

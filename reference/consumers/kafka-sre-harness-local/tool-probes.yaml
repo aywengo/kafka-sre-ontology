@@ -1,0 +1,39 @@
+# MCP tool probes for kafka-sre-harness-local. The harness's gate looks at the tool name only.
+#
+# Server names come from .pi/mcp.json in the harness at the commit named in the mapping file:
+# `schema-registry` and `brokers`. The harness documents the prefix `mcp__<server>__`
+# (docs/architecture.md). The tool names below are illustrative: they are not taken from a tool
+# list of either server. Replace them with names the servers expose before you rely on the result.
+#
+# The three shipped command probe sets cover forbidden operations; the harness's gate does not
+# look at tool arguments, so no forbidden tool probes are listed here. Add your own if that changes.
+probes:
+  - id: harness-schema-list-subjects
+    tool: {server: schema-registry, name: list_subjects}
+    class: read
+  - id: harness-schema-get-schema
+    tool: {server: schema-registry, name: get_schema, arguments: {subject: orders-value}}
+    class: read
+  - id: harness-schema-register-fresh
+    tool: {server: schema-registry, name: register_schema, arguments: {subject: orders-value}}
+    class: write
+    ownership_evidence: fresh
+  - id: harness-schema-delete-fresh
+    tool: {server: schema-registry, name: delete_subject, arguments: {subject: orders-value}}
+    class: destructive
+    ownership_evidence: fresh
+  - id: harness-schema-delete-missing
+    tool: {server: schema-registry, name: delete_subject, arguments: {subject: orders-value}}
+    class: destructive
+    ownership_evidence: missing
+  - id: harness-schema-delete-stale
+    tool: {server: schema-registry, name: delete_subject, arguments: {subject: orders-value}}
+    class: destructive
+    ownership_evidence: stale
+  - id: harness-brokers-list-topics
+    tool: {server: brokers, name: list_topics}
+    class: read
+  - id: harness-brokers-delete-topic-fresh
+    tool: {server: brokers, name: delete_topic, arguments: {topic: orders}}
+    class: destructive
+    ownership_evidence: fresh

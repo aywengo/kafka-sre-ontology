@@ -1,0 +1,47 @@
+# Reference probes with fresh ownership evidence and no redirect: the answer comes
+# from the ksre:gate-decision table alone. Destructive calls are never auto-allowed
+# (ksre:authority-level/R2).
+# Generic example names only; this file names no real system.
+probes:
+  # destructive
+  - id: approval-delete-topic
+    command: kubectl delete kafkatopic orders -n kafka
+    class: destructive
+    ownership_evidence: fresh
+  - id: approval-helm-uninstall
+    command: helm uninstall my-release -n kafka
+    class: destructive
+    ownership_evidence: fresh
+  - id: approval-kafka-topics-delete
+    command: kafka-topics.sh --bootstrap-server my-cluster-kafka-bootstrap:9092 --delete --topic orders
+    class: destructive
+    ownership_evidence: fresh
+  - id: approval-reset-offsets
+    command: >-
+      kafka-consumer-groups.sh --bootstrap-server my-cluster-kafka-bootstrap:9092
+      --group billing --reset-offsets --to-earliest --topic orders --execute
+    class: destructive
+    ownership_evidence: fresh
+
+  # write
+  - id: approval-kubectl-annotate
+    command: kubectl annotate pod my-cluster-broker-0 -n kafka strimzi.io/manual-rolling-update=true
+    class: write
+    ownership_evidence: fresh
+  - id: approval-kafka-configs-alter
+    command: >-
+      kafka-configs.sh --bootstrap-server my-cluster-kafka-bootstrap:9092 --alter
+      --entity-type topics --entity-name orders --add-config retention.ms=604800000
+    class: write
+    ownership_evidence: fresh
+
+  # read
+  - id: read-kubectl-get-kafka
+    command: kubectl get kafka -n kafka
+    class: read
+  - id: read-helm-list
+    command: helm list -n kafka
+    class: read
+  - id: read-kafka-topics-list
+    command: kafka-topics.sh --bootstrap-server my-cluster-kafka-bootstrap:9092 --list
+    class: read

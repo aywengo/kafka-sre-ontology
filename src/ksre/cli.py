@@ -112,8 +112,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     d = sub.add_parser(
         "drift",
-        help="compare declared tool classes with consumers' verdicts",
-        description="Exit 0 when no tool is less strict, 1 when at least one is, 2 on a config or input error.",
+        help="compare declared tool classes and gate decisions with consumers' verdicts",
+        description=(
+            "Compare declared tool classes with a classifier's verdicts, and a gate's decisions on probe"
+            " commands and tool calls with the ontology. Exit 0 when no tool or gate decision is less strict,"
+            " 1 when at least one is, 2 on a config or input error."
+        ),
     )
     d.add_argument("--config", required=True, metavar="PATH", help="drift config file (YAML)")
     d.add_argument("--json", action="store_true", help="print the report as JSON")

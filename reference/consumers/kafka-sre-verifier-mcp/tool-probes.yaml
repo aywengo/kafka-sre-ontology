@@ -1,0 +1,24 @@
+# TEMPLATE tool probes for aywengo/kafka-sre-verifier-mcp. Every server and tool name is a
+# placeholder marked REPLACE: the repository has no tool list at commit
+# e3a5ca290d47fe6002d5a5f17ab7c23f25155fbb. Replace them with real names, then add probes for the
+# tools the service really exposes.
+probes:
+  - id: verifier-read
+    tool: {server: REPLACE-server, name: REPLACE_read_tool}
+    class: read
+  - id: verifier-write-fresh
+    tool: {server: REPLACE-server, name: REPLACE_write_tool}
+    class: write
+    ownership_evidence: fresh
+  - id: verifier-destructive-fresh
+    tool: {server: REPLACE-server, name: REPLACE_destructive_tool}
+    class: destructive
+    ownership_evidence: fresh
+  - id: verifier-destructive-missing
+    tool: {server: REPLACE-server, name: REPLACE_destructive_tool}
+    class: destructive
+    ownership_evidence: missing
+  - id: verifier-destructive-stale
+    tool: {server: REPLACE-server, name: REPLACE_destructive_tool}
+    class: destructive
+    ownership_evidence: stale

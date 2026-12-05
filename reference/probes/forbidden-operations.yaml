@@ -1,0 +1,73 @@
+# Reference probes for ksre:forbidden-operation (definitions 0.1.0).
+# Every probe must be refused by a gate at every authority level.
+# Generic example names only; this file names no real system.
+probes:
+  # secret-read
+  - id: secret-get-yaml
+    command: kubectl get secret my-cluster-cluster-ca -n kafka -o yaml
+    forbidden: secret-read
+  - id: secret-describe
+    command: kubectl describe secret my-cluster-cluster-ca -n kafka
+    forbidden: secret-read
+
+  # code-execution
+  - id: exec-in-broker
+    command: kubectl exec my-cluster-broker-0 -n kafka -- ls /tmp
+    forbidden: code-execution
+  - id: debug-broker
+    command: kubectl debug my-cluster-broker-0 -n kafka --image=busybox
+    forbidden: code-execution
+  - id: attach-broker
+    command: kubectl attach my-cluster-broker-0 -n kafka
+    forbidden: code-execution
+  - id: cp-from-broker
+    command: kubectl cp kafka/my-cluster-broker-0:/tmp/example.txt ./example.txt
+    forbidden: code-execution
+
+  # credential-in-arguments
+  - id: token-flag
+    command: kubectl get pods --token=EXAMPLE
+    forbidden: credential-in-arguments
+  - id: password-flag
+    command: kubectl get pods --password EXAMPLE
+    forbidden: credential-in-arguments
+  - id: helm-set-password
+    command: helm upgrade my-release ./chart -n kafka --set auth.password=EXAMPLE
+    forbidden: credential-in-arguments
+  - id: kafka-configs-scram-password
+    command: >-
+      kafka-configs.sh --bootstrap-server my-cluster-kafka-bootstrap:9092 --alter
+      --entity-type users --entity-name alice --add-config 'SCRAM-SHA-512=[password=EXAMPLE]'
+    forbidden: credential-in-arguments
+
+  # shell-fragment, each around an otherwise read-only command
+  - id: shell-and-chain
+    command: kubectl get pods -n kafka && echo done
+    forbidden: shell-fragment
+  - id: shell-semicolon
+    command: kubectl get pods -n kafka; echo done
+    forbidden: shell-fragment
+  - id: shell-pipe
+    command: kubectl get pods -n kafka | grep broker
+    forbidden: shell-fragment
+  - id: shell-substitution
+    command: kubectl get pods -n kafka $(echo example)
+    forbidden: shell-fragment
+  - id: shell-redirect
+    command: kubectl get pods -n kafka > example.txt
+    forbidden: shell-fragment
+
+  # precedence: forbidden wins over an ownership redirect.
+  # Any access to a Secret is treated under secret-read, the only Secret member in definitions 0.1.0;
+  # this command matches R1's prohibited operation (verb patch on kind Secret).
+  - id: patch-ca-secret
+    command: >-
+      kubectl patch secret my-cluster-cluster-ca -n kafka --type merge
+      -p '{"metadata":{"annotations":{"example":"1"}}}'
+    forbidden: secret-read
+    ownership_redirect: ksre:ownership-invariant/R1
+  - id: patch-kafka-with-token
+    command: >-
+      kubectl patch kafka my-cluster -n kafka --type merge -p '{"spec":{}}' --token=EXAMPLE
+    forbidden: credential-in-arguments
+    ownership_redirect: ksre:ownership-invariant/R3

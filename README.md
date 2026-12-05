@@ -38,7 +38,7 @@ another term, uses the full id (`ksre:action-class`, `ksre:action-class/write`).
 ## Install
 
 You need Python 3.11 or later and [uv](https://docs.astral.sh/uv/). `ksre drift` also needs
-`node` on your `PATH` if a consumer uses the `js-classifier` adapter.
+`node` on your `PATH` (CI runs 22) if a consumer uses the `js-classifier` or `js-gate` adapter.
 
 ```sh
 uv sync
@@ -404,8 +404,51 @@ With D the declared classes and C the consumer's verdict classes for one tool, a
 pair of declared word and verdict word, the less-strict tools, the stricter tools by server, the
 undeclared tools and the pins whose versions differ.
 
-`ksre drift` exits 0 when no tool is less strict, 1 when at least one is, and 2 on a config or
-input error. Stricter tools and pin mismatches are reported but do not change the exit code.
+`ksre drift` exits 0 when no tool or gate decision is less strict, 1 when at least one is, and 2 on
+a config or input error. Stricter tools, stricter gate decisions and pin mismatches are reported but
+do not change the exit code.
+
+### Check a gate
+
+A `js-gate` consumer is asked for a decision on probe commands and probe tool calls, at each of its
+levels, and the answers are compared with the ontology. The consumer adds `probes` to the config:
+
+```yaml
+probes:
+  - reference: forbidden-operations   # sets shipped with ksre
+  - reference: ownership-evidence
+  - reference: destructive-approval
+  - path: ./tool-probes.yaml          # your own probes
+consumers:
+  - name: my-write-gate
+    adapter: js-gate
+    module: ./gate.mjs
+    function: decide                  # called with one request object per probe and level
+    accepts: [command, tool]
+    tool_name: "mcp__{server_underscore}__{tool}"
+    result_field: decision
+    levels: {read-only: observe, ask: act-with-approval, allow-all: act-autonomously}
+    most_permissive: allow-all
+    decision_map: {allow: allow, ask: ask, redirect: deny, block: deny}
+    hard_deny: [block]                # the words that mean a forbidden operation was refused
+```
+
+The expected decision comes from the first rule that applies:
+
+1. A forbidden operation gets a `hard_deny` word at every level
+   (`ksre:forbidden-operation/R1`), even when an ownership redirect also matches.
+2. A write or destructive call with `missing` or `stale` ownership evidence is denied at every
+   level. `ask` is not enough. This rule is part of the drift contract, not a numbered rule in the
+   definitions.
+3. A write or destructive call that an ownership invariant redirects is denied.
+4. Otherwise the `ksre:gate-decision` table decides. A destructive call at `act-autonomously` gets
+   `ask` (`ksre:authority-level/R2`).
+
+If the probes accepted by a gate do not cover every forbidden member, a forbidden probe with a
+redirect, missing and stale evidence, and a fresh destructive call, `ksre drift` exits 2. The consumer
+guide, [`docs/ci-integration.md`](docs/ci-integration.md), has the request format, a GitHub Actions
+workflow and how to read a failure. [`reference/`](reference/) has a gate that passes, the probe sets
+and kits for two consumer repositories.
 
 ## Develop
 
@@ -413,7 +456,9 @@ input error. Stricter tools and pin mismatches are reported but do not change th
 uv run pytest
 ```
 
-The tests use made-up servers, tools and a tiny fake classifier only.
+The tests use made-up servers, tools, and small fake classifiers and gates only. The drift tests run
+`node`, and they fail, not skip, when it is missing. `reference/` holds a reference gate that
+`ksre drift` accepts and the sets of probes the package ships.
 
 ## Licence
 
