@@ -40,27 +40,38 @@ def _observed(result: Mapping[str, Any]) -> dict[str, Any]:
         observed["claim_status"] = result["claim_status"]
     if "failure_mode" in result:
         observed["failure_mode"] = result["failure_mode"]
+    targets = [v["redirect_target"] for v in result["violations"] if "redirect_target" in v]
+    if targets:
+        observed["redirect_target"] = targets[0]
     return observed
 
 
-def run_case(case: Mapping[str, Any]) -> dict[str, Any]:
-    """Run one case and return what the helpers produce for it."""
+def _operation(given: Mapping[str, Any], gate: Any) -> dict[str, Any]:
+    return verdicts.operation_verdict(
+        forbidden_operations=given.get("forbidden_operations"),
+        on_violation=given.get("on_violation"),
+        redirect_target=given.get("redirect_target"),
+        gate_context=gate,
+    )
+
+
+def run_case(case: Mapping[str, Any], rules: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Run one case and return what the helpers produce for it.
+
+    Config cases use rules when given, and the shipped rules otherwise."""
     kind, gate, given = case["kind"], case["gate_context"], case["input"]
     if kind == "config":
-        return _observed(config_invariants.evaluate_config(given, gate))
+        return _observed(config_invariants.evaluate_config(given, gate, rules))
     if kind == "verifier-reply":
         if "failure" in given:
-            return _observed(verdicts.fail_closed(given["failure"], gate))
-        return _observed(verdicts.resolve_reply(given["reply"], gate, expected_digest=given.get("expected_digest")))
+            resolved = verdicts.fail_closed(given["failure"], gate)
+        else:
+            resolved = verdicts.resolve_reply(given["reply"], gate, expected_digest=given.get("expected_digest"))
+        if "operation" in given:
+            resolved = verdicts.combine_results(_operation(given["operation"], gate), resolved)
+        return _observed(resolved)
     if kind == "operation":
-        return _observed(
-            verdicts.operation_verdict(
-                forbidden_operations=given.get("forbidden_operations"),
-                on_violation=given.get("on_violation"),
-                redirect_target=given.get("redirect_target"),
-                gate_context=gate,
-            )
-        )
+        return _observed(_operation(given, gate))
     if kind == "judge":
         try:
             final = verdicts.apply_judge(given["deterministic_verdict"], given["judge_action"])
@@ -70,10 +81,10 @@ def run_case(case: Mapping[str, Any]) -> dict[str, Any]:
     raise ValueError(f"unknown case kind {kind!r}")
 
 
-def check_case(case: Mapping[str, Any]) -> list[str]:
+def check_case(case: Mapping[str, Any], rules: list[dict[str, Any]] | None = None) -> list[str]:
     """The differences between what a case expects and what the helpers produce. Empty when they agree."""
     expect = case["expect"]
-    observed = run_case(case)
+    observed = run_case(case, rules)
     differences: list[str] = []
     if expect.get("rejected") is True:
         if observed.get("rejected") is not True:

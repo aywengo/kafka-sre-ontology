@@ -167,3 +167,42 @@ def test_cli_check_prints_ok(capsys):
 def test_check_and_write_cannot_be_combined():
     with pytest.raises(SystemExit):
         cli.main(["bundle", "--check", "--write"])
+
+
+# --- a manifest that is not well formed ------------------------------------------------------------------------------
+
+
+def _tamper(root: Path, change) -> None:
+    path = root / "contract-manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    change(manifest)
+    path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+
+def test_check_rejects_a_manifest_that_lists_a_path_twice(copy_of_bundle):
+    _tamper(copy_of_bundle, lambda m: m["files"].append(dict(m["files"][0])))
+    problems = bundle.check(copy_of_bundle)
+    assert len(problems) == 1
+    assert "cannot read the manifest" in problems[0]
+    assert "is listed twice" in problems[0]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    ["definitions/verification.yaml", 5, None, ["path", "sha256"], {"path": "x"}, {"sha256": "x"}, {"path": 1, "sha256": "x"}, {"path": "x", "sha256": 1}],
+)
+def test_check_rejects_a_files_entry_that_is_not_an_object_with_two_strings(copy_of_bundle, entry):
+    _tamper(copy_of_bundle, lambda m: m["files"].append(entry))
+    problems = bundle.check(copy_of_bundle)
+    assert len(problems) == 1
+    assert "a files entry is not an object with a path and a sha256 string" in problems[0]
+
+
+def test_check_rejects_a_files_list_that_is_not_a_list(copy_of_bundle):
+    _tamper(copy_of_bundle, lambda m: m.update(files={"a": "b"}))
+    assert "files is not a list" in bundle.check(copy_of_bundle)[0]
+
+
+def test_the_cli_check_exits_2_for_a_manifest_that_lists_a_path_twice(copy_of_bundle, capsys):
+    _tamper(copy_of_bundle, lambda m: m["files"].append(dict(m["files"][0])))
+    assert cli.main(["bundle", "--check", "--root", str(copy_of_bundle)]) == 2

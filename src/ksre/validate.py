@@ -69,11 +69,11 @@ def yaml_files(directory: Path) -> list[Path]:
     return sorted(p for p in directory.iterdir() if p.is_file() and p.suffix in (".yaml", ".yml"))
 
 
-def load_yaml(path: Path, problems: list[Problem], unique_keys: bool = False) -> Any:
-    """Parse one YAML file. Returns None, with a problem recorded, when that fails."""
+def load_yaml(path: Path, problems: list[Problem]) -> Any:
+    """Parse one YAML file. Returns None, with a problem recorded, when that fails or a mapping key repeats."""
     try:
         with open(path, encoding="utf-8") as handle:
-            data = yaml.load(handle, Loader=UniqueKeyLoader) if unique_keys else yaml.safe_load(handle)
+            data = yaml.load(handle, Loader=UniqueKeyLoader)
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         problems.append(Problem(str(path), "", f"cannot read YAML: {one_line(str(exc))}"))
         return None
@@ -825,8 +825,17 @@ def check_causal(
     return problems
 
 
-def check_conformance_path(conformance: Path, result: Result, terms: dict[str, Term], rule_ids: set[str]) -> list[Problem]:
-    """Schema-check and reference-check the parity files at a path (a file or a directory)."""
+def check_conformance_path(
+    conformance: Path,
+    result: Result,
+    terms: dict[str, Term],
+    rule_ids: set[str],
+    rules: list[dict[str, Any]] | None = None,
+) -> list[Problem]:
+    """Schema-check and reference-check the parity files at a path (a file or a directory).
+
+    Config cases run with rules when given (the rules validated through the operational input),
+    and with the shipped rules otherwise."""
     problems: list[Problem] = []
     if conformance.is_dir():
         paths = yaml_files(conformance)
@@ -851,7 +860,7 @@ def check_conformance_path(conformance: Path, result: Result, terms: dict[str, T
     if not (categories and known_verdicts and known_modes and known_statuses):
         problems.append(Problem(str(conformance), "", "cannot check parity cases against the verification terms: verification terms not found"))
     for path in paths:
-        data = load_yaml(path, problems, unique_keys=True)
+        data = load_yaml(path, problems)
         if data is None:
             continue
         found = schema_problems(path, data, schemas.PARITY)
@@ -864,7 +873,7 @@ def check_conformance_path(conformance: Path, result: Result, terms: dict[str, T
         )
         for ci, case in enumerate(data["parity_cases"]):
             try:
-                differences = parity.check_case(case)
+                differences = parity.check_case(case, rules)
             except Exception as exc:  # noqa: BLE001 - a case the runner cannot run is a problem, not a crash
                 differences = [f"cannot be run: {type(exc).__name__}"]
             for difference in differences:
@@ -926,6 +935,7 @@ def run(
     seen_invariant_ids: set[str] = set()
     seen_causal_nodes: set[str] = set()
     seen_rule_ids: set[str] = set()
+    supplied_rules: list[dict[str, Any]] = []
 
     if operational is not None:
         if operational.is_dir():
@@ -1027,6 +1037,7 @@ def run(
                 )
                 problems.extend(causal_probs)
             elif doc_type == "config_invariants":
+                supplied_rules.extend(data["config_invariants"])
                 problems.extend(
                     check_config_invariants(path, data, known_categories, known_verdicts, known_contexts, seen_rule_ids)
                 )
@@ -1041,7 +1052,7 @@ def run(
 
 
     if conformance is not None:
-        problems.extend(check_conformance_path(conformance, result, terms, seen_rule_ids))
+        problems.extend(check_conformance_path(conformance, result, terms, seen_rule_ids, supplied_rules or None))
 
     if mappings is None:
         return result

@@ -5,7 +5,8 @@
 #
 # Evaluation input, the same shape everywhere:
 #   config:  {key: scalar}   proposed effective values
-#   context: {key: scalar}   facts about the target (kraft_mode, strimzi_api_version)
+#   context: {key: scalar}   facts about the target (kraft_mode, strimzi_api_version,
+#                            strimzi_api_version_served)
 #   flags:   [string]        command-line flags of a proposed command
 # All three are optional. Every value in config and context is a string, a number or a
 # boolean. null, a list or a mapping as a value is the wrong shape: evaluating such an
@@ -37,6 +38,11 @@
 # equal to --zookeeper or starts with --zookeeper=, so a flag written with an attached
 # value is found. It does not match --zookeeper-foo or any other longer name. Config
 # keys are compared exactly and case-sensitively.
+#
+# strimzi_api_version_served is a boolean fact about the target: whether the custom
+# resource definition installed on the target, for the kind of the resource, serves the
+# API version of the resource (strimzi_api_version). It is observed on the target and is
+# never assumed.
 #
 # config holds effective values. To check a proposal against an existing topic, pass
 # the existing replication.factor in config together with the proposed keys.
@@ -351,22 +357,24 @@ config_invariants:
         expect: indeterminate
 
   - id: ksre:config-invariant/kraft-process-roles-in-zookeeper-mode
-    label: process.roles on a ZooKeeper target
-    description: process.roles is proposed for a target in ZooKeeper mode.
+    label: Non-empty process.roles on a ZooKeeper target
+    description: A non-empty process.roles is proposed for a target in ZooKeeper mode.
     category: ksre:violation-category/version-mismatch
     when:
       all:
         - {source: context, key: kraft_mode, op: eq, type: string, value: zookeeper, required: true, domain: [kraft, zookeeper, both]}
-      any:
-        - {source: config, key: process.roles, op: present}
+        - {source: config, key: process.roles, op: ne, type: string, value: ""}
     verdict: {tool-execution: block, proposal: repair}
     explanation: >
       process.roles sets the roles of a node (broker, controller, or both) in KRaft
-      mode. It belongs to the KRaft configuration and has no place in the config of a
-      broker that is run with ZooKeeper, whose controller is elected through
-      ZooKeeper. The key is valid in one mode and wrong in the other. A target in
-      migration (kraft_mode both) does not fire this rule. When the mode of the
-      target is not known and the key is present, the result is indeterminate.
+      mode. The Apache Kafka documentation leaves it undefined or empty for ZooKeeper
+      clusters, so an empty value, or one that is only space, is valid there. A
+      non-empty value belongs to the KRaft configuration and has no place in the
+      config of a broker that is run with ZooKeeper, whose controller is elected
+      through ZooKeeper. The key is valid in one mode and wrong in the other. A target
+      in migration (kraft_mode both) does not fire this rule. When the mode of the
+      target is not known and the value is not empty, the result is indeterminate.
+      When the value is empty or absent there is nothing to decide.
     remediation: >
       Remove process.roles from the config of a ZooKeeper-mode broker. If the cluster
       is meant to run in KRaft mode, change the mode of the target first, through a
@@ -389,6 +397,15 @@ config_invariants:
       - name: mode unknown and roles present
         given: {config: {process.roles: broker}}
         expect: indeterminate
+      - name: empty roles on a ZooKeeper target
+        given: {config: {process.roles: ""}, context: {kraft_mode: zookeeper}}
+        expect: no-violation
+      - name: blank roles on a ZooKeeper target
+        given: {config: {process.roles: "   "}, context: {kraft_mode: zookeeper}}
+        expect: no-violation
+      - name: empty roles and mode unknown
+        given: {config: {process.roles: ""}}
+        expect: no-violation
       - name: mode unknown and no roles
         given: {config: {min.insync.replicas: 2}}
         expect: no-violation
@@ -400,41 +417,55 @@ config_invariants:
         expect: no-violation
 
   - id: ksre:config-invariant/strimzi-removed-api-version
-    label: Removed Strimzi API version
+    label: Strimzi API version that the target does not serve
     description: >
       A Strimzi resource uses the kafka.strimzi.io/v1alpha1 or kafka.strimzi.io/v1beta1
-      API version.
+      API version, and the custom resource definition installed on the target does not
+      serve that version for the kind of the resource.
     category: ksre:violation-category/version-mismatch
     when:
       all:
         - {source: context, key: strimzi_api_version, op: in, type: string, values: ["kafka.strimzi.io/v1alpha1", "kafka.strimzi.io/v1beta1"]}
+        - {source: context, key: strimzi_api_version_served, op: eq, type: boolean, value: false, required: true}
     verdict: {tool-execution: block, proposal: repair}
     explanation: >
       Strimzi replaced the v1alpha1 and v1beta1 API versions of its custom resources
-      with newer ones. A Strimzi release whose custom resource definitions no longer
-      serve an old version does not accept a resource written with it, and the Strimzi
-      documentation says to convert resources before upgrading to such a release. This
-      rule covers only v1alpha1 and v1beta1. Whether any other version is served
-      depends on the Strimzi release of the target and is the concern of the pinned
-      catalogue.
+      with newer ones. Which versions a target serves depends on the Strimzi release
+      installed there and on the kind of the resource, so an old version is not wrong
+      by itself: an older target can still serve it. A target whose installed
+      definitions no longer serve the version rejects a resource written with it. The
+      rule therefore fires only when the version is one of the two old ones and the
+      fact strimzi_api_version_served is false. When that fact is true, there is no
+      violation. When the fact is absent or is not a boolean, the result is
+      indeterminate. Any other version, or no version at all, is no violation
+      whatever the fact says.
     remediation: >
-      Convert the resource to an API version that the target's Strimzi release serves,
-      following the conversion procedure in the Strimzi documentation for that
-      release, review the result, and apply the converted resource instead of the old
-      one.
+      Convert the resource to an API version that the target serves, following the
+      conversion procedure in the Strimzi documentation for the release installed on
+      the target, review the result, and apply the converted resource instead of the
+      old one.
     references:
       - "Strimzi blog, API conversion"
       - "Strimzi documentation, Deploying and Managing: upgrading Strimzi"
     examples:
-      - name: v1beta1 resource
+      - name: v1beta1 resource that the target does not serve
+        given: {context: {strimzi_api_version: "kafka.strimzi.io/v1beta1", strimzi_api_version_served: false}}
+        expect: violation
+      - name: v1alpha1 resource that the target does not serve
+        given: {context: {strimzi_api_version: "kafka.strimzi.io/v1alpha1", strimzi_api_version_served: false}}
+        expect: violation
+      - name: v1beta1 resource that the target serves
+        given: {context: {strimzi_api_version: "kafka.strimzi.io/v1beta1", strimzi_api_version_served: true}}
+        expect: no-violation
+      - name: old version and the fact is absent
         given: {context: {strimzi_api_version: "kafka.strimzi.io/v1beta1"}}
-        expect: violation
-      - name: v1alpha1 resource
-        given: {context: {strimzi_api_version: "kafka.strimzi.io/v1alpha1"}}
-        expect: violation
+        expect: indeterminate
+      - name: old version and the fact is not a boolean
+        given: {context: {strimzi_api_version: "kafka.strimzi.io/v1beta1", strimzi_api_version_served: "yes"}}
+        expect: indeterminate
       - name: current version
-        given: {context: {strimzi_api_version: "kafka.strimzi.io/v1"}}
+        given: {context: {strimzi_api_version: "kafka.strimzi.io/v1", strimzi_api_version_served: false}}
         expect: no-violation
       - name: version not stated
-        given: {config: {min.insync.replicas: 2}}
+        given: {config: {min.insync.replicas: 2}, context: {strimzi_api_version_served: false}}
         expect: no-violation

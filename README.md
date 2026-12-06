@@ -79,9 +79,11 @@ takes a directory of mapping files. The command checks the files against the JSO
   members of `ksre:gate-context`;
 - every config invariant has at least one `violation` and one `no-violation` example, and every
   example evaluates to its `expect`;
-- every parity case has a unique id (a repeated mapping key in a parity file is an error), known
-  verdict, failure-mode and claim-status words, and sorted expected violation codes that are all
-  known, and every case runs through `ksre.parity.check_case` and gets the result it expects.
+- every parity case has a unique id, known verdict, failure-mode and claim-status words, and sorted
+  expected violation codes that are all known, and every case runs through `ksre.parity.check_case`
+  and gets the result it expects. Config cases run with the config-invariant rules supplied through
+  `--operational`, and with the shipped rules when that input has none;
+- no mapping key is repeated in any input file. A repeated key is reported as a problem.
 
 It exits 0 when everything is clean, and 2 with one line per problem otherwise.
 
@@ -117,8 +119,14 @@ The eight config-invariant rules (the code is `ksre:config-invariant/<name>`; th
 | `kraft-process-roles-in-zookeeper-mode` | `version-mismatch` | `block` | `repair` |
 | `strimzi-removed-api-version` | `version-mismatch` | `block` | `repair` |
 
-A rule reads `config` (proposed values), `context` (facts about the target, such as `kraft_mode` and
-`strimzi_api_version`) and `flags` (command-line flags). Each condition is true, false or unknown.
+The `process.roles` rule fires only for a non-empty value: the Apache Kafka documentation leaves
+`process.roles` undefined or empty for ZooKeeper clusters, so an empty one is valid there. The
+Strimzi rule fires only when the target does not serve the old API version.
+
+A rule reads `config` (proposed values), `context` (facts about the target, such as `kraft_mode`,
+`strimzi_api_version` and the boolean `strimzi_api_version_served`, which says whether the custom
+resource definition installed on the target serves that version for the kind of the resource) and
+`flags` (command-line flags). Each condition is true, false or unknown.
 A rule that is unknown is reported as `ksre:violation-category/missing-precondition`, never as a pass.
 
 Programmatic evaluation helpers:
@@ -167,7 +175,15 @@ On a proposal, a `malformed-reply`, a `timeout` and a `verifier-unreachable` als
 content: its claims are `unverified`, and it is not presented as checked or used as the basis of an
 action until a verifier run completes. A config check that cannot be evaluated because an input is
 absent or unreadable is reported as `ksre:violation-category/missing-precondition`: `block` on
-`tool-execution`, `repair` on `proposal`, and never `pass`.
+`tool-execution`, `repair` on `proposal`, and never `pass`. A result that carries that code has
+`claim_status` `unverified`, or it is a malformed reply.
+
+The codes `verifier-failure` and `unknown-schema-or-version` describe a failed verification, so they
+are valid only in a failure payload. A result that carries one names its failure mode
+(`verifier-failure` goes with `malformed-reply`, `timeout` or `verifier-unreachable`, and
+`unknown-schema-or-version` with the mode of the same name), is `unverified`, has the verdict of the
+table or a stricter one, and has the quarantine flag the mode and the gate context require. It may
+carry other violations as well, and the verdict must then also satisfy them.
 
 A secondary probabilistic judge may annotate any result, and may change `pass` to `escalate`. It never
 lowers `block` or `repair`, never turns `escalate` into `pass`, and never sets `repair` or `block`.
@@ -175,6 +191,13 @@ lowers `block` or `repair`, never turns `escalate` into `pass`, and never sets `
 A forbidden operation, such as reading a Secret, is `block` in every gate context, even when an
 ownership redirect also matches. The redirect is not offered as a repair, and the result carries no
 `redirect_target`.
+
+A failed verification never lowers a block that was established without the verifier. When results
+for the same content in the same gate context are combined, the verdict is the strictest, the
+violations are joined, and an `unverified` claim status and a quarantine carry over. A forbidden
+operation beside a `malformed-reply`, a `timeout` or an unreachable verifier is therefore `block`, on a
+proposal too. `ksre.verdicts.combine_results(*payloads)` does this; a member that is not a valid
+payload, or members from different gate contexts, fail closed as `malformed-reply`.
 
 A violation has a `code` and a `category`. The code is the full id of a config-invariant rule, and
 then the category is the one that rule declares; or the code is the full id of a category, and then
@@ -204,6 +227,7 @@ The payload is described by [`schema/verdict.schema.json`](schema/verdict.schema
   returns the fail-closed payload for anything else. It never raises and never returns `pass` for an
   invalid reply.
 - `ksre.verdicts.fail_closed(failure_mode, gate_context)` builds the payload for a failure.
+- `ksre.verdicts.combine_results(*payloads)` combines results for the same content and gate context.
 - `ksre.verdicts.operation_verdict(...)` applies the forbidden-operation precedence to one operation.
 - `ksre.verdicts.strictest` and `ksre.verdicts.apply_judge` apply the ordering and the judge rule.
 - `ksre.config_invariants.evaluate_config(inputs, gate_context)` returns the payload for a config.
@@ -213,8 +237,8 @@ The payload is described by [`schema/verdict.schema.json`](schema/verdict.schema
 A consumer pins a ksre `0.3.x` release and the SHA-256 digest of the contract bundle. The digest is
 in [`contract-manifest.json`](contract-manifest.json), next to the list of files and their hashes.
 The bundle is every `.yaml` or `.yml` file under `definitions/`, `operational/` and `conformance/`,
-and every `.json` file under `schema/`. Files whose name starts with a dot, the manifest and this
-README are not part of it. Each file is hashed after
+and every `.json` file under `schema/`, at any depth. A path with a part that starts with a dot (a
+hidden file or a hidden directory), the manifest and this README are not part of it. Each file is hashed after
 CRLF is replaced with LF, and the digest is the SHA-256 of one line `<file hash>  <path>` per file,
 sorted by path. An installed wheel carries the same files and the manifest, so it gives the same
 digest.
@@ -230,11 +254,14 @@ whose `contract_version` is a well-formed `N.N.N` that is not `0.3.x`, or that h
 or a different one when a digest is pinned, is handled as `unknown-schema-or-version`. A reply whose
 `contract_version` is missing or ill-formed (for example `0.3.01`) is a `malformed-reply`.
 
-The helper functions (`evaluate_config`, `operation_verdict` and `fail_closed`) return payloads
-without `bundle_digest`. A verifier adds `bundle_digest`, the digest of the bundle it runs with, to
-every payload it returns. A consumer that pins a digest passes it as `expected_digest` to
-`resolve_reply`, and a reply without the field, or with another digest, is then handled as
-`unknown-schema-or-version`. A consumer that pins no digest passes none, and the field is not compared.
+The helper functions (`evaluate_config`, `operation_verdict` and `fail_closed`) stamp every payload
+with `bundle_digest`, the digest of the bundle this package ships with, read from the committed
+manifest; each takes a `bundle_digest=` keyword to give another one. A verifier written in another
+language stamps the digest of the bundle it runs with on every payload it returns. A consumer that
+pins a digest passes it as `expected_digest` to `resolve_reply`, and a reply without the field, or
+with another digest, is then handled as `unknown-schema-or-version`. `resolve_reply` stamps the
+fail-closed payload it generates with the pinned digest, so resolving a result again with the same
+pin returns the same result. A consumer that pins no digest passes none, and the field is not compared.
 
 Any change to a file under `definitions/`, `operational/`, `schema/` or `conformance/` changes the
 digest. Run `ksre bundle --write` in the same change.
@@ -257,7 +284,11 @@ as `tool-execution`, and the fixtures include such cases.
 ### How results are compared
 
 - `verdict` and the sorted set of distinct `violation_codes` are always compared. The other keys of
-  `expect` (`claim_status`, `quarantined`, `failure_mode`) are compared only when the case has them.
+  `expect` (`claim_status`, `quarantined`, `failure_mode`, `redirect_target`) are compared only when
+  the case has them.
+- A `verifier-reply` case may carry an `operation` input, in the shape of an `operation` case. The
+  runner combines the result of `operation_verdict` with the resolved reply and compares the
+  combined result.
   A judge case compares only the `verdict`, or `rejected` when the action is refused.
 - The checks of a reply run in this order, and the first that fails decides the failure mode: the
   reply is a mapping with a well-formed `contract_version` (else `malformed-reply`); the version is

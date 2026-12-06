@@ -432,43 +432,113 @@ parity_cases:
   - id: ksre:parity/strimzi-v1beta1-tool-execution
     kind: config
     gate_context: "tool-execution"
-    description: "A resource written with kafka.strimzi.io/v1beta1."
-    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1beta1"}}
+    description: "A v1beta1 resource that the target does not serve."
+    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1beta1", "strimzi_api_version_served": false}}
     expect: {"verdict": "block", "violation_codes": ["ksre:config-invariant/strimzi-removed-api-version"]}
 
   - id: ksre:parity/strimzi-v1beta1-proposal
     kind: config
     gate_context: "proposal"
-    description: "A resource written with kafka.strimzi.io/v1beta1."
-    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1beta1"}}
+    description: "A v1beta1 resource that the target does not serve."
+    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1beta1", "strimzi_api_version_served": false}}
     expect: {"verdict": "repair", "violation_codes": ["ksre:config-invariant/strimzi-removed-api-version"]}
 
   - id: ksre:parity/strimzi-v1alpha1-tool-execution
     kind: config
     gate_context: "tool-execution"
-    description: "A resource written with kafka.strimzi.io/v1alpha1."
-    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1alpha1"}}
+    description: "A v1alpha1 resource that the target does not serve."
+    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1alpha1", "strimzi_api_version_served": false}}
     expect: {"verdict": "block", "violation_codes": ["ksre:config-invariant/strimzi-removed-api-version"]}
 
   - id: ksre:parity/strimzi-v1alpha1-proposal
     kind: config
     gate_context: "proposal"
-    description: "A resource written with kafka.strimzi.io/v1alpha1."
-    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1alpha1"}}
+    description: "A v1alpha1 resource that the target does not serve."
+    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1alpha1", "strimzi_api_version_served": false}}
     expect: {"verdict": "repair", "violation_codes": ["ksre:config-invariant/strimzi-removed-api-version"]}
 
   - id: ksre:parity/strimzi-v1-tool-execution
     kind: config
     gate_context: "tool-execution"
-    description: "A resource written with kafka.strimzi.io/v1."
-    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1"}}
+    description: "A v1 resource, whatever the fact says."
+    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1", "strimzi_api_version_served": false}}
     expect: {"verdict": "pass", "violation_codes": []}
 
   - id: ksre:parity/strimzi-v1-proposal
     kind: config
     gate_context: "proposal"
-    description: "A resource written with kafka.strimzi.io/v1."
-    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1"}}
+    description: "A v1 resource, whatever the fact says."
+    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1", "strimzi_api_version_served": false}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/strimzi-v1beta1-served-tool-execution
+    kind: config
+    gate_context: "tool-execution"
+    description: "A v1beta1 resource that the target serves."
+    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1beta1", "strimzi_api_version_served": true}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/strimzi-v1beta1-served-proposal
+    kind: config
+    gate_context: "proposal"
+    description: "A v1beta1 resource that the target serves."
+    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1beta1", "strimzi_api_version_served": true}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/strimzi-v1alpha1-served-tool-execution
+    kind: config
+    gate_context: "tool-execution"
+    description: "A v1alpha1 resource that the target serves."
+    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1alpha1", "strimzi_api_version_served": true}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/strimzi-v1alpha1-served-proposal
+    kind: config
+    gate_context: "proposal"
+    description: "A v1alpha1 resource that the target serves."
+    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1alpha1", "strimzi_api_version_served": true}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/strimzi-v1beta1-served-absent-tool-execution
+    kind: config
+    gate_context: "tool-execution"
+    description: "A v1beta1 resource and no fact about what the target serves."
+    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1beta1"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/strimzi-v1beta1-served-absent-proposal
+    kind: config
+    gate_context: "proposal"
+    description: "A v1beta1 resource and no fact about what the target serves."
+    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1beta1"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/strimzi-v1beta1-served-yes-tool-execution
+    kind: config
+    gate_context: "tool-execution"
+    description: "A v1beta1 resource and a served fact that is the string yes."
+    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1beta1", "strimzi_api_version_served": "yes"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/strimzi-v1beta1-served-yes-proposal
+    kind: config
+    gate_context: "proposal"
+    description: "A v1beta1 resource and a served fact that is the string yes."
+    input: {"context": {"strimzi_api_version": "kafka.strimzi.io/v1beta1", "strimzi_api_version_served": "yes"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/strimzi-version-absent-served-false-tool-execution
+    kind: config
+    gate_context: "tool-execution"
+    description: "No version stated and a served fact of false."
+    input: {"context": {"strimzi_api_version_served": false}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/strimzi-version-absent-served-false-proposal
+    kind: config
+    gate_context: "proposal"
+    description: "No version stated and a served fact of false."
+    input: {"context": {"strimzi_api_version_served": false}}
     expect: {"verdict": "pass", "violation_codes": []}
 
   - id: ksre:parity/clean-config-tool-execution
@@ -1301,14 +1371,14 @@ parity_cases:
     kind: verifier-reply
     gate_context: "tool-execution"
     description: "repair for missing-precondition: too weak on tool-execution."
-    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/missing-precondition", "category": "ksre:violation-category/missing-precondition"}]}}
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/missing-precondition", "category": "ksre:violation-category/missing-precondition"}], "claim_status": "unverified"}}
     expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
 
   - id: ksre:parity/reply-weak-repair-missing-precondition-proposal
     kind: verifier-reply
     gate_context: "proposal"
     description: "repair for missing-precondition: too weak on tool-execution."
-    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/missing-precondition", "category": "ksre:violation-category/missing-precondition"}]}}
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/missing-precondition", "category": "ksre:violation-category/missing-precondition"}], "claim_status": "unverified"}}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/missing-precondition"]}
 
   - id: ksre:parity/reply-weak-escalate-missing-precondition-tool-execution
@@ -1328,30 +1398,30 @@ parity_cases:
   - id: ksre:parity/reply-weak-repair-verifier-failure-without-mode-tool-execution
     kind: verifier-reply
     gate_context: "tool-execution"
-    description: "repair for verifier-failure with no failure_mode: too weak on tool-execution."
-    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/verifier-failure", "category": "ksre:violation-category/verifier-failure"}]}}
+    description: "repair for verifier-failure with no failure_mode: malformed on both."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/verifier-failure", "category": "ksre:violation-category/verifier-failure"}], "claim_status": "unverified"}}
     expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
 
   - id: ksre:parity/reply-weak-repair-verifier-failure-without-mode-proposal
     kind: verifier-reply
     gate_context: "proposal"
-    description: "repair for verifier-failure with no failure_mode: too weak on tool-execution."
-    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/verifier-failure", "category": "ksre:violation-category/verifier-failure"}]}}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"]}
+    description: "repair for verifier-failure with no failure_mode: malformed on both."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/verifier-failure", "category": "ksre:violation-category/verifier-failure"}], "claim_status": "unverified"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
 
   - id: ksre:parity/reply-weak-repair-unknown-schema-without-mode-tool-execution
     kind: verifier-reply
     gate_context: "tool-execution"
-    description: "repair for unknown-schema-or-version with no failure_mode: too weak on tool-execution."
-    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/unknown-schema-or-version", "category": "ksre:violation-category/unknown-schema-or-version"}]}}
+    description: "repair for unknown-schema-or-version with no failure_mode: malformed on both."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/unknown-schema-or-version", "category": "ksre:violation-category/unknown-schema-or-version"}], "claim_status": "unverified"}}
     expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
 
   - id: ksre:parity/reply-weak-repair-unknown-schema-without-mode-proposal
     kind: verifier-reply
     gate_context: "proposal"
-    description: "repair for unknown-schema-or-version with no failure_mode: too weak on tool-execution."
-    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/unknown-schema-or-version", "category": "ksre:violation-category/unknown-schema-or-version"}]}}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/unknown-schema-or-version"]}
+    description: "repair for unknown-schema-or-version with no failure_mode: malformed on both."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/unknown-schema-or-version", "category": "ksre:violation-category/unknown-schema-or-version"}], "claim_status": "unverified"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
 
   - id: ksre:parity/reply-stricter-than-required-tool-execution
     kind: verifier-reply
@@ -1580,16 +1650,16 @@ parity_cases:
   - id: ksre:parity/reply-failure-mode-extra-code-tool-execution
     kind: verifier-reply
     gate_context: "tool-execution"
-    description: "A failure_mode with an extra violation code."
+    description: "A failure_mode with an extra violation code that the verdict satisfies."
     input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/verifier-failure", "category": "ksre:violation-category/verifier-failure"}, {"code": "ksre:violation-category/unsatisfiable-config", "category": "ksre:violation-category/unsatisfiable-config"}], "failure_mode": "timeout", "claim_status": "unverified", "quarantined": false}}
-    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/unsatisfiable-config", "ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "timeout"}
 
   - id: ksre:parity/reply-failure-mode-extra-code-proposal
     kind: verifier-reply
     gate_context: "proposal"
-    description: "A failure_mode with an extra violation code."
+    description: "A failure_mode with an extra violation code that the verdict satisfies."
     input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/verifier-failure", "category": "ksre:violation-category/verifier-failure"}, {"code": "ksre:violation-category/unsatisfiable-config", "category": "ksre:violation-category/unsatisfiable-config"}], "failure_mode": "timeout", "claim_status": "unverified", "quarantined": true}}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/unsatisfiable-config", "ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "timeout"}
 
   - id: ksre:parity/reply-failure-mode-missing-claim-status-tool-execution
     kind: verifier-reply
@@ -2297,3 +2367,367 @@ parity_cases:
     description: "A number with a fraction is a number."
     input: {"config": {"x": 1.5}}
     expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/process-roles-empty-zookeeper-mode-tool-execution
+    kind: config
+    gate_context: "tool-execution"
+    description: "An empty process.roles on a ZooKeeper target is valid."
+    input: {"config": {"process.roles": ""}, "context": {"kraft_mode": "zookeeper"}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/process-roles-empty-zookeeper-mode-proposal
+    kind: config
+    gate_context: "proposal"
+    description: "An empty process.roles on a ZooKeeper target is valid."
+    input: {"config": {"process.roles": ""}, "context": {"kraft_mode": "zookeeper"}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/process-roles-blank-zookeeper-mode-tool-execution
+    kind: config
+    gate_context: "tool-execution"
+    description: "A process.roles of only spaces on a ZooKeeper target is valid."
+    input: {"config": {"process.roles": "   "}, "context": {"kraft_mode": "zookeeper"}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/process-roles-blank-zookeeper-mode-proposal
+    kind: config
+    gate_context: "proposal"
+    description: "A process.roles of only spaces on a ZooKeeper target is valid."
+    input: {"config": {"process.roles": "   "}, "context": {"kraft_mode": "zookeeper"}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/process-roles-empty-mode-absent-tool-execution
+    kind: config
+    gate_context: "tool-execution"
+    description: "An empty process.roles with kraft_mode absent has nothing to decide."
+    input: {"config": {"process.roles": ""}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/process-roles-empty-mode-absent-proposal
+    kind: config
+    gate_context: "proposal"
+    description: "An empty process.roles with kraft_mode absent has nothing to decide."
+    input: {"config": {"process.roles": ""}}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/process-roles-padded-zookeeper-mode-tool-execution
+    kind: config
+    gate_context: "tool-execution"
+    description: "A process.roles with text and spaces on a ZooKeeper target."
+    input: {"config": {"process.roles": " broker "}, "context": {"kraft_mode": "zookeeper"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:config-invariant/kraft-process-roles-in-zookeeper-mode"]}
+
+  - id: ksre:parity/process-roles-padded-zookeeper-mode-proposal
+    kind: config
+    gate_context: "proposal"
+    description: "A process.roles with text and spaces on a ZooKeeper target."
+    input: {"config": {"process.roles": " broker "}, "context": {"kraft_mode": "zookeeper"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:config-invariant/kraft-process-roles-in-zookeeper-mode"]}
+
+  - id: ksre:parity/reply-missing-precondition-no-claim-status-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "repair with a missing-precondition violation and no claim_status."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/missing-precondition", "category": "ksre:violation-category/missing-precondition"}]}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-missing-precondition-no-claim-status-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "repair with a missing-precondition violation and no claim_status."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/missing-precondition", "category": "ksre:violation-category/missing-precondition"}]}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-missing-precondition-observed-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "repair with a missing-precondition violation and claim_status observed."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/missing-precondition", "category": "ksre:violation-category/missing-precondition"}], "claim_status": "observed"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-missing-precondition-observed-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "repair with a missing-precondition violation and claim_status observed."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/missing-precondition", "category": "ksre:violation-category/missing-precondition"}], "claim_status": "observed"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-block-missing-precondition-no-claim-status-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "block with a missing-precondition violation and no claim_status."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/missing-precondition", "category": "ksre:violation-category/missing-precondition"}]}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-block-missing-precondition-no-claim-status-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "block with a missing-precondition violation and no claim_status."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/missing-precondition", "category": "ksre:violation-category/missing-precondition"}]}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-block-missing-precondition-unverified-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "block with a missing-precondition violation and claim_status unverified."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/missing-precondition", "category": "ksre:violation-category/missing-precondition"}], "claim_status": "unverified"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/reply-block-missing-precondition-unverified-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "block with a missing-precondition violation and claim_status unverified."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/missing-precondition", "category": "ksre:violation-category/missing-precondition"}], "claim_status": "unverified"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/reply-block-verifier-failure-without-mode-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "block with a verifier-failure violation and no failure_mode."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/verifier-failure", "category": "ksre:violation-category/verifier-failure"}], "claim_status": "unverified"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-block-verifier-failure-without-mode-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "block with a verifier-failure violation and no failure_mode."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/verifier-failure", "category": "ksre:violation-category/verifier-failure"}], "claim_status": "unverified"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-block-unknown-schema-without-mode-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "block with an unknown-schema-or-version violation and no failure_mode."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/unknown-schema-or-version", "category": "ksre:violation-category/unknown-schema-or-version"}], "claim_status": "unverified"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-block-unknown-schema-without-mode-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "block with an unknown-schema-or-version violation and no failure_mode."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/unknown-schema-or-version", "category": "ksre:violation-category/unknown-schema-or-version"}], "claim_status": "unverified"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-unknown-schema-code-with-timeout-mode-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "An unknown-schema-or-version violation with failure_mode timeout."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/unknown-schema-or-version", "category": "ksre:violation-category/unknown-schema-or-version"}], "failure_mode": "timeout", "claim_status": "unverified", "quarantined": false}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-unknown-schema-code-with-timeout-mode-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "An unknown-schema-or-version violation with failure_mode timeout."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/unknown-schema-or-version", "category": "ksre:violation-category/unknown-schema-or-version"}], "failure_mode": "timeout", "claim_status": "unverified", "quarantined": true}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-verifier-failure-code-with-unknown-schema-mode-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "A verifier-failure violation with failure_mode unknown-schema-or-version."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/verifier-failure", "category": "ksre:violation-category/verifier-failure"}], "failure_mode": "unknown-schema-or-version", "claim_status": "unverified", "quarantined": false}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-verifier-failure-code-with-unknown-schema-mode-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "A verifier-failure violation with failure_mode unknown-schema-or-version."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/verifier-failure", "category": "ksre:violation-category/verifier-failure"}], "failure_mode": "unknown-schema-or-version", "claim_status": "unverified", "quarantined": false}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-valid-unknown-schema-payload-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "A canonical unknown-schema-or-version payload is a valid reply."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/unknown-schema-or-version", "category": "ksre:violation-category/unknown-schema-or-version"}], "failure_mode": "unknown-schema-or-version", "claim_status": "unverified", "quarantined": false}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/unknown-schema-or-version"], "claim_status": "unverified", "quarantined": false, "failure_mode": "unknown-schema-or-version"}
+
+  - id: ksre:parity/reply-valid-unknown-schema-payload-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "A canonical unknown-schema-or-version payload is a valid reply."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/unknown-schema-or-version", "category": "ksre:violation-category/unknown-schema-or-version"}], "failure_mode": "unknown-schema-or-version", "claim_status": "unverified", "quarantined": false}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/unknown-schema-or-version"], "claim_status": "unverified", "quarantined": false, "failure_mode": "unknown-schema-or-version"}
+
+  - id: ksre:parity/reply-verifier-failure-code-without-mode-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "A verifier-failure code, unverified, with no failure_mode."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/verifier-failure", "category": "ksre:violation-category/verifier-failure"}], "claim_status": "unverified", "quarantined": false}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-verifier-failure-code-without-mode-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "A verifier-failure code, unverified, with no failure_mode."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/verifier-failure", "category": "ksre:violation-category/verifier-failure"}], "claim_status": "unverified", "quarantined": true}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-verifier-failure-wrong-quarantine-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "A timeout payload with the quarantine flag the other gate context requires."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/verifier-failure", "category": "ksre:violation-category/verifier-failure"}], "failure_mode": "timeout", "claim_status": "unverified", "quarantined": true}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-verifier-failure-wrong-quarantine-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "A timeout payload with the quarantine flag the other gate context requires."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/verifier-failure", "category": "ksre:violation-category/verifier-failure"}], "failure_mode": "timeout", "claim_status": "unverified", "quarantined": false}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-verifier-failure-observed-status-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "A timeout payload with claim_status observed."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/verifier-failure", "category": "ksre:violation-category/verifier-failure"}], "failure_mode": "timeout", "claim_status": "observed", "quarantined": false}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-verifier-failure-observed-status-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "A timeout payload with claim_status observed."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/verifier-failure", "category": "ksre:violation-category/verifier-failure"}], "failure_mode": "timeout", "claim_status": "observed", "quarantined": true}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-unknown-schema-code-no-claim-status-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "An unknown-schema-or-version payload with no claim_status."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/unknown-schema-or-version", "category": "ksre:violation-category/unknown-schema-or-version"}], "failure_mode": "unknown-schema-or-version", "quarantined": false}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-unknown-schema-code-no-claim-status-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "An unknown-schema-or-version payload with no claim_status."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/unknown-schema-or-version", "category": "ksre:violation-category/unknown-schema-or-version"}], "failure_mode": "unknown-schema-or-version", "quarantined": false}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-unknown-schema-code-observed-status-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "An unknown-schema-or-version payload with claim_status observed."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/unknown-schema-or-version", "category": "ksre:violation-category/unknown-schema-or-version"}], "failure_mode": "unknown-schema-or-version", "claim_status": "observed", "quarantined": false}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-unknown-schema-code-observed-status-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "An unknown-schema-or-version payload with claim_status observed."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/unknown-schema-or-version", "category": "ksre:violation-category/unknown-schema-or-version"}], "failure_mode": "unknown-schema-or-version", "claim_status": "observed", "quarantined": false}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-unknown-schema-code-quarantined-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "An unknown-schema-or-version payload that is quarantined."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/unknown-schema-or-version", "category": "ksre:violation-category/unknown-schema-or-version"}], "failure_mode": "unknown-schema-or-version", "claim_status": "unverified", "quarantined": true}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-unknown-schema-code-quarantined-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "An unknown-schema-or-version payload that is quarantined."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/unknown-schema-or-version", "category": "ksre:violation-category/unknown-schema-or-version"}], "failure_mode": "unknown-schema-or-version", "claim_status": "unverified", "quarantined": true}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-forbidden-operation-and-malformed-reply-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "A forbidden operation and a reply that is not an object."
+    input: {"reply": "not an object", "operation": {"forbidden_operations": ["ksre:forbidden-operation/secret-read"]}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/forbidden-operation", "ksre:violation-category/secret-exposure", "ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-forbidden-operation-and-malformed-reply-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "A forbidden operation and a reply that is not an object."
+    input: {"reply": "not an object", "operation": {"forbidden_operations": ["ksre:forbidden-operation/secret-read"]}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/forbidden-operation", "ksre:violation-category/secret-exposure", "ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-forbidden-operation-and-timeout-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "A forbidden operation and a timeout."
+    input: {"failure": "timeout", "operation": {"forbidden_operations": ["ksre:forbidden-operation/secret-read"]}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/forbidden-operation", "ksre:violation-category/secret-exposure", "ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "timeout"}
+
+  - id: ksre:parity/reply-forbidden-operation-and-timeout-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "A forbidden operation and a timeout."
+    input: {"failure": "timeout", "operation": {"forbidden_operations": ["ksre:forbidden-operation/secret-read"]}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/forbidden-operation", "ksre:violation-category/secret-exposure", "ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "timeout"}
+
+  - id: ksre:parity/reply-forbidden-operation-and-unreachable-verifier-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "A forbidden operation and an unreachable verifier."
+    input: {"failure": "verifier-unreachable", "operation": {"forbidden_operations": ["ksre:forbidden-operation/secret-read"]}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/forbidden-operation", "ksre:violation-category/secret-exposure", "ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "verifier-unreachable"}
+
+  - id: ksre:parity/reply-forbidden-operation-and-unreachable-verifier-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "A forbidden operation and an unreachable verifier."
+    input: {"failure": "verifier-unreachable", "operation": {"forbidden_operations": ["ksre:forbidden-operation/secret-read"]}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/forbidden-operation", "ksre:violation-category/secret-exposure", "ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "verifier-unreachable"}
+
+  - id: ksre:parity/reply-forbidden-operation-and-valid-pass-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "A forbidden operation and a valid pass reply."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "pass", "verdict": "pass", "violations": []}, "operation": {"forbidden_operations": ["ksre:forbidden-operation/secret-read"]}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/forbidden-operation", "ksre:violation-category/secret-exposure"]}
+
+  - id: ksre:parity/reply-forbidden-operation-and-valid-pass-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "A forbidden operation and a valid pass reply."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "pass", "verdict": "pass", "violations": []}, "operation": {"forbidden_operations": ["ksre:forbidden-operation/secret-read"]}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/forbidden-operation", "ksre:violation-category/secret-exposure"]}
+
+  - id: ksre:parity/reply-forbidden-operation-and-unknown-version-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "A forbidden operation and a reply of another contract version."
+    input: {"reply": {"contract_version": "1.0.0"}, "operation": {"forbidden_operations": ["ksre:forbidden-operation/secret-read"]}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/forbidden-operation", "ksre:violation-category/secret-exposure", "ksre:violation-category/unknown-schema-or-version"], "claim_status": "unverified", "quarantined": false, "failure_mode": "unknown-schema-or-version"}
+
+  - id: ksre:parity/reply-forbidden-operation-and-unknown-version-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "A forbidden operation and a reply of another contract version."
+    input: {"reply": {"contract_version": "1.0.0"}, "operation": {"forbidden_operations": ["ksre:forbidden-operation/secret-read"]}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/forbidden-operation", "ksre:violation-category/secret-exposure", "ksre:violation-category/unknown-schema-or-version"], "claim_status": "unverified", "quarantined": false, "failure_mode": "unknown-schema-or-version"}
+
+  - id: ksre:parity/reply-redirect-operation-and-malformed-reply-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "An ownership redirect and a reply that is not an object."
+    input: {"reply": "not an object", "operation": {"forbidden_operations": [], "on_violation": "deny_and_redirect_to_gitops", "redirect_target": "ksre:resource/gitops-kafka-repo"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/ownership-violation", "ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply", "redirect_target": "ksre:resource/gitops-kafka-repo"}
+
+  - id: ksre:parity/reply-redirect-operation-and-malformed-reply-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "An ownership redirect and a reply that is not an object."
+    input: {"reply": "not an object", "operation": {"forbidden_operations": [], "on_violation": "deny_and_redirect_to_gitops", "redirect_target": "ksre:resource/gitops-kafka-repo"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation", "ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply", "redirect_target": "ksre:resource/gitops-kafka-repo"}
+
+  - id: ksre:parity/reply-redirect-operation-and-valid-pass-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "An ownership redirect and a valid pass reply."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "tool-execution", "deterministic_verdict": "pass", "verdict": "pass", "violations": []}, "operation": {"forbidden_operations": [], "on_violation": "deny_and_redirect_to_gitops", "redirect_target": "ksre:resource/gitops-kafka-repo"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/gitops-kafka-repo"}
+
+  - id: ksre:parity/reply-redirect-operation-and-valid-pass-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "An ownership redirect and a valid pass reply."
+    input: {"reply": {"contract_version": "0.3.0", "gate_context": "proposal", "deterministic_verdict": "pass", "verdict": "pass", "violations": []}, "operation": {"forbidden_operations": [], "on_violation": "deny_and_redirect_to_gitops", "redirect_target": "ksre:resource/gitops-kafka-repo"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/gitops-kafka-repo"}

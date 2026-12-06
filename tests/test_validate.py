@@ -364,3 +364,29 @@ def test_mapping_that_is_not_utf8(tmp_path, capsys):
     out = capsys.readouterr().out
     assert code == 2
     assert "bad.yaml: cannot read YAML" in out
+
+
+# --- duplicate mapping keys are a problem in every input ----------------------------------------------------------------
+
+
+def test_a_duplicate_key_in_a_definitions_file_is_a_problem(tmp_path):
+    shipped = Path(__file__).parent.parent / "definitions" / "verification.yaml"
+    (tmp_path / "terms.yaml").write_text(shipped.read_text(encoding="utf-8").replace("namespace: ksre\n", "namespace: ksre\nnamespace: ksre\n", 1), encoding="utf-8")
+    problems = [str(p) for p in validate.run(tmp_path, None).problems]
+    assert any("terms.yaml" in p and "duplicate key 'namespace'" in p for p in problems), problems
+
+
+def test_a_duplicate_key_in_an_operational_file_is_a_problem(tmp_path):
+    root = Path(__file__).parent.parent
+    ops = tmp_path / "operational"
+    ops.mkdir()
+    text = (root / "operational" / "config_invariants.yaml").read_text(encoding="utf-8")
+    (ops / "config_invariants.yaml").write_text(text.replace('namespace: ksre\n', 'namespace: ksre\nnamespace: ksre\n', 1), encoding="utf-8")
+    problems = [str(p) for p in validate.run(root / "definitions", None, ops).problems]
+    assert any("config_invariants.yaml" in p and "duplicate key 'namespace'" in p for p in problems), problems
+
+
+def test_a_duplicate_key_in_a_mappings_file_is_a_problem(tmp_path):
+    (tmp_path / "m.yaml").write_text("version: '0.1.0'\nversion: '0.1.0'\nrows: []\n", encoding="utf-8")
+    problems = [str(p) for p in validate.run(Path(__file__).parent.parent / "definitions", tmp_path).problems]
+    assert any("m.yaml" in p and "duplicate key 'version'" in p for p in problems), problems

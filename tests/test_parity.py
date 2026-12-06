@@ -250,7 +250,7 @@ def write_parity(tmp_path: Path, cases: list[dict[str, Any]]) -> Path:
 def test_shipped_parity_file_is_clean_under_validate():
     res = validate.run(DEFINITIONS, None, OPERATIONAL, CONFORMANCE)
     assert not res.problems, "\n".join(str(p) for p in res.problems)
-    assert res.parity_cases == len(CASES) == 327
+    assert res.parity_cases == len(CASES) == 389
 
 
 def test_validate_run_without_conformance_still_works():
@@ -262,12 +262,12 @@ def test_validate_run_without_conformance_still_works():
 def test_cli_summary_counts_parity_cases(capsys):
     args = ["validate", "--definitions", str(DEFINITIONS), "--operational", str(OPERATIONAL), "--conformance", str(CONFORMANCE)]
     assert cli.main(args) == 0
-    assert capsys.readouterr().out.strip() == "ok: 12 terms in 2 definitions file(s); 5 operational file(s); 327 parity case(s)"
+    assert capsys.readouterr().out.strip() == "ok: 12 terms in 2 definitions file(s); 5 operational file(s); 389 parity case(s)"
 
 
 def test_cli_conformance_accepts_a_single_file(capsys):
     assert cli.main(["validate", "--definitions", str(DEFINITIONS), "--conformance", str(PARITY_FILE)]) == 0
-    assert "327 parity case(s)" in capsys.readouterr().out
+    assert "389 parity case(s)" in capsys.readouterr().out
 
 
 def test_duplicate_case_id_is_a_problem(tmp_path):
@@ -425,3 +425,73 @@ def test_load_cases_refuses_a_duplicate_key_inside_a_case(tmp_path):
     path.write_text("parity_cases:\n  - id: a\n    expect: {verdict: pass, verdict: block}\n", encoding="utf-8")
     with pytest.raises(ValueError, match="duplicate key 'verdict'"):
         parity.load_cases(path)
+
+
+# --- config cases run with the rules supplied through the operational input -------------------------------------------
+
+
+def _changed_operational(tmp_path: Path) -> Path:
+    """A copy of the shipped operational files in which min-isr-equals-replication-factor repairs on a proposal."""
+    ops = tmp_path / "operational"
+    ops.mkdir()
+    for source in OPERATIONAL.iterdir():
+        if source.is_file():
+            ops.joinpath(source.name).write_bytes(source.read_bytes())
+    path = ops / "config_invariants.yaml"
+    text = path.read_text(encoding="utf-8")
+    old = "    verdict: {tool-execution: escalate, proposal: escalate}\n"
+    start = text.index("id: ksre:config-invariant/min-isr-equals-replication-factor")
+    at = text.index(old, start)
+    path.write_text(text[:at] + "    verdict: {tool-execution: escalate, proposal: repair}\n" + text[at + len(old):], encoding="utf-8")
+    return ops
+
+
+def test_the_shipped_parity_file_reports_differences_against_a_changed_ruleset(tmp_path):
+    result = validate.run(DEFINITIONS, None, _changed_operational(tmp_path), CONFORMANCE)
+    problems = [str(p) for p in result.problems]
+    assert any("isr-equals-3-3-proposal" in p and "expected 'escalate', observed 'repair'" in p for p in problems), problems
+    assert not any("isr-equals-3-3-tool-execution" in p for p in problems)
+    assert not any("isr-exceeds" in p for p in problems)
+
+
+def test_a_parity_file_written_for_the_changed_ruleset_validates_with_it(tmp_path):
+    ops = _changed_operational(tmp_path)
+    conformance = tmp_path / "conformance"
+    conformance.mkdir()
+    cases = [
+        {
+            "id": f"ksre:parity/isr-equals-3-3-{gate}",
+            "kind": "config",
+            "gate_context": gate,
+            "description": "min.insync.replicas equals replication.factor at 3.",
+            "input": {"config": {"min.insync.replicas": 3, "replication.factor": 3}},
+            "expect": {"verdict": verdict, "violation_codes": ["ksre:config-invariant/min-isr-equals-replication-factor"]},
+        }
+        for gate, verdict in (("tool-execution", "escalate"), ("proposal", "repair"))
+    ]
+    (conformance / "parity.yaml").write_text(yaml.safe_dump({"version": "0.3.0", "namespace": "ksre", "parity_cases": cases}), encoding="utf-8")
+    assert validate.run(DEFINITIONS, None, ops, conformance).problems == []
+    shipped_rules = validate.run(DEFINITIONS, None, OPERATIONAL, conformance)
+    assert any("expected 'repair', observed 'escalate'" in str(p) for p in shipped_rules.problems)
+
+
+def test_the_shipped_rules_are_used_when_the_operational_input_has_no_config_invariants(tmp_path):
+    ops = tmp_path / "operational"
+    ops.mkdir()
+    ops.joinpath("ownership.yaml").write_bytes((OPERATIONAL / "ownership.yaml").read_bytes())
+    assert validate.run(DEFINITIONS, None, ops, CONFORMANCE).problems == []
+    assert validate.run(DEFINITIONS, None, None, CONFORMANCE).problems == []
+
+
+def test_run_case_and_check_case_take_the_rules(tmp_path):
+    from ksre import config_invariants
+
+    changed = config_invariants.load_rules()
+    for rule in changed:
+        if rule["id"].endswith("min-isr-equals-replication-factor"):
+            rule["verdict"]["proposal"] = "repair"
+    case = BY_ID["ksre:parity/isr-equals-3-3-proposal"]
+    assert parity.run_case(case)["verdict"] == "escalate"
+    assert parity.run_case(case, changed)["verdict"] == "repair"
+    assert parity.check_case(case) == []
+    assert parity.check_case(case, changed) == ["verdict: expected 'escalate', observed 'repair'"]

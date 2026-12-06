@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from . import _vocabulary, verdicts
+from . import _vocabulary, bundle, verdicts
 from ._yaml import load_file
 
 Tri = bool | None  # True, False, or None for Unknown
@@ -247,12 +247,20 @@ def evaluate_rule(rule: Mapping[str, Any], inputs: Any) -> str:
     return INDETERMINATE
 
 
-def evaluate_config(inputs: Any, gate_context: Any, rules: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def evaluate_config(
+    inputs: Any,
+    gate_context: Any,
+    rules: list[dict[str, Any]] | None = None,
+    *,
+    bundle_digest: str | None = None,
+) -> dict[str, Any]:
     """Evaluate every rule and return the result in the verdict payload shape.
 
     An input that does not have the documented shape fails closed (ksre:violation-category/R4): one
     missing-precondition violation, block on tool-execution and repair on proposal, claims unverified.
+    The payload carries bundle_digest: the digest of the bundle this package ships with, or the one given.
     """
+    digest = bundle.published_digest() if bundle_digest is None else bundle_digest
     gate = verdicts.resolve_gate_context(gate_context)
     try:
         config, context, flags = _split_inputs(inputs)
@@ -265,6 +273,7 @@ def evaluate_config(inputs: Any, gate_context: Any, rules: list[dict[str, Any]] 
             "verdict": verdict,
             "violations": [{"code": MISSING_PRECONDITION, "category": MISSING_PRECONDITION, "message": f"cannot evaluate: {exc}"}],
             "claim_status": verdicts.UNVERIFIED,
+            "bundle_digest": digest,
         }
     if rules is None:
         rules = list(_vocabulary.shipped_rules())
@@ -302,6 +311,7 @@ def evaluate_config(inputs: Any, gate_context: Any, rules: list[dict[str, Any]] 
         "deterministic_verdict": final,
         "verdict": final,
         "violations": [f[2] for f in findings],
+        "bundle_digest": digest,
     }
     if any(f[2]["code"] == MISSING_PRECONDITION for f in findings):
         payload["claim_status"] = verdicts.UNVERIFIED

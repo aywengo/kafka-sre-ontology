@@ -41,7 +41,7 @@ FIRING = [
     (ZK_CONFIG, {"config": {"zookeeper.connect": "placeholder"}, "context": {"kraft_mode": "kraft"}}, "block", "repair"),
     (ZK_FLAG, {"flags": ["--zookeeper"], "context": {"kraft_mode": "kraft"}}, "block", "repair"),
     (ROLES, {"config": {"process.roles": "broker"}, "context": {"kraft_mode": "zookeeper"}}, "block", "repair"),
-    (STRIMZI, {"context": {"strimzi_api_version": "kafka.strimzi.io/v1beta1"}}, "block", "repair"),
+    (STRIMZI, {"context": {"strimzi_api_version": "kafka.strimzi.io/v1beta1", "strimzi_api_version_served": False}}, "block", "repair"),
 ]
 
 CLEAN = [
@@ -331,20 +331,37 @@ def test_process_roles_rule_by_mode(mode, expected):
 
 
 @pytest.mark.parametrize(
-    "version, expected",
+    "version, served, expected",
     [
-        ("kafka.strimzi.io/v1alpha1", "violation"),
-        ("kafka.strimzi.io/v1beta1", "violation"),
-        (" kafka.strimzi.io/v1beta1 ", "violation"),
-        ("kafka.strimzi.io/v1beta2", "no-violation"),
-        ("kafka.strimzi.io/v1", "no-violation"),
-        (ABSENT, "no-violation"),
-        (3.5, "indeterminate"),
+        ("kafka.strimzi.io/v1alpha1", False, "violation"),
+        ("kafka.strimzi.io/v1beta1", False, "violation"),
+        (" kafka.strimzi.io/v1beta1 ", False, "violation"),
+        ("kafka.strimzi.io/v1beta1", "false", "violation"),
+        ("kafka.strimzi.io/v1alpha1", True, "no-violation"),
+        ("kafka.strimzi.io/v1beta1", True, "no-violation"),
+        ("kafka.strimzi.io/v1beta1", "TRUE", "no-violation"),
+        ("kafka.strimzi.io/v1beta1", ABSENT, "indeterminate"),
+        ("kafka.strimzi.io/v1beta1", "yes", "indeterminate"),
+        ("kafka.strimzi.io/v1beta1", 1, "indeterminate"),
+        ("kafka.strimzi.io/v1beta1", "", "indeterminate"),
+        ("kafka.strimzi.io/v1beta2", False, "no-violation"),
+        ("kafka.strimzi.io/v1beta2", ABSENT, "no-violation"),
+        ("kafka.strimzi.io/v1", False, "no-violation"),
+        ("kafka.strimzi.io/v1", "yes", "no-violation"),
+        (ABSENT, False, "no-violation"),
+        (ABSENT, ABSENT, "no-violation"),
+        (ABSENT, "yes", "no-violation"),
+        (3.5, ABSENT, "indeterminate"),
+        (3.5, True, "no-violation"),
     ],
 )
-def test_strimzi_api_version(version, expected):
-    given = {"context": {} if version is ABSENT else {"strimzi_api_version": version}}
-    assert ci.evaluate_rule(rule(STRIMZI), given) == expected
+def test_strimzi_api_version_is_checked_against_what_the_target_serves(version, served, expected):
+    context = {}
+    if version is not ABSENT:
+        context["strimzi_api_version"] = version
+    if served is not ABSENT:
+        context["strimzi_api_version_served"] = served
+    assert ci.evaluate_rule(rule(STRIMZI), {"context": context}) == expected
 
 
 def test_key_prefix_is_a_prefix_not_a_substring():
@@ -716,7 +733,8 @@ def test_wording_of_the_shipped_rules():
     assert "references" not in rules[ZK_FLAG]
     strimzi = rules[STRIMZI]
     assert "conversion tool" not in strimzi["remediation"]
-    assert "only v1alpha1 and v1beta1" in " ".join(strimzi["explanation"].split())
+    assert "an older target can still serve it" in " ".join(strimzi["explanation"].split())
+    assert "strimzi_api_version_served is false" in " ".join(strimzi["explanation"].split())
     assert strimzi["references"] == [
         "Strimzi blog, API conversion",
         "Strimzi documentation, Deploying and Managing: upgrading Strimzi",
@@ -810,3 +828,50 @@ def test_load_rules_refuses_a_duplicate_key(tmp_path):
     path.write_text("config_invariants:\n  - id: a\n    id: b\n", encoding="utf-8")
     with pytest.raises(ValueError, match="duplicate key 'id'"):
         ci.load_rules(path)
+
+
+# --- process.roles on a ZooKeeper target --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "roles, mode, expected",
+    [
+        ("", "zookeeper", "no-violation"),
+        ("   ", "zookeeper", "no-violation"),
+        (" \t\r\n", "zookeeper", "no-violation"),
+        ("", ABSENT, "no-violation"),
+        ("   ", ABSENT, "no-violation"),
+        ("", "ZooKeeper", "no-violation"),
+        ("", "kraft", "no-violation"),
+        ("broker", "zookeeper", "violation"),
+        (" broker ", "zookeeper", "violation"),
+        ("broker,controller", "zookeeper", "violation"),
+        ("broker", "kraft", "no-violation"),
+        ("broker", "both", "no-violation"),
+        ("broker", ABSENT, "indeterminate"),
+        ("broker", "ZooKeeper", "indeterminate"),
+        ("broker", "", "indeterminate"),
+    ],
+)
+def test_process_roles_fires_only_for_a_non_empty_value(roles, mode, expected):
+    context = {} if mode is ABSENT else {"kraft_mode": mode}
+    assert ci.evaluate_rule(rule(ROLES), {"config": {"process.roles": roles}, "context": context}) == expected
+
+
+@pytest.mark.parametrize("gate, verdict", [("tool-execution", "block"), ("proposal", "repair")])
+def test_an_empty_process_roles_on_a_zookeeper_target_passes_and_a_value_does_not(gate, verdict):
+    empty = ci.evaluate_config({"config": {"process.roles": ""}, "context": {"kraft_mode": "zookeeper"}}, gate)
+    assert (empty["verdict"], empty["violations"]) == ("pass", [])
+    blank = ci.evaluate_config({"config": {"process.roles": "   "}, "context": {"kraft_mode": "zookeeper"}}, gate)
+    assert (blank["verdict"], blank["violations"]) == ("pass", [])
+    unknown_mode = ci.evaluate_config({"config": {"process.roles": ""}}, gate)
+    assert (unknown_mode["verdict"], unknown_mode["violations"]) == ("pass", [])
+    full = ci.evaluate_config({"config": {"process.roles": "broker"}, "context": {"kraft_mode": "zookeeper"}}, gate)
+    assert (full["verdict"], [v["code"] for v in full["violations"]]) == (verdict, [ROLES])
+
+
+def test_the_process_roles_rule_says_what_the_kafka_documentation_says():
+    shipped = rule(ROLES)
+    assert shipped["label"] == "Non-empty process.roles on a ZooKeeper target"
+    assert "undefined or empty for ZooKeeper" in " ".join(shipped["explanation"].split())
+    assert "present" not in [c["op"] for group in shipped["when"].values() for c in group]

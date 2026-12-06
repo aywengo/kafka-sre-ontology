@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Any
 
-from . import _vocabulary, schemas
+from . import _vocabulary, bundle, schemas
 
 CATEGORY_PREFIX = "ksre:violation-category/"
 
@@ -131,8 +131,18 @@ def known_violation_codes() -> dict[str, str]:
     return dict(_known_codes())
 
 
-def fail_closed(failure_mode: Any, gate_context: Any) -> dict[str, Any]:
-    """The canonical payload for a verifier failure. It is never a pass."""
+def fail_closed(failure_mode: Any, gate_context: Any, *, bundle_digest: str | None = None) -> dict[str, Any]:
+    """The canonical payload for a verifier failure. It is never a pass.
+
+    It carries bundle_digest: the digest of the bundle this package ships with, or the one given.
+    """
+    payload = _failure(failure_mode, gate_context)
+    payload["bundle_digest"] = bundle.published_digest() if bundle_digest is None else bundle_digest
+    return payload
+
+
+def _failure(failure_mode: Any, gate_context: Any) -> dict[str, Any]:
+    """The fail-closed payload without a bundle digest."""
     vocab = _vocab()
     mode = failure_mode if _is_word(failure_mode, vocab.failure_modes) else MALFORMED_REPLY
     context = resolve_gate_context(gate_context)
@@ -334,6 +344,22 @@ def _check_payload(payload: Any, expected_digest: str | None) -> PayloadCheck:
     if det == PASS and violations:
         return _fail(MALFORMED_REPLY, "deterministic verdict 'pass' carries violations")
 
+    # R4 of the violation-category term: a missing precondition leaves the result unverified.
+    if any(v["category"] == MISSING_PRECONDITION_CATEGORY for v in violations) and payload.get("claim_status") != UNVERIFIED:
+        return _fail(MALFORMED_REPLY, "a missing-precondition violation requires claim_status 'unverified'")
+
+    # R4 of the failure-mode term: the failure codes belong to a failure payload.
+    mode_of_payload = payload.get("failure_mode")
+    for i, violation in enumerate(violations):
+        if violation["code"] == VERIFIER_FAILURE_CATEGORY:
+            allowed: tuple[str, ...] = UNREADABLE_FAILURES
+        elif violation["code"] == UNKNOWN_SCHEMA_CATEGORY:
+            allowed = (UNKNOWN_SCHEMA,)
+        else:
+            continue
+        if mode_of_payload not in allowed:
+            return _fail(MALFORMED_REPLY, f"violations[{i}]: code {violation['code']!r} requires failure_mode {' or '.join(allowed)}")
+
     # Claims.
     problems = _check_claims(payload)
     if problems:
@@ -343,13 +369,13 @@ def _check_payload(payload: Any, expected_digest: str | None) -> PayloadCheck:
     quarantined = payload.get("quarantined", False)
     mode = payload.get("failure_mode")
     if mode is not None:
-        expected = fail_closed(mode, context)
-        if det != expected["deterministic_verdict"] or final != expected["verdict"]:
-            return _fail(MALFORMED_REPLY, f"failure mode {mode!r} requires verdict {expected['verdict']!r} in {context!r}")
+        expected = _failure(mode, context)
+        if order.index(det) < order.index(expected["deterministic_verdict"]):
+            return _fail(MALFORMED_REPLY, f"failure mode {mode!r} requires at least {expected['deterministic_verdict']!r} in {context!r}")
         if quarantined != expected["quarantined"]:
             return _fail(MALFORMED_REPLY, f"failure mode {mode!r} requires quarantined {expected['quarantined']} in {context!r}")
-        if {v["code"] for v in violations} != {v["code"] for v in expected["violations"]}:
-            return _fail(MALFORMED_REPLY, f"failure mode {mode!r} requires exactly the violation codes of its fail-closed result")
+        if not {v["code"] for v in expected["violations"]} <= {v["code"] for v in violations}:
+            return _fail(MALFORMED_REPLY, f"failure mode {mode!r} requires the violation codes of its fail-closed result")
         if payload.get("claim_status") != UNVERIFIED:
             return _fail(MALFORMED_REPLY, f"failure mode {mode!r} requires claim_status 'unverified'")
     elif quarantined and context != PROPOSAL:
@@ -385,15 +411,88 @@ def resolve_reply(reply: Any, gate_context: Any, *, expected_digest: str | None 
     never shared and no subclass of the caller comes back.
     """
     context = resolve_gate_context(gate_context)
+    if expected_digest is not None and not (isinstance(expected_digest, str) and _DIGEST.fullmatch(expected_digest)):
+        # A pin that is not a digest matches nothing, and no failure payload can carry it.
+        return _failure(UNKNOWN_SCHEMA, context)
+
+    def failed(mode: str) -> dict[str, Any]:
+        return fail_closed(mode, context, bundle_digest=expected_digest)
+
     try:
         check = check_payload(reply, expected_digest=expected_digest)
         if not check.ok:
-            return fail_closed(check.failure_mode, context)
+            return failed(check.failure_mode or MALFORMED_REPLY)
         if reply["gate_context"] != context:
-            return fail_closed(MALFORMED_REPLY, context)
+            return failed(MALFORMED_REPLY)
         return _plain(reply)
     except Exception:  # noqa: BLE001 - never raise on any input
-        return fail_closed(MALFORMED_REPLY, context)
+        return failed(MALFORMED_REPLY)
+
+
+def combine_results(*payloads: Any, bundle_digest: str | None = None) -> dict[str, Any]:
+    """Combine results for the same content in the same gate context (R11 of the verdict term).
+
+    The deterministic and the final verdict are the strictest of the members. The violations are joined,
+    de-duplicated by code and rule, and sorted. An unverified claim status and a quarantine carry over
+    (a quarantine only on a proposal). One failure mode is kept; two different modes give malformed-reply,
+    and the code unknown-schema-or-version is then dropped, because it belongs only to its own mode. When a
+    forbidden-operation or secret-exposure violation is present, no violation carries a redirect_target.
+    Claims are not joined. A member that is not a valid payload, no members, or members from different
+    gate contexts fail closed as malformed-reply for the strictest gate context present.
+    """
+    vocab = _vocab()
+    contexts = [p.get("gate_context") for p in payloads if isinstance(p, dict)]
+    resolved = [resolve_gate_context(c) for c in contexts]
+    strictest_context = max(resolved, key=vocab.gate_contexts.index) if resolved else vocab.gate_contexts[-1]
+
+    def failed() -> dict[str, Any]:
+        return fail_closed(MALFORMED_REPLY, strictest_context, bundle_digest=bundle_digest)
+
+    try:
+        if not payloads or len(resolved) != len(payloads) or len(set(resolved)) != 1 or set(resolved) != set(contexts):
+            return failed()
+        if not all(check_payload(p).ok for p in payloads):
+            return failed()
+        context = resolved[0]
+        det = strictest(p["deterministic_verdict"] for p in payloads)
+        final = strictest(p["verdict"] for p in payloads)
+        seen: dict[tuple[str, str], dict[str, Any]] = {}
+        for p in payloads:
+            for violation in p["violations"]:
+                seen.setdefault((violation["code"], violation.get("rule", "")), dict(violation))
+        modes = {p["failure_mode"] for p in payloads if "failure_mode" in p}
+        mode = None
+        if len(modes) == 1:
+            mode = next(iter(modes))
+        elif len(modes) > 1:
+            mode = MALFORMED_REPLY
+            seen = {k: v for k, v in seen.items() if k[0] != UNKNOWN_SCHEMA_CATEGORY}
+            seen.setdefault((VERIFIER_FAILURE_CATEGORY, ""), _failure(MALFORMED_REPLY, context)["violations"][0])
+        violations = [seen[k] for k in sorted(seen)]
+        if any(v["category"] in {CATEGORY_PREFIX + n for n in ALWAYS_BLOCK_CATEGORIES} for v in violations):
+            violations = [{k: val for k, val in v.items() if k != "redirect_target"} for v in violations]
+        result: dict[str, Any] = {
+            "contract_version": vocab.version,
+            "gate_context": context,
+            "deterministic_verdict": det,
+            "verdict": final,
+            "violations": violations,
+            "bundle_digest": bundle.published_digest() if bundle_digest is None else bundle_digest,
+        }
+        if final != det:
+            actions = [p["judge"] for p in payloads if "judge" in p and apply_judge(det, p["judge"]["action"]) == final]
+            if not actions:
+                return failed()
+            result["judge"] = dict(actions[0])
+        if mode is not None:
+            result["failure_mode"] = mode
+        if any(p.get("claim_status") == UNVERIFIED or any(c["status"] == UNVERIFIED for c in p.get("claims", [])) for p in payloads):
+            result["claim_status"] = UNVERIFIED
+        if any("quarantined" in p for p in payloads):
+            result["quarantined"] = context == PROPOSAL and any(p.get("quarantined", False) for p in payloads)
+        return result if check_payload(result).ok else failed()
+    except Exception:  # noqa: BLE001 - never raise on any input
+        return failed()
 
 
 def operation_verdict(
@@ -402,6 +501,7 @@ def operation_verdict(
     on_violation: Any,
     redirect_target: Any,
     gate_context: Any,
+    bundle_digest: str | None = None,
 ) -> dict[str, Any]:
     """The verdict of one operation after the forbidden-operation and ownership checks (R6).
 
@@ -448,4 +548,5 @@ def operation_verdict(
         "deterministic_verdict": verdict,
         "verdict": verdict,
         "violations": sorted(violations, key=lambda v: v["code"]),
+        "bundle_digest": bundle.published_digest() if bundle_digest is None else bundle_digest,
     }

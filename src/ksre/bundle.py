@@ -1,7 +1,7 @@
 """The contract bundle: which files make it up, and its SHA-256 digest.
 
 The bundle is every definitions, operational and conformance .yaml or .yml file and every
-schema/*.json file under the bundle root. Files whose name starts with a dot are ignored. The
+schema/*.json file under the bundle root, at any depth. A path with a part that starts with a dot is ignored. The
 root is the parent of the schema directory, so a source checkout and an installed wheel hash the same logical paths. The
 manifest and the README are not part of the bundle.
 """
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -48,10 +49,25 @@ def bundle_files(root: Path | None = None) -> list[str]:
         for directory, patterns in PATTERNS
         if (base / directory).is_dir()
         for pattern in patterns
-        for p in (base / directory).glob(pattern)
-        if p.is_file() and not p.name.startswith(".")
+        for p in (base / directory).rglob(pattern)
+        if p.is_file() and not any(part.startswith(".") for part in p.relative_to(base).parts)
     ]
     return sorted(found)
+
+
+@cache
+def published_digest() -> str:
+    """The digest of the bundle this package ships with.
+
+    Read once from the committed manifest. When the manifest cannot be read, it is computed from the files.
+    """
+    try:
+        digest = json.loads(manifest_path().read_text(encoding="utf-8"))["digest"]
+        if isinstance(digest, str) and digest:
+            return digest
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return str(compute()["digest"])
 
 
 def file_sha256(path: Path) -> str:
@@ -118,7 +134,16 @@ def check(root: Path | None = None, version: str | None = None) -> list[str]:
     path = manifest_path(root)
     try:
         manifest = json.loads(path.read_text(encoding="utf-8"))
-        committed = {e["path"]: e["sha256"] for e in manifest["files"]}
+        listed = manifest["files"]
+        if not isinstance(listed, list):
+            raise ValueError("files is not a list")
+        committed: dict[str, str] = {}
+        for entry in listed:
+            if not (isinstance(entry, dict) and isinstance(entry.get("path"), str) and isinstance(entry.get("sha256"), str)):
+                raise ValueError("a files entry is not an object with a path and a sha256 string")
+            if entry["path"] in committed:
+                raise ValueError(f"the path {entry['path']!r} is listed twice")
+            committed[entry["path"]] = entry["sha256"]
         if manifest.get("algorithm") != ALGORITHM or not isinstance(manifest.get("digest"), str):
             raise ValueError("bad algorithm or digest")
     except (OSError, ValueError, KeyError, TypeError) as exc:

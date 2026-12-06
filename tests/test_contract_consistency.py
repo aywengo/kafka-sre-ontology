@@ -242,6 +242,26 @@ def test_dotfiles_are_ignored(copy_of_bundle):
     assert bundle.check(copy_of_bundle) == []
 
 
+def test_nested_files_are_part_of_the_bundle(copy_of_bundle):
+    before = bundle.compute(copy_of_bundle)["digest"]
+    nested = copy_of_bundle / "operational" / "extra"
+    nested.mkdir()
+    (nested / "rule.yaml").write_text('version: "0.3.0"\n', encoding="utf-8")
+    assert "operational/extra/rule.yaml" in bundle.bundle_files(copy_of_bundle)
+    assert bundle.compute(copy_of_bundle)["digest"] != before
+    assert "operational/extra/rule.yaml: in the bundle but not in the manifest" in bundle.check(copy_of_bundle)
+
+
+def test_files_inside_a_dot_directory_are_ignored(copy_of_bundle):
+    before = bundle.compute(copy_of_bundle)["digest"]
+    hidden = copy_of_bundle / "operational" / ".cache" / "deep"
+    hidden.mkdir(parents=True)
+    (hidden / "rule.yaml").write_text("x\n", encoding="utf-8")
+    assert not [p for p in bundle.bundle_files(copy_of_bundle) if ".cache" in p]
+    assert bundle.compute(copy_of_bundle)["digest"] == before
+    assert bundle.check(copy_of_bundle) == []
+
+
 @pytest.mark.parametrize("rel", ["operational/config_invariants.yaml", "conformance/parity.yaml", "definitions/verification.yaml"])
 def test_check_compares_the_manifest_version_with_each_versioned_file(copy_of_bundle, rel):
     path = copy_of_bundle / rel

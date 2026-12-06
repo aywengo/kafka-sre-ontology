@@ -36,7 +36,8 @@
       "properties": {
         "reply": {},
         "failure": { "type": "string", "enum": ["timeout", "verifier-unreachable"] },
-        "expected_digest": { "description": "A bundle digest the harness pinned. A reply without it, or with another one, is unknown-schema-or-version.", "type": "string" }
+        "expected_digest": { "description": "A bundle digest the harness pinned. A reply without it, or with another one, is unknown-schema-or-version.", "type": "string" },
+        "operation": { "description": "An operation checked beside the reply. Its result and the resolved reply are combined (ksre:verification-verdict/R11).", "$ref": "#/$defs/operation_input" }
       }
     },
     "operation_input": {
@@ -67,6 +68,7 @@
         "violation_codes": { "description": "The distinct violation codes, sorted. Not used by judge cases.", "type": "array", "items": { "$ref": "#/$defs/full_id" } },
         "claim_status": { "const": "unverified" },
         "quarantined": { "type": "boolean" },
+        "redirect_target": { "description": "The redirect_target of the result, when it carries one.", "type": "string" },
         "failure_mode": {
           "type": "string",
           "enum": ["unknown-schema-or-version", "malformed-reply", "timeout", "verifier-unreachable"]

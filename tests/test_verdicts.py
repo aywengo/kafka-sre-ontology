@@ -384,10 +384,12 @@ def test_check_payload_enforces_failure_mode_consistency():
     assert verdicts.check_payload(good).ok
     for change in (
         {"quarantined": False},
-        {"verdict": "block", "deterministic_verdict": "block"},
         {"failure_mode": "unknown-schema-or-version"},  # quarantined would have to be false
+        {"deterministic_verdict": "escalate", "verdict": "escalate"},  # below the row of the table
     ):
         assert mode_of(verdicts.check_payload({**good, **change})) == "malformed-reply", change
+    stricter = {**good, "verdict": "block", "deterministic_verdict": "block"}
+    assert verdicts.check_payload(stricter).ok  # a stricter verdict than the table's is valid
     tool = verdicts.fail_closed("timeout", "tool-execution")
     assert mode_of(verdicts.check_payload({**tool, "quarantined": True})) == "malformed-reply"
     assert mode_of(verdicts.check_payload({**tool, "verdict": "repair", "deterministic_verdict": "repair"})) == "malformed-reply"
@@ -856,9 +858,26 @@ R9_CASES = [
 ]
 
 
-@pytest.mark.parametrize("code, category, gate, det, accepted", R9_CASES)
+FAILURE_CODES = (FAILURE, UNKNOWN_SCHEMA)
+R9_PAYLOAD_CASES = [c for c in R9_CASES if c[0] not in FAILURE_CODES]
+R9_FAILURE_CASES = [c for c in R9_CASES if c[0] in FAILURE_CODES]
+
+
+def r9_payload(code, category, gate, det):
+    extra = {"claim_status": "unverified"} if code == MISSING else {}
+    return payload(det, gate_context=gate, violations=coded(code, category), **extra)
+
+
+@pytest.mark.parametrize("code, category, gate, det, accepted", R9_FAILURE_CASES)
+def test_the_minimum_verdict_of_a_failure_code_is_the_row_of_the_table(code, category, gate, det, accepted):
+    needed = verdicts.required_verdict(code, gate)
+    order = ["pass", "escalate", "repair", "block"]
+    assert (order.index(det) >= order.index(needed)) is accepted
+
+
+@pytest.mark.parametrize("code, category, gate, det, accepted", R9_PAYLOAD_CASES)
 def test_a_verdict_must_be_at_least_as_strict_as_its_codes_require(code, category, gate, det, accepted):
-    check = verdicts.check_payload(payload(det, gate_context=gate, violations=coded(code, category)))
+    check = verdicts.check_payload(r9_payload(code, category, gate, det))
     if accepted:
         assert check.ok, check.problems
     else:
@@ -866,9 +885,9 @@ def test_a_verdict_must_be_at_least_as_strict_as_its_codes_require(code, categor
         assert "requires at least" in check.problems[0]
 
 
-@pytest.mark.parametrize("code, category, gate, det, accepted", R9_CASES)
+@pytest.mark.parametrize("code, category, gate, det, accepted", R9_PAYLOAD_CASES)
 def test_resolve_reply_applies_the_required_verdict(code, category, gate, det, accepted):
-    result = verdicts.resolve_reply(payload(det, gate_context=gate, violations=coded(code, category)), gate)
+    result = verdicts.resolve_reply(r9_payload(code, category, gate, det), gate)
     if accepted:
         assert "failure_mode" not in result
         assert result["deterministic_verdict"] == det
@@ -949,12 +968,13 @@ def test_a_canonical_failure_payload_is_valid(mode, gate):
 def test_a_failure_payload_with_other_codes_or_no_claim_status_is_malformed(gate):
     good = verdicts.fail_closed("timeout", gate)
     other_code = {**good, "violations": coded(UNSAT)}
-    extra_code = {**good, "violations": good["violations"] + coded(UNSAT)}
     wrong_category_code = {**good, "violations": coded(UNKNOWN_SCHEMA)}
     no_claim_status = {k: v for k, v in good.items() if k != "claim_status"}
     other_claim_status = {**good, "claim_status": "observed"}
-    for bad in (other_code, extra_code, wrong_category_code, no_claim_status, other_claim_status):
+    for bad in (other_code, wrong_category_code, no_claim_status, other_claim_status):
         assert mode_of(verdicts.check_payload(bad)) == "malformed-reply"
+    extra_code = {**good, "violations": good["violations"] + coded(UNSAT)}
+    assert verdicts.check_payload(extra_code).ok  # the failure code is there, and the verdict satisfies the other code
 
 
 # operation_verdict: fail closed on anything unrecognised (ksre:verification-verdict/R10)
@@ -1001,16 +1021,271 @@ def test_operation_verdict_mapping(forbidden, on_violation, target, verdict, cod
     assert verdicts.check_payload(result).ok
 
 
-def test_a_helper_payload_needs_the_pinned_digest_stamped_by_the_verifier():
+# --- the digest the helpers carry and the pinned round trip -------------------------------------------------------------
+
+PUBLISHED = json.loads((Path(__file__).resolve().parent.parent / "contract-manifest.json").read_text(encoding="utf-8"))["digest"]
+OTHER_DIGEST = "sha256:" + "0" * 64
+
+# failure mode, gate context -> verdict, quarantined
+FAILURE_TABLE = [
+    ("unknown-schema-or-version", "tool-execution", "block", False),
+    ("unknown-schema-or-version", "proposal", "repair", False),
+    ("malformed-reply", "tool-execution", "block", False),
+    ("malformed-reply", "proposal", "repair", True),
+    ("timeout", "tool-execution", "block", False),
+    ("timeout", "proposal", "repair", True),
+    ("verifier-unreachable", "tool-execution", "block", False),
+    ("verifier-unreachable", "proposal", "repair", True),
+]
+
+
+def test_the_published_digest_is_the_one_in_the_manifest():
+    from ksre import bundle
+
+    assert bundle.published_digest() == PUBLISHED
+    assert PUBLISHED.startswith("sha256:") and len(PUBLISHED) == 71
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_helper_payloads_carry_the_digest_of_the_bundle_they_ship_with(gate):
     from ksre import config_invariants
 
-    pinned = "sha256:" + "a" * 64
+    operation = dict(forbidden_operations=[], on_violation=None, redirect_target=None, gate_context=gate)
+    clean = {"config": {"min.insync.replicas": 2, "replication.factor": 3}}
+    assert verdicts.fail_closed("timeout", gate)["bundle_digest"] == PUBLISHED
+    assert config_invariants.evaluate_config(clean, gate)["bundle_digest"] == PUBLISHED
+    assert config_invariants.evaluate_config("wrong shape", gate)["bundle_digest"] == PUBLISHED
+    assert verdicts.operation_verdict(**operation)["bundle_digest"] == PUBLISHED
+    assert verdicts.fail_closed("timeout", gate, bundle_digest=OTHER_DIGEST)["bundle_digest"] == OTHER_DIGEST
+    assert config_invariants.evaluate_config(clean, gate, bundle_digest=OTHER_DIGEST)["bundle_digest"] == OTHER_DIGEST
+    assert verdicts.operation_verdict(**operation, bundle_digest=OTHER_DIGEST)["bundle_digest"] == OTHER_DIGEST
+    for result in (verdicts.fail_closed("timeout", gate), config_invariants.evaluate_config(clean, gate), verdicts.operation_verdict(**operation)):
+        assert verdicts.check_payload(result, expected_digest=PUBLISHED).ok
+
+
+@pytest.mark.parametrize("mode, gate, verdict, quarantined", FAILURE_TABLE)
+def test_a_failure_payload_survives_a_pinned_round_trip(mode, gate, verdict, quarantined):
+    result = verdicts.resolve_reply(verdicts.fail_closed(mode, gate), gate, expected_digest=PUBLISHED)
+    assert result["failure_mode"] == mode
+    assert result["verdict"] == verdict
+    assert result["deterministic_verdict"] == verdict
+    assert result["claim_status"] == "unverified"
+    assert result["quarantined"] is quarantined
+    assert result["bundle_digest"] == PUBLISHED
+
+
+@pytest.mark.parametrize("mode, gate, verdict, quarantined", FAILURE_TABLE)
+def test_a_failure_made_without_a_pin_has_the_same_table_values(mode, gate, verdict, quarantined):
+    result = verdicts.fail_closed(mode, gate)
+    assert (result["failure_mode"], result["verdict"], result["claim_status"], result["quarantined"]) == (mode, verdict, "unverified", quarantined)
+
+
+IDEMPOTENT_INPUTS = [
+    ("not an object", "malformed reply"),
+    (None, "none"),
+    ({"contract_version": "1.0.0", "outcome": {"nested": [1]}}, "unknown version"),
+    (verdicts.fail_closed("timeout", "proposal"), "timeout payload"),
+    (verdicts.fail_closed("timeout", "tool-execution"), "timeout payload of the other context"),
+    ({**payload("pass"), "bundle_digest": PUBLISHED}, "valid pass for tool-execution"),
+    ({**payload("pass", gate_context="proposal"), "bundle_digest": PUBLISHED}, "valid pass for proposal"),
+    (payload("pass"), "pass without a digest"),
+    ({**payload("block"), "bundle_digest": OTHER_DIGEST}, "block with another digest"),
+]
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+@pytest.mark.parametrize("pin", [PUBLISHED, OTHER_DIGEST, None, "latest", "", 5])
+@pytest.mark.parametrize("reply, label", IDEMPOTENT_INPUTS, ids=[i[1] for i in IDEMPOTENT_INPUTS])
+def test_resolving_is_idempotent(reply, label, pin, gate):
+    first = verdicts.resolve_reply(reply, gate, expected_digest=pin)
+    assert verdicts.resolve_reply(first, gate, expected_digest=pin) == first
+
+
+@pytest.mark.parametrize("gate, verdict, quarantined", [("tool-execution", "block", False), ("proposal", "repair", False)])
+def test_a_reply_without_a_digest_under_a_pin_is_unknown_schema_or_version(gate, verdict, quarantined):
+    result = verdicts.resolve_reply(payload("pass", gate_context=gate), gate, expected_digest=PUBLISHED)
+    assert (result["failure_mode"], result["verdict"], result["quarantined"]) == ("unknown-schema-or-version", verdict, quarantined)
+    assert result["bundle_digest"] == PUBLISHED
+
+
+@pytest.mark.parametrize("gate, verdict, quarantined", [("tool-execution", "block", False), ("proposal", "repair", False)])
+def test_a_reply_with_another_digest_under_a_pin_is_unknown_schema_or_version(gate, verdict, quarantined):
+    for reply in (
+        {**payload("pass", gate_context=gate), "bundle_digest": OTHER_DIGEST},
+        verdicts.fail_closed("timeout", gate, bundle_digest=OTHER_DIGEST),
+    ):
+        result = verdicts.resolve_reply(reply, gate, expected_digest=PUBLISHED)
+        assert (result["failure_mode"], result["verdict"], result["claim_status"], result["quarantined"]) == (
+            "unknown-schema-or-version",
+            verdict,
+            "unverified",
+            quarantined,
+        )
+        assert result["bundle_digest"] == PUBLISHED
+
+
+def test_a_valid_reply_with_the_pinned_digest_is_kept():
+    reply = {**payload("pass"), "bundle_digest": PUBLISHED}
+    assert verdicts.resolve_reply(reply, "tool-execution", expected_digest=PUBLISHED) == reply
+    assert verdicts.resolve_reply(reply, "tool-execution") == reply  # no pin: the field is not compared
+
+
+def test_a_clean_helper_payload_passes_under_the_published_pin():
+    from ksre import config_invariants
+
+    clean = {"config": {"min.insync.replicas": 2, "replication.factor": 3}}
+    for gate in CONTEXTS:
+        result = verdicts.resolve_reply(config_invariants.evaluate_config(clean, gate), gate, expected_digest=PUBLISHED)
+        assert (result["verdict"], result["violations"]) == ("pass", [])
+
+
+# --- a missing precondition and the failure codes ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("gate, det", [("proposal", "repair"), ("tool-execution", "block"), ("proposal", "block")])
+@pytest.mark.parametrize("claim", [{}, {"claim_status": "observed"}, {"claim_status": "cited"}])
+def test_a_missing_precondition_without_an_unverified_status_is_malformed(gate, det, claim):
+    check = verdicts.check_payload(payload(det, gate_context=gate, violations=coded(MISSING), **claim))
+    assert mode_of(check) == "malformed-reply"
+    assert "claim_status 'unverified'" in check.problems[0]
+
+
+@pytest.mark.parametrize("gate, det", [("proposal", "repair"), ("tool-execution", "block")])
+def test_a_missing_precondition_with_an_unverified_status_is_valid(gate, det):
+    assert verdicts.check_payload(payload(det, gate_context=gate, violations=coded(MISSING), claim_status="unverified")).ok
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_a_failure_code_without_a_failure_mode_is_malformed(gate):
+    det = "block" if gate == "tool-execution" else "repair"
+    for code in (FAILURE, UNKNOWN_SCHEMA):
+        check = verdicts.check_payload(payload(det, gate_context=gate, violations=coded(code), claim_status="unverified"))
+        assert mode_of(check) == "malformed-reply"
+        assert "requires failure_mode" in check.problems[0]
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_a_failure_code_needs_the_matching_failure_mode(gate):
+    good = verdicts.fail_closed("timeout", gate)
+    unknown = verdicts.fail_closed("unknown-schema-or-version", gate)
+    assert verdicts.check_payload(good).ok and verdicts.check_payload(unknown).ok
+    for mode in ("malformed-reply", "verifier-unreachable"):
+        assert verdicts.check_payload({**good, "failure_mode": mode}).ok
+    assert mode_of(verdicts.check_payload({**good, "violations": coded(UNKNOWN_SCHEMA)})) == "malformed-reply"
+    assert mode_of(verdicts.check_payload({**unknown, "violations": coded(FAILURE)})) == "malformed-reply"
+    assert mode_of(verdicts.check_payload({**good, "failure_mode": "unknown-schema-or-version"})) == "malformed-reply"
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_the_requirements_of_a_failure_are_enforced_from_the_code_too(gate):
+    good = verdicts.fail_closed("timeout", gate)
+    wrong_flag = {**good, "quarantined": gate == "tool-execution"}
+    observed = {**good, "claim_status": "observed"}
+    no_status = {k: v for k, v in good.items() if k != "claim_status"}
+    no_mode = {k: v for k, v in good.items() if k != "failure_mode"}
+    for bad in (wrong_flag, observed, no_status, no_mode):
+        assert mode_of(verdicts.check_payload(bad)) == "malformed-reply"
+    unknown = verdicts.fail_closed("unknown-schema-or-version", gate)
+    for bad in (
+        {k: v for k, v in unknown.items() if k != "claim_status"},
+        {**unknown, "claim_status": "observed"},
+        {**unknown, "quarantined": True},
+    ):
+        assert mode_of(verdicts.check_payload(bad)) == "malformed-reply"
+
+
+# --- combining results ---------------------------------------------------------------------------------------------------
+
+SECRET_OPERATION = dict(forbidden_operations=[SECRET_READ], on_violation=None, redirect_target=None)
+REDIRECT_OPERATION = dict(forbidden_operations=[], on_violation="deny_and_redirect_to_gitops", redirect_target=GITOPS)
+
+
+def codes_of(result):
+    return [v["code"] for v in result["violations"]]
+
+
+@pytest.mark.parametrize("mode", ["malformed-reply", "timeout", "verifier-unreachable"])
+def test_a_failed_verification_does_not_lower_a_forbidden_operation(mode):
+    for gate, quarantined in (("tool-execution", False), ("proposal", True)):
+        op = verdicts.operation_verdict(gate_context=gate, **SECRET_OPERATION)
+        result = verdicts.combine_results(op, verdicts.fail_closed(mode, gate))
+        assert (result["verdict"], result["deterministic_verdict"]) == ("block", "block")
+        assert codes_of(result) == [FORBIDDEN, SECRET, FAILURE]
+        assert (result["claim_status"], result["quarantined"], result["failure_mode"]) == ("unverified", quarantined, mode)
+        assert verdicts.check_payload(result, expected_digest=PUBLISHED).ok
+
+
+def test_a_forbidden_operation_beside_an_unknown_version_is_block_and_not_quarantined():
+    for gate in CONTEXTS:
+        op = verdicts.operation_verdict(gate_context=gate, **SECRET_OPERATION)
+        result = verdicts.combine_results(op, verdicts.fail_closed("unknown-schema-or-version", gate))
+        assert (result["verdict"], result["quarantined"], result["failure_mode"]) == ("block", False, "unknown-schema-or-version")
+        assert codes_of(result) == [FORBIDDEN, SECRET, UNKNOWN_SCHEMA]
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_a_forbidden_operation_beside_a_valid_pass_is_block(gate):
+    op = verdicts.operation_verdict(gate_context=gate, **SECRET_OPERATION)
+    result = verdicts.combine_results(op, payload("pass", gate_context=gate))
+    assert result["verdict"] == "block"
+    assert codes_of(result) == [FORBIDDEN, SECRET]
+    assert "claim_status" not in result and "failure_mode" not in result
+
+
+def test_a_redirect_is_kept_beside_a_failure_and_dropped_beside_a_forbidden_operation():
+    op = verdicts.operation_verdict(gate_context="proposal", **REDIRECT_OPERATION)
+    result = verdicts.combine_results(op, verdicts.fail_closed("malformed-reply", "proposal"))
+    assert (result["verdict"], result["quarantined"], codes_of(result)) == ("repair", True, [OWNERSHIP, FAILURE])
+    assert result["violations"][0]["redirect_target"] == GITOPS
+    forbidden = verdicts.operation_verdict(gate_context="proposal", **SECRET_OPERATION)
+    mixed = {**payload("block", gate_context="proposal", violations=[{**coded(OWNERSHIP)[0], "redirect_target": GITOPS}])}
+    both = verdicts.combine_results(forbidden, {**mixed, "deterministic_verdict": "block", "verdict": "block"})
+    assert codes_of(both) == [FORBIDDEN, OWNERSHIP, SECRET]
+    assert all("redirect_target" not in v for v in both["violations"])
+
+
+def test_combining_joins_removes_duplicates_and_takes_the_strictest_verdict():
+    one = payload("escalate", violations=coded(EQUALS, AVAILABILITY, rule=EQUALS))
+    two = payload("block", violations=coded(UNSAT) + coded(EQUALS, AVAILABILITY, rule=EQUALS))
+    result = verdicts.combine_results(one, two)
+    assert result["verdict"] == "block"
+    assert codes_of(result) == [EQUALS, UNSAT]
+    assert result["contract_version"] == "0.3.0"
+    assert verdicts.check_payload(result).ok
+
+
+def test_unverified_status_and_quarantine_carry_over_only_on_a_proposal():
+    quarantined = payload("repair", gate_context="proposal", violations=coded(UNSAT), claim_status="unverified", quarantined=True)
+    plain = payload("repair", gate_context="proposal", violations=coded(UNSAT))
+    result = verdicts.combine_results(plain, quarantined)
+    assert (result["claim_status"], result["quarantined"]) == ("unverified", True)
+    assert "claim_status" not in verdicts.combine_results(plain, plain)
+
+
+def test_two_different_failure_modes_give_malformed_reply():
     for gate, verdict in (("tool-execution", "block"), ("proposal", "repair")):
-        clean = config_invariants.evaluate_config({"config": {"min.insync.replicas": 2, "replication.factor": 3}}, gate)
-        assert "bundle_digest" not in clean
-        unstamped = verdicts.resolve_reply(clean, gate, expected_digest=pinned)
-        assert unstamped["verdict"] == verdict
-        assert [v["code"] for v in unstamped["violations"]] == ["ksre:violation-category/unknown-schema-or-version"]
-        stamped = verdicts.resolve_reply({**clean, "bundle_digest": pinned}, gate, expected_digest=pinned)
-        assert stamped["verdict"] == "pass"
-        assert stamped["violations"] == []
+        result = verdicts.combine_results(verdicts.fail_closed("unknown-schema-or-version", gate), verdicts.fail_closed("timeout", gate))
+        assert (result["failure_mode"], result["verdict"], codes_of(result)) == ("malformed-reply", verdict, [FAILURE])
+        assert verdicts.check_payload(result).ok
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        (),
+        ("not an object",),
+        (payload("pass"), {"contract_version": "0.3.0"}),
+        (payload("pass"), payload("pass", gate_context="proposal")),
+        (payload("pass"), payload("pass", gate_context="elsewhere")),
+    ],
+)
+def test_a_mismatch_or_an_invalid_member_fails_closed(members):
+    result = verdicts.combine_results(*members)
+    assert result["failure_mode"] == "malformed-reply"
+    assert result["verdict"] == "block"
+    assert result["bundle_digest"] == PUBLISHED
+
+
+def test_the_context_of_a_failed_combination_is_the_strictest_one_present():
+    assert verdicts.combine_results(payload("pass", gate_context="proposal"), "bad")["verdict"] == "repair"
+    assert verdicts.combine_results(payload("pass", gate_context="proposal"), payload("pass"))["verdict"] == "block"

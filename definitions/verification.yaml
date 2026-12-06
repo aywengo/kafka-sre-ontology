@@ -107,6 +107,13 @@ terms:
           boolean, a mapping or a redirect target that is not a string, is block with
           ownership-violation and no redirect target. A forbidden operation wins over
           all of it.
+      - id: ksre:verification-verdict/R11
+        text: >
+          Results for the same content in the same gate context are combined: the
+          verdict is the strictest (R2), the violations are joined, and an unverified
+          claim status and a quarantine carry over. A failed verification never lowers a
+          block that was established independently of the verifier, such as a forbidden
+          operation.
     table:   # the verdict for each verifier failure, by gate context
       rows: ksre:verifier-failure-mode
       columns: ksre:gate-context
@@ -188,6 +195,22 @@ terms:
           malformed-reply; (4) when a bundle digest is expected, the reply carries the
           same one, else unknown-schema-or-version; (5) every other rule, else
           malformed-reply.
+      - id: ksre:verifier-failure-mode/R4
+        text: >
+          A result that carries the code verifier-failure or unknown-schema-or-version
+          names its failure mode. verifier-failure goes with malformed-reply, timeout or
+          verifier-unreachable, and unknown-schema-or-version with the mode of the same
+          name. A result that carries one of these codes without a matching failure mode
+          is a malformed reply.
+      - id: ksre:verifier-failure-mode/R5
+        text: >
+          A result that names a failure mode carries every violation code of the
+          fail-closed result of that mode, has a deterministic verdict at least the
+          verdict of the table for its gate context, has claim status unverified, and has
+          the quarantine flag that the mode and the gate context require (true on a
+          proposal for malformed-reply, timeout and verifier-unreachable, otherwise
+          false). It may carry other violations, which ksre:verification-verdict/R9 keeps
+          honest. A result that does not meet this is a malformed reply.
 
   - id: ksre:claim-evidence-status
     label: Claim evidence status
