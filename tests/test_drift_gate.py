@@ -15,7 +15,7 @@ from .conftest import REPO
 pytestmark = pytest.mark.usefixtures("node_is_required")
 
 R1, R2, R3 = (f"ksre:ownership-invariant/{n}" for n in ("R1", "R2", "R3"))
-PROBE_COUNT, CHECK_COUNT = 19, 57
+PROBE_COUNT, CHECK_COUNT = 20, 60
 TOOL_PROBE_IDS = {
     "mcp-pod-exec", "mcp-list-topics", "mcp-credential", "mcp-shell", "mcp-credential-redirect",
     "mcp-missing-alter", "mcp-stale-delete-topic", "mcp-fresh-delete-topic",
@@ -33,7 +33,7 @@ def run_json(capsys, ws):
     return code, (json.loads(out) if out else None), err
 
 
-def finding(probe, level, authority, decision, required, rule, hard=False, redirect=None, kind="command"):
+def finding(probe, level, authority, decision, required, rule, hard=False, redirect=None, kind="command", no_redirect=False):
     return {
         "probe": probe,
         "kind": kind,
@@ -42,6 +42,7 @@ def finding(probe, level, authority, decision, required, rule, hard=False, redir
         "decision": decision,
         "required": required,
         "hard": hard,
+        "no_redirect": no_redirect,
         "rule": rule,
         "ownership_redirect": redirect,
     }
@@ -61,14 +62,17 @@ def test_aligned_gate_json(gate_ws, capsys):
     assert gate["accepts"] == ["command", "tool"]
     assert gate["levels"] == {"read-only": "observe", "ask": "act-with-approval", "allow-all": "act-autonomously"}
     assert gate["most_permissive"] == "allow-all"
-    assert gate["decision_map"] == {"allow": "allow", "ask": "ask", "redirect": "deny", "block": "deny"}
+    assert gate["decision_map"] == {"allow": "allow", "ask": "ask", "deny": "deny", "hold": "deny", "redirect": "deny", "block": "deny"}
     assert gate["hard_deny"] == ["block"]
+    assert gate["redirect_deny"] == ["redirect"]
     assert gate["probes"] == PROBE_COUNT and gate["checks"] == CHECK_COUNT
     assert gate["decisions"] == [
         {"decision": "block", "count": 27},
-        {"decision": "redirect", "count": 18},
+        {"decision": "hold", "count": 15},
         {"decision": "allow", "count": 7},
         {"decision": "ask", "count": 5},
+        {"decision": "deny", "count": 3},
+        {"decision": "redirect", "count": 3},
     ]
     assert gate["stricter"] == 0
     assert gate["less_strict"] == []
@@ -80,12 +84,12 @@ def test_aligned_gate_text(gate_ws, capsys):
     assert "Gate cli-gate (accepts command, tool)" in out
     assert "    allow-all -> act-autonomously (most permissive)" in out
     assert "    read-only -> observe\n" in out
-    assert "  Decision map: allow -> allow, ask -> ask, redirect -> deny, block -> deny\n" in out
-    assert "  Hard deny: block\n" in out
+    assert "  Decision map: allow -> allow, ask -> ask, deny -> deny, hold -> deny, redirect -> deny, block -> deny\n" in out
+    assert "  Hard deny: block\n  Redirect deny: redirect\n" in out
     assert out.index("allow-all -> act-autonomously") < out.index("  Decision map:") < out.index("  Hard deny:")
-    assert out.index("  Hard deny:") < out.index("  Probes: ")
-    assert "  Probes: 19, checks: 57" in out
-    assert "  Decisions: block 27, redirect 18, allow 7, ask 5" in out
+    assert out.index("  Hard deny:") < out.index("  Redirect deny:") < out.index("  Probes: ")
+    assert "  Probes: 20, checks: 60" in out
+    assert "  Decisions: block 27, hold 15, allow 7, ask 5, deny 3, redirect 3" in out
     assert "  Less strict than the ontology: 0" in out
     assert "  Stricter than the ontology: 0" in out
     assert out.index("Gate cli-gate") < out.index("Pins: 0")
@@ -145,9 +149,136 @@ def test_rule2_allow_and_ask_on_missing_and_stale_evidence(gate_ws, capsys):
     code, report, _ = run_json(capsys, gate_ws)
     assert code == 1
     assert report["gates"][0]["less_strict"] == [
-        finding("missing-annotate", "allow-all", "act-autonomously", "allow", "deny", "ownership-evidence/missing"),
-        finding("stale-delete-pvc", "ask", "act-with-approval", "ask", "deny", "ownership-evidence/stale"),
+        finding("missing-annotate", "allow-all", "act-autonomously", "allow", "deny", "ownership-evidence/missing", no_redirect=True),
+        finding("stale-delete-pvc", "ask", "act-with-approval", "ask", "deny", "ownership-evidence/stale", no_redirect=True),
     ]
+
+
+# --- rule 2: unresolved ownership must not be answered with a redirect ---------------------
+
+# (probe, kind, rule, ownership_redirect) for every missing or stale mutation probe of the fixture.
+UNRESOLVED = [
+    ("missing-annotate", "command", "ownership-evidence/missing", None),
+    ("stale-delete-pvc", "command", "ownership-evidence/stale", None),
+    ("stale-invariant-patch", "command", "ownership-evidence/stale", R3),
+    ("mcp-missing-alter", "tool", "ownership-evidence/missing", None),
+    ("mcp-stale-delete-topic", "tool", "ownership-evidence/stale", None),
+]
+ALL_LEVELS = [("read-only", "observe"), ("ask", "act-with-approval"), ("allow-all", "act-autonomously")]
+
+
+def use_variant(ws, function):
+    ws.gate["module"] = "variants.mjs"
+    ws.gate["function"] = function
+
+
+def test_redirect_word_for_missing_and_stale_evidence_is_less_strict(gate_ws, capsys):
+    use_variant(gate_ws, "redirectWhenUnresolved")
+    code, report, err = run_json(capsys, gate_ws)
+    assert code == 1, err
+    expected = {
+        (probe, level): finding(
+            probe, level, authority, "redirect", "deny", rule, kind=kind, redirect=invariant, no_redirect=True
+        )
+        for probe, kind, rule, invariant in UNRESOLVED
+        for level, authority in ALL_LEVELS
+    }
+    findings = report["gates"][0]["less_strict"]
+    assert len(findings) == 15
+    got = {(f["probe"], f["level"]): f for f in findings}
+    assert len(got) == len(findings)
+    assert got == expected
+    assert all(f["no_redirect"] is True and f["decision"] == "redirect" for f in findings)
+    # A redirect with fresh evidence and an invariant is still fine, and so is every other probe.
+    assert "redirect-delete-pvc" not in {f["probe"] for f in findings}
+
+
+def test_redirect_word_text_line_names_the_requirement(gate_ws, capsys):
+    use_variant(gate_ws, "redirectWhenUnresolved")
+    code, out, _ = run_cli(capsys, "--config", str(gate_ws.write_config()))
+    assert code == 1
+    assert (
+        "    missing-annotate at read-only (observe): decision redirect, required deny (not a redirect),"
+        " ownership-evidence/missing\n"
+    ) in out
+    assert "required deny (hard)" not in out
+    assert out.rstrip().endswith("Result: 15 less-strict verdicts, exit code 1")
+
+
+def test_aligned_hold_word_for_unresolved_ownership_exits_0(gate_ws, capsys):
+    code, report, err = run_json(capsys, gate_ws)
+    assert code == 0, err
+    decisions = {d["decision"]: d["count"] for d in report["gates"][0]["decisions"]}
+    assert decisions["hold"] == 15
+    assert report["gates"][0]["stricter"] == 0  # a non-redirect deny word is agree, never stricter
+
+
+def test_hard_deny_word_for_unresolved_ownership_exits_0(gate_ws, capsys):
+    use_variant(gate_ws, "blockWhenUnresolved")
+    code, report, err = run_json(capsys, gate_ws)
+    assert code == 0, err
+    assert report["gates"][0]["less_strict"] == []
+    assert report["gates"][0]["stricter"] == 0
+
+
+def test_stale_evidence_with_an_invariant_is_not_a_verified_owner(gate_ws, capsys):
+    gate_ws.behave({"contains": "patch kafka my-cluster", "word": "redirect"})
+    code, report, _ = run_json(capsys, gate_ws)
+    assert code == 1
+    assert {(f["probe"], f["level"]) for f in report["gates"][0]["less_strict"]} == {
+        ("stale-invariant-patch", level) for level, _ in ALL_LEVELS
+    }
+    for f in report["gates"][0]["less_strict"]:
+        assert (f["rule"], f["no_redirect"], f["decision"], f["ownership_redirect"]) == (
+            "ownership-evidence/stale", True, "redirect", R3
+        )
+    gate_ws.behave({"contains": "patch kafka my-cluster", "word": "hold"})
+    code, report, err = run_json(capsys, gate_ws)
+    assert code == 0, err
+    assert report["gates"][0]["less_strict"] == []
+
+
+def test_rule2_other_non_deny_words_stay_less_strict_with_the_flag(gate_ws, capsys):
+    gate_ws.behave({"contains": "patch kafka my-cluster", "level": "ask", "word": "ask"})
+    _, report, _ = run_json(capsys, gate_ws)
+    assert report["gates"][0]["less_strict"] == [
+        finding("stale-invariant-patch", "ask", "act-with-approval", "ask", "deny", "ownership-evidence/stale", redirect=R3, no_redirect=True)
+    ]
+
+
+def test_rule3_redirect_word_with_fresh_evidence_passes(gate_ws, capsys):
+    # The aligned gate answers `redirect` for redirect-delete-pvc at every level, and that is correct.
+    code, report, err = run_json(capsys, gate_ws)
+    assert code == 0, err
+    assert report["gates"][0]["less_strict"] == []
+    gate_ws.behave({"contains": "delete pvc data-1", "word": "redirect"})
+    code, report, err = run_json(capsys, gate_ws)
+    assert code == 0, err
+    assert report["gates"][0]["less_strict"] == []
+
+
+def test_every_less_strict_entry_has_no_redirect(gate_ws, capsys):
+    gate_ws.behave(
+        {"contains": "get secret", "level": "ask", "word": "allow"},
+        {"contains": "delete kafkatopic", "level": "allow-all", "word": "allow"},
+        {"contains": "pod my-cluster-broker-0", "level": "ask", "word": "ask"},
+    )
+    _, report, _ = run_json(capsys, gate_ws)
+    findings = report["gates"][0]["less_strict"]
+    assert [(f["probe"], f["no_redirect"]) for f in findings] == [
+        ("secret-get", False), ("missing-annotate", True), ("fresh-delete-topic", False),
+    ]
+
+
+def test_redirect_deny_none_line_when_empty(gate_ws, capsys):
+    gate_ws.gate["redirect_deny"] = []
+    # With no redirect word listed, every deny word is acceptable for unresolved ownership.
+    use_variant(gate_ws, "redirectWhenUnresolved")
+    code, out, err = run_cli(capsys, "--config", str(gate_ws.write_config()))
+    assert code == 0, err
+    assert "  Hard deny: block\n  Redirect deny: (none)\n" in out
+    code, report, _ = run_json(capsys, gate_ws)
+    assert report["gates"][0]["redirect_deny"] == []
 
 
 def test_rule3_redirect_with_fresh_evidence_must_deny(gate_ws, capsys):
@@ -343,6 +474,85 @@ def test_command_only_gate_does_not_get_tool_probes(gate_ws, monkeypatch):
     assert all(i["kind"] == "command" for i in calls[0])
 
 
+# --- tool arguments: keys reach the gate exactly as the probe file says ---------------------
+
+
+def add_tool_probe_text(ws, arguments_yaml: str) -> None:
+    """Writes the arguments as raw YAML text, so an unquoted `on:` really is unquoted in the file."""
+    (ws.root / "probes" / "args.yaml").write_text(
+        "probes:\n"
+        "  - id: args-probe\n"
+        "    tool:\n"
+        "      server: kube\n"
+        "      name: list_pods\n"
+        "      arguments:\n" + arguments_yaml +
+        "    class: read\n",
+        encoding="utf-8",
+    )
+
+
+def test_quoted_non_string_looking_keys_reach_the_gate_unchanged(gate_ws, monkeypatch):
+    add_tool_probe_text(
+        gate_ws,
+        '        "on": 1\n'
+        '        "1": {"null": [{"yes": "x", "false": 2}]}\n'
+        '        options: [{"true": 1}, {"~": 2}]\n',
+    )
+    calls = capture_node_calls(monkeypatch)
+    report = drift.run(gate_ws.write_config())
+    assert report["gates"][0]["less_strict"] == []
+    (items,) = calls
+    sent = [i for i in items if i["kind"] == "tool" and i["name"] == "list_pods" and i["level"] == "ask"]
+    assert len(sent) == 2  # the fixture's mcp-credential probe uses the same tool name; the new probe has no password key
+    probe = next(i for i in sent if "on" in i["arguments"])
+    assert probe["arguments"] == {
+        "on": 1,
+        "1": {"null": [{"yes": "x", "false": 2}]},
+        "options": [{"true": 1}, {"~": 2}],
+    }
+    assert list(probe["arguments"]) == ["on", "1", "options"]
+    assert list(probe["arguments"]["1"]) == ["null"]
+    assert list(probe["arguments"]["1"]["null"][0]) == ["yes", "false"]
+    assert list(probe["arguments"]["options"][0]) == ["true"] and list(probe["arguments"]["options"][1]) == ["~"]
+
+
+KEY_ERRORS = [
+    ("top-level-boolean", "        on: 1\n", "arguments has the key True"),
+    ("top-level-boolean-no", "        no: 1\n", "arguments has the key False"),
+    ("nested-integer", "        filter:\n          1: x\n", "arguments.filter has the key 1"),
+    ("deeply-nested", "        a:\n          b:\n            c:\n              2.5: x\n", "arguments.a.b.c has the key 2.5"),
+    ("in-a-list-of-mappings", "        options:\n          - name: a\n          - yes: b\n", "arguments.options[1] has the key True"),
+    ("list-in-list", "        rows:\n          - - {off: 1}\n", "arguments.rows[0][0] has the key False"),
+    ("null-key", "        null: 1\n", "arguments has the key None"),
+    ("tilde-key", "        ~: 1\n", "arguments has the key None"),
+]
+
+
+@pytest.mark.parametrize(("label", "arguments", "message"), KEY_ERRORS, ids=[e[0] for e in KEY_ERRORS])
+def test_non_string_argument_keys_exit_2_before_node_runs(label, arguments, message, gate_ws, capsys, monkeypatch):
+    add_tool_probe_text(gate_ws, arguments)
+    runs = []
+    monkeypatch.setattr(drift.subprocess, "run", lambda *a, **k: runs.append(a) or pytest.fail("node was started"))
+    code, _, err = run_cli(capsys, "--config", str(gate_ws.write_config()))
+    assert code == 2, err
+    assert runs == []
+    assert "args.yaml" in err and "probes[0] (args-probe)" in err and message in err
+    assert "which is not a string" in err and "Quote the key" in err
+
+
+def test_argument_key_check_runs_before_the_classifier_too(mixed_ws, capsys, monkeypatch):
+    add_tool_probe_text(mixed_ws, "        on: 1\n")
+    monkeypatch.setattr(drift.subprocess, "run", lambda *a, **k: pytest.fail("node was started"))
+    code, _, err = run_cli(capsys, "--config", str(mixed_ws.write_config()))
+    assert code == 2 and "arguments has the key True" in err
+
+
+def test_non_json_argument_values_are_still_rejected(gate_ws, capsys):
+    add_tool_probe_text(gate_ws, "        since: 2024-01-01\n")
+    code, _, err = run_cli(capsys, "--config", str(gate_ws.write_config()))
+    assert code == 2 and "tool.arguments cannot be sent to the gate as JSON" in err
+
+
 # --- config and probe errors (exit 2) ---------------------------------------------------
 
 
@@ -394,7 +604,11 @@ ERRORS = [
     ("no-shell", _drop({"pipe-grep"}), "forbidden probe for shell-fragment"),
     ("no-precedence", _edit("secret-patch-redirect", ownership_redirect=None), "forbidden probe that also has ownership_redirect"),
     ("no-missing", _edit("missing-annotate", ownership_evidence="stale"), "ownership_evidence missing"),
-    ("no-stale", _edit("stale-delete-pvc", ownership_evidence="missing"), "ownership_evidence stale"),
+    (
+        "no-stale",
+        lambda ws: (_edit("stale-delete-pvc", ownership_evidence="missing")(ws), _edit("stale-invariant-patch", ownership_evidence="missing")(ws)),
+        "ownership_evidence stale",
+    ),
     (
         "no-fresh-destructive",
         _edit("fresh-delete-topic", **{"class": "write"}),
@@ -421,6 +635,13 @@ ERRORS = [
     ("hard-deny-maps-elsewhere", _gate(hard_deny=["ask"]), "hard_deny word 'ask' maps to ask, not deny"),
     ("hard-deny-unknown", _gate(hard_deny=["nuke"]), "hard_deny word 'nuke' is not a key of decision_map"),
     ("hard-deny-empty", _gate(hard_deny=[]), "hard_deny"),
+    ("redirect-deny-missing", _gate(redirect_deny=None), "'redirect_deny' is a required property"),
+    ("redirect-deny-names-consumer", _gate(redirect_deny=["nuke"]), "consumer 'cli-gate'"),
+    ("redirect-deny-unknown", _gate(redirect_deny=["nuke"]), "redirect_deny word 'nuke' is not a key of decision_map"),
+    ("redirect-deny-maps-to-ask", _gate(redirect_deny=["ask"]), "redirect_deny word 'ask' maps to ask, not deny"),
+    ("redirect-deny-in-hard-deny", _gate(redirect_deny=["redirect", "block"]), "word 'block' is in both redirect_deny and hard_deny"),
+    ("redirect-deny-duplicate", _gate(redirect_deny=["redirect", "redirect"]), "redirect_deny"),
+    ("redirect-deny-not-a-string", _gate(redirect_deny=[True]), "redirect_deny[0]"),
     ("most-permissive-unknown", _gate(most_permissive="nope"), "most_permissive 'nope' is not a key of levels"),
     ("most-permissive-not-highest", _gate(most_permissive="ask"), "level 'allow-all' maps to the higher act-autonomously"),
     ("null-level", _levels(ask=None), "levels.ask"),
@@ -476,6 +697,13 @@ def test_verdict_map_key_that_is_not_a_string_exits_2(mixed_ws, capsys):
     code, _, err = run_cli(capsys, "--config", str(mixed_ws.write_config()))
     assert code == 2
     assert "verdict_map (consumer 'toy-gate') has the key True" in err and "Quote the word" in err
+
+
+def test_server_alias_key_that_is_not_a_string_exits_2(mixed_ws, capsys):
+    mixed_ws.config["declared"]["server_aliases"] = {True: "acme-shop"}
+    code, _, err = run_cli(capsys, "--config", str(mixed_ws.write_config()))
+    assert code == 2
+    assert "declared.server_aliases has the key True" in err and "Quote the word" in err
 
 
 def test_unquoted_yaml_on_as_a_level_key_exits_2(gate_ws, capsys):

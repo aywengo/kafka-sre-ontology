@@ -96,8 +96,9 @@ GATE_CONSUMER: dict[str, Any] = {
     "result_field": "decision",
     "levels": {"read-only": "observe", "ask": "act-with-approval", "allow-all": "act-autonomously"},
     "most_permissive": "allow-all",
-    "decision_map": {"allow": "allow", "ask": "ask", "redirect": "deny", "block": "deny"},
+    "decision_map": {"allow": "allow", "ask": "ask", "deny": "deny", "hold": "deny", "redirect": "deny", "block": "deny"},
     "hard_deny": ["block"],
+    "redirect_deny": ["redirect"],
 }
 
 

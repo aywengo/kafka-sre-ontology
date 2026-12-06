@@ -26,6 +26,9 @@ then applies the same final mapping as `gateToolCall` in `src/gate-hook.mjs`. It
 trust level. The hook reports both as "deny"; the shim keeps them apart so the drift config can name
 `block` as the hard-deny word.
 
+The harness gate has no redirect word at the pinned commit: `deny` and `block` refuse and name no other
+change path, so `redirect_deny` in the config is `[]`.
+
 The shim repeats the hook's mapping instead of calling it. The durable fix is for the harness to export
 one pure function that both the hook and the shim call.
 

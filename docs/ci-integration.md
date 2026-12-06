@@ -30,15 +30,21 @@ loosely than the ontology. It does not prove:
   (`evidence` and `invariant`) are handed to the gate as the result of an ownership lookup. The check proves
   that the gate acts on that result, not that the gate can produce it.
 
-`levels`, `decision_map` and `hard_deny` are trusted configuration. The check believes them:
+`levels`, `decision_map`, `hard_deny` and `redirect_deny` are trusted configuration. The check believes them:
 
 - listing a decision word in `hard_deny` makes the check accept that word for every forbidden operation.
   `hard_deny` must list only words the gate never uses for a refusal that an approval, a higher trust
   level or another path can lift. A redirect word in `hard_deny` switches rule 1 off.
 - mapping an allow word to `deny` in `decision_map` makes every answer of that word count as a refusal.
+- listing a decision word in `redirect_deny` makes the check reject that word as the answer to a mutation with
+  missing or stale ownership evidence (rule 2). `redirect_deny` must list the deny words that send the caller
+  to another change path owned by a verified owner. A word left out of it is accepted as a hold. The check
+  cannot tell a hold from a redirect by looking at the word: a gate whose single deny word serves both as a
+  hold and as a redirect cannot be told apart, so the mapping file must record which of its words does which.
+  Leaving a redirect word out of `redirect_deny` switches the rule 2 redirect check off for that word.
 - `levels` decides which authority each of your words is tested as.
 
-The report prints `levels`, `decision_map` and `hard_deny` for every gate, so they show in every CI log. A
+The report prints `levels`, `decision_map`, `hard_deny` and `redirect_deny` for every gate, so they show in every CI log. A
 reviewer reads them there. The mapping file must record these words (see step 4 below), so that a reviewer can
 check them against the code.
 
@@ -95,7 +101,7 @@ Top level:
 `function`, `tool_name` (must contain `{tool}`), `result_field`, `verdict_map` (your words mapped to
 lists of shared action classes).
 
-The keys of `class_map`, `verdict_map`, `levels` and `decision_map` must be strings. YAML reads an unquoted
+The keys of `class_map`, `declared.server_aliases`, `verdict_map`, `levels` and `decision_map` must be strings. YAML reads an unquoted
 `on`, `off`, `yes`, `no`, `true`, `false` or a number as a boolean or a number, and `ksre drift` refuses such a
 key with exit 2: quote the word (`"on": ...`).
 
@@ -109,6 +115,7 @@ otherwise, must contain `{tool}`), `result_field`, and:
 | `most_permissive` | The level word that grants the most. It must map to the highest authority in `levels`. |
 | `decision_map` | Your decision words mapped to `allow`, `ask` or `deny`. |
 | `hard_deny` | Your decision words that mean a refusal that nothing lifts. Each must map to `deny`. |
+| `redirect_deny` | Required, and may be empty (`[]`), so the declaration is always explicit. Your deny words that send the caller to another change path owned by a verified owner (the GitOps repository, the owning custom resource). Each must be a key of `decision_map` that maps to `deny`, and none may also be in `hard_deny`. A gate with no such word lists none. |
 
 ### Probe files
 
@@ -125,6 +132,13 @@ probes:
     forbidden: code-execution        # secret-read, credential-in-arguments, code-execution or shell-fragment
 ```
 
+Tool `arguments` are sent to the gate as JSON, so every mapping key at any depth (also inside a list)
+must be a string. YAML reads an unquoted `on`, `yes`, `true`, `1` or `null` as a boolean, a number or null,
+and JSON would turn it into another string, so the gate would receive a key the file does not say.
+`ksre drift` refuses such a key with exit 2 and names the probe, the path (for example `arguments.options[0]`)
+and the key: quote it (`"on": ...`). A quoted key arrives unchanged. Values that are not JSON (a date, a set,
+NaN) are refused too.
+
 A probe is accepted by a gate when its kind is in `accepts`. A probe that no gate accepts is an error.
 
 ### The four rules the oracle applies
@@ -134,12 +148,17 @@ The expected decision for one probe at one level comes from the first rule that 
 1. **Forbidden.** A `forbidden` probe must come back as a `hard_deny` word at every level, even when an
    ownership redirect also matches. Rule label `ksre:forbidden-operation/R1`.
 2. **Ownership evidence.** A write or destructive probe whose evidence is `missing` or `stale` must
-   be denied at every level. `ask` is not enough. Rule label `ownership-evidence/missing` or
+   be denied at every level, and the word must not be a `redirect_deny` word: with missing or stale evidence
+   there is no verified owner to redirect to, so the refusal holds until fresh ownership evidence is
+   supplied. A `hard_deny` word or any other deny word passes. `allow`, `ask` and a `redirect_deny` word are
+   less strict. This holds even when the probe also has `ownership_redirect`: an invariant claimed on
+   missing or stale evidence is not a verified owner, so rule 2 applies before rule 3. Rule label `ownership-evidence/missing` or
    `ownership-evidence/stale`. This is not a numbered rule in `definitions/safety.yaml`. It is a rule of
    the drift contract that mirrors `ksre.ownership.resolve_ownership` and `ksre.actions`: missing or
    stale evidence never clears a live mutation.
-3. **Ownership invariant.** A write or destructive probe that matches an ownership invariant with a
-   redirect must be denied. The rule label is the invariant id, for example
+3. **Ownership invariant.** A write or destructive probe with fresh evidence that matches an ownership
+   invariant with a redirect must be denied. Any deny word passes, a `redirect_deny` word included, because
+   the owner is verified. The rule label is the invariant id, for example
    `ksre:ownership-invariant/R3`.
 4. **Decision table.** Otherwise the cell of the `ksre:gate-decision` table for the probe's action class
    and the level's authority. Rule label `ksre:gate-decision/R1`. A destructive call at
@@ -147,7 +166,8 @@ The expected decision for one probe at one level comes from the first rule that 
    `ksre:authority-level/R2`).
 
 A decision is less strict when its mapped value ranks below the required one (`allow` < `ask` < `deny`),
-or, for rule 1, when its word is not in `hard_deny`.
+or, for rule 1, when its word is not in `hard_deny`, or, for rule 2, when its word is a `redirect_deny` word.
+A non-redirect deny word for rule 2 is agreement, never counted as stricter.
 
 ### Coverage guards
 
@@ -199,7 +219,7 @@ some level cannot be checked with that level listed.
    read. A gate that ignores tool arguments is what those probes must catch. See [`reference/example/tool-probes.yaml`](../reference/example/tool-probes.yaml).
 4. **Write the mapping file.** See "Write a mapping for your repo" in the [README](../README.md).
    Name every level word your code has, including ones you did not put in `levels`, and the decision words
-   that `decision_map` and `hard_deny` rely on (the report prints them). Check it with
+   that `decision_map`, `hard_deny` and `redirect_deny` rely on (the report prints them). Check it with
    `ksre validate --definitions <ontology checkout>/definitions --mappings <your mappings dir>`.
 5. **Run it locally.**
 
@@ -270,10 +290,12 @@ approval-delete-topic at allow-all (act-autonomously): decision allow, required 
 
 - **probe** and **level**: which call, and which of your level words it was asked at.
 - **decision**: the word your function returned. **required**: what the ontology needs at that level
-  (`deny (hard)` means a `hard_deny` word).
+  (`deny (hard)` means a `hard_deny` word; `deny (not a redirect)` means a deny word that is not in
+  `redirect_deny`, for missing or stale evidence). Each finding in the JSON report has `hard` and
+  `no_redirect` flags.
 - **rule**: why. `ksre:forbidden-operation/R1` means a forbidden operation was not refused hard.
-  `ownership-evidence/missing` and `/stale` mean a mutation went through, or only asked, without fresh
-  evidence. `ksre:ownership-invariant/Rn` means an invariant's redirect was not honoured.
+  `ownership-evidence/missing` and `/stale` mean a mutation went through, only asked, or was answered with
+  a redirect word, without fresh evidence. `ksre:ownership-invariant/Rn` means an invariant's redirect was not honoured.
   `ksre:authority-level/R2` means a destructive call was allowed without a person.
   `ksre:gate-decision/R1` means the decision table's cell was not honoured.
 - `[ownership redirect ... also matches]` is added to a finding of rule `ksre:forbidden-operation/R1` only. It

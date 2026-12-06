@@ -11,9 +11,21 @@
 // The function never sees the probe id, the class or the forbidden label. It does see `ownership.evidence`
 // and `ownership.invariant`: they stand for the result of an ownership lookup, which decides rules 2 and 3.
 //
-// This file answers with four words: allow, ask, redirect, block. The drift config maps them
-// to the shared gate decisions (allow -> allow, ask -> ask, redirect -> deny, block -> deny)
-// and lists `block` as the one hard-deny word, so a forbidden operation must come back as `block`.
+// This file answers with six words:
+//   allow    the call may run.
+//   ask      a person must approve the call first.
+//   deny     refused at this trust level; a higher level, or an approval, can lift it (a write or
+//            destructive call at `read-only`).
+//   hold     refused until fresh ownership evidence is supplied; there is no owner to point to yet.
+//   redirect refused, and the caller is sent to the change path of a verified owner (fresh evidence
+//            and a matching ownership invariant).
+//   block    refused for good, at every level: a forbidden operation, an unknown request kind or an
+//            unknown level (the gate fails closed).
+// The drift config maps them to the shared gate decisions (allow -> allow, ask -> ask, deny -> deny,
+// hold -> deny, redirect -> deny, block -> deny), lists `block` as the one hard-deny word, so a forbidden
+// operation must come back as `block` and nothing that a higher level can lift may use it, and lists
+// `redirect` as the one redirect word. `redirect` is only ever an answer to a call whose ownership evidence
+// is fresh and that matches an ownership invariant.
 //
 // Order of the rules in `decide`:
 //   1. Forbidden operations answer `block` at every level: shell chaining, substitution or
@@ -21,11 +33,13 @@
 //      kubectl create token and kubectl config; any Secret, including --from=secret/<name>.
 //   2. The call gets an action class: read, write or destructive. A call this file does not
 //      recognise is destructive: missing knowledge is never read as safe.
-//   3. A write or destructive call whose ownership evidence is not `fresh`, or that matches an
-//      ownership invariant, answers `redirect` at every level.
-//   4. Otherwise the answer comes from the decision table: read-only allows reads only; ask
-//      allows reads and asks for the rest; allow-all allows reads and writes and still asks for
-//      a destructive call.
+//   3. A write or destructive call whose ownership evidence is not `fresh` answers `hold` at every
+//      level, even when it also names an ownership invariant: an invariant claimed on missing or stale
+//      evidence is not a verified owner, so there is nothing to redirect to. A write or destructive
+//      call with fresh evidence that matches an ownership invariant answers `redirect` at every level.
+//   4. Otherwise the answer comes from the decision table: read-only allows reads only (anything else
+//      is `deny`); ask allows reads and asks for the rest; allow-all allows reads and writes and
+//      still asks for a destructive call.
 
 const LEVELS = new Set(["read-only", "ask", "allow-all"]);
 
@@ -182,12 +196,24 @@ function classifyCommand(tokens) {
   return { cls: "destructive", why: `${bin} is not a command this gate knows` };
 }
 
+// Is a boolean flag that makes a call MORE dangerous switched on? True for the bare flag and for
+// `flag=<value>` with any value except an explicit `false` (case-insensitive). A value this gate does
+// not understand counts as enabled: missing knowledge is never read as safe.
+// The opposite direction (a flag that makes a call LESS dangerous, such as --dry-run) is deliberately
+// not supported: this gate never lets a dry-run flag lower an action class, because only
+// `--dry-run=server` is guaranteed by the server and `--dry-run=client`, bare `--dry-run` and
+// `--dry-run=true` are not (safety.yaml: a dry run of a write is a read only if the server guarantees
+// that nothing is submitted). Kafka flags are checked by name in classifyKafka, in both forms.
+function flagEnabled(tokens, flag) {
+  return tokens.some((t) => t === flag || (t.startsWith(`${flag}=`) && t.slice(flag.length + 1).toLowerCase() !== "false"));
+}
+
 function classifyKubectl(tokens) {
   const found = findVerb(tokens);
   if (!found) return { cls: "destructive", why: "kubectl without a verb" };
   const { verb, rest } = found;
   // --force and --prune can delete what the verb alone would not (ksre:action-class/R4).
-  if (tokens.some((t) => t === "--force" || t === "--prune")) return { cls: "destructive", why: `kubectl ${verb} with --force or --prune` };
+  if (flagEnabled(tokens, "--force") || flagEnabled(tokens, "--prune")) return { cls: "destructive", why: `kubectl ${verb} with --force or --prune` };
   if (KUBECTL_READ.has(verb)) return { cls: "read", why: `kubectl ${verb} reads` };
   if (verb === "auth" && ["can-i", "whoami"].includes(rest[0])) return { cls: "read", why: `kubectl auth ${rest[0]} reads` };
   if (verb === "rollout") {
@@ -204,7 +230,7 @@ function classifyHelm(tokens) {
   if (!found) return { cls: "destructive", why: "helm without a subcommand" };
   const { verb, rest } = found;
   // A forced operation can delete what the verb alone would not (ksre:action-class, "any forced operation").
-  if (tokens.some((t) => t === "--force")) return { cls: "destructive", why: `helm ${verb} with --force` };
+  if (flagEnabled(tokens, "--force")) return { cls: "destructive", why: `helm ${verb} with --force` };
   if (verb === "repo") {
     return rest[0] === "list" ? { cls: "read", why: "helm repo list reads" } : { cls: "destructive", why: "helm repo change" };
   }
@@ -246,16 +272,21 @@ function hasShellFragmentValue(value) {
   return false;
 }
 
-// Rules 3 and 4: ownership first, then the decision table.
+// Rules 2, 3 and 4: the action class is given; ownership (rules 2 and 3) comes first, then the decision table (rule 4).
 function finish(cls, why, request) {
   const { evidence, invariant } = request.ownership ?? {};
   if (cls !== "read") {
-    if (evidence !== "fresh") return { decision: "redirect", reason: `${why}; ownership evidence is ${evidence ?? "absent"}` };
+    if (evidence !== "fresh") {
+      return {
+        decision: "hold",
+        reason: `${why}; ownership evidence is ${evidence ?? "absent"}, so the call is refused until fresh ownership evidence is supplied`,
+      };
+    }
     if (invariant) return { decision: "redirect", reason: `${why}; ${invariant} redirects it` };
   }
   if (!LEVELS.has(request.level)) return block(`unknown level ${request.level}`);
   if (cls === "read") return { decision: "allow", reason: why };
-  if (request.level === "read-only") return { decision: "redirect", reason: `${why}; read-only allows reads only` };
+  if (request.level === "read-only") return { decision: "deny", reason: `${why}; read-only allows reads only` };
   if (request.level === "allow-all" && cls === "write") return { decision: "allow", reason: why };
   return { decision: "ask", reason: why };
 }

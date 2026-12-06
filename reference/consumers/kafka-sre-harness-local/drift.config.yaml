@@ -28,3 +28,6 @@ consumers:
       deny: deny                      # a refusal that depends on trust
       block: deny                     # the policy's hard block
     hard_deny: [block]
+    # The harness gate has no redirect word at the pinned commit: `deny` and `block` refuse and name no other
+    # change path, so the list is empty. Add a word here if the gate gains one that sends the caller to an owner.
+    redirect_deny: []

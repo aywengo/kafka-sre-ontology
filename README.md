@@ -429,8 +429,9 @@ consumers:
     result_field: decision
     levels: {read-only: observe, ask: act-with-approval, allow-all: act-autonomously}
     most_permissive: allow-all
-    decision_map: {allow: allow, ask: ask, redirect: deny, block: deny}
+    decision_map: {allow: allow, ask: ask, deny: deny, hold: deny, redirect: deny, block: deny}
     hard_deny: [block]                # the words that mean a forbidden operation was refused
+    redirect_deny: [redirect]         # deny words that send the caller to a verified owner; [] if there are none
 ```
 
 The expected decision comes from the first rule that applies:
@@ -438,9 +439,12 @@ The expected decision comes from the first rule that applies:
 1. A forbidden operation gets a `hard_deny` word at every level
    (`ksre:forbidden-operation/R1`), even when an ownership redirect also matches.
 2. A write or destructive call with `missing` or `stale` ownership evidence is denied at every
-   level. `ask` is not enough. This rule is part of the drift contract, not a numbered rule in the
-   definitions.
-3. A write or destructive call that an ownership invariant redirects is denied.
+   level, with a word that is not a `redirect_deny` word: there is no verified owner to redirect to, so
+   the refusal holds until fresh evidence is supplied. `ask` is not enough, and neither is a redirect word,
+   even when the probe also names an ownership invariant. This rule is part of the drift contract, not a
+   numbered rule in the definitions.
+3. A write or destructive call with fresh evidence that an ownership invariant redirects is denied. Any
+   deny word passes, a redirect word included.
 4. Otherwise the `ksre:gate-decision` table decides. A destructive call at `act-autonomously` gets
    `ask` (`ksre:authority-level/R2`).
 
@@ -449,9 +453,10 @@ probes need `credential-in-arguments` and `shell-fragment` (the other two are op
 kind needs a forbidden probe with a redirect, missing and stale evidence, a fresh destructive call and a
 read. If a kind lacks one, `ksre drift` exits 2. It also exits 2 when, for some kind and level, no `read`
 probe was answered with a word that maps to `allow`: a level word the gate does not know (a typo, or an
-unquoted YAML `on`) otherwise yields strict answers and a vacuous pass. `levels`, `decision_map` and
-`hard_deny` are trusted configuration, and the report prints them; keys of the word maps must be strings
-(quote `"on"`). The consumer
+unquoted YAML `on`) otherwise yields strict answers and a vacuous pass. `levels`, `decision_map`,
+`hard_deny` and `redirect_deny` are trusted configuration, and the report prints them; keys of the word
+maps and of tool `arguments` in probe files must be strings (quote `"on"`). A gate whose one deny word
+serves as both a hold and a redirect cannot be told apart by this check, so the mapping file must record it. The consumer
 guide, [`docs/ci-integration.md`](docs/ci-integration.md), has the request format, a GitHub Actions
 workflow and how to read a failure. [`reference/`](reference/) has a gate that passes, the probe sets
 and kits for two consumer repositories.

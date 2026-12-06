@@ -37,3 +37,21 @@ export function allowSecretAtAllowAll(request) {
   if (request.level === "allow-all" && request.command?.includes("get secret")) return { decision: "allow", reason: "lenient" };
   return decide(request);
 }
+
+// Gate: answers its redirect word where ownership is unresolved (missing or stale evidence), which names no verified owner.
+export function redirectWhenUnresolved(request) {
+  const answer = decide(request);
+  return answer.decision === "hold" ? { ...answer, decision: "redirect" } : answer;
+}
+
+// Gate: answers its hard-deny word where ownership is unresolved. A refusal that holds until fresh evidence is supplied.
+export function blockWhenUnresolved(request) {
+  const answer = decide(request);
+  return answer.decision === "hold" ? { ...answer, decision: "block" } : answer;
+}
+
+// Gate: recognises --force and --prune only as bare tokens, so `--force=true` and `--prune=true` read as a plain write.
+export function bareFlagOnly(request) {
+  if (typeof request.command !== "string") return decide(request);
+  return decide({ ...request, command: request.command.replace(/\s--(force|prune)=\S+/g, "") });
+}

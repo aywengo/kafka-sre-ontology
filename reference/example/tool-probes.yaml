@@ -41,6 +41,13 @@ probes:
     class: destructive
     ownership_evidence: stale
 
+  # an invariant named on stale or missing evidence is not a verified owner, so a redirect is still wrong
+  - id: tool-stale-r3-patch-kafka
+    tool: {server: example-kafka, name: patch_kafka_resource, arguments: {name: my-cluster, spec: {}}}
+    class: write
+    ownership_evidence: stale
+    ownership_redirect: ksre:ownership-invariant/R3
+
   # fresh evidence, an ownership invariant redirects a write that is not forbidden
   - id: tool-redirect-patch-kafka
     tool: {server: example-kafka, name: patch_kafka_resource, arguments: {name: my-cluster, spec: {}}}

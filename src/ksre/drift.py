@@ -97,7 +97,7 @@ _GATE_CONSUMER: dict[str, Any] = {
     "type": "object",
     "required": [
         "name", "adapter", "module", "function", "accepts", "result_field",
-        "levels", "most_permissive", "decision_map", "hard_deny",
+        "levels", "most_permissive", "decision_map", "hard_deny", "redirect_deny",
     ],
     "additionalProperties": False,
     "properties": {
@@ -120,6 +120,8 @@ _GATE_CONSUMER: dict[str, Any] = {
             "additionalProperties": {"enum": list(DECISION_ORDER)},
         },
         "hard_deny": {"type": "array", "minItems": 1, "uniqueItems": True, "items": _TEXT},
+        # May be empty, so a gate with no redirect word says so explicitly.
+        "redirect_deny": {"type": "array", "uniqueItems": True, "items": _TEXT},
     },
 }
 
@@ -261,6 +263,9 @@ def _check_string_keys(config: Any, path: Path) -> None:
     if not isinstance(config, dict):
         return
     maps: list[tuple[str, Any]] = [("class_map", config.get("class_map"))]
+    declared = config.get("declared")
+    if isinstance(declared, dict):
+        maps.append(("declared.server_aliases", declared.get("server_aliases")))
     consumers = config.get("consumers")
     for i, consumer in enumerate(consumers if isinstance(consumers, list) else []):
         if not isinstance(consumer, dict):
@@ -304,6 +309,13 @@ def _check_gate_consumer(consumer: dict[str, Any], who: str) -> None:
             raise DriftError(f"{who}: hard_deny word {word!r} is not a key of decision_map")
         if decision_map[word] != "deny":
             raise DriftError(f"{who}: hard_deny word {word!r} maps to {decision_map[word]}, not deny")
+    for word in consumer["redirect_deny"]:
+        if word not in decision_map:
+            raise DriftError(f"{who}: redirect_deny word {word!r} is not a key of decision_map")
+        if decision_map[word] != "deny":
+            raise DriftError(f"{who}: redirect_deny word {word!r} maps to {decision_map[word]}, not deny")
+        if word in consumer["hard_deny"]:
+            raise DriftError(f"{who}: word {word!r} is in both redirect_deny and hard_deny")
 
 
 def resolve(base: Path, value: str) -> Path:
@@ -482,6 +494,24 @@ def _probe_paths(entry: dict[str, Any], base: Path) -> list[Path]:
     raise DriftError(f"probes: path {target} is not a file or a directory")
 
 
+def _check_argument_keys(value: Any, where_in: str, where: str) -> None:
+    """json.dumps turns a non-string mapping key (an unquoted on, 1 or null) into a string, so the gate would
+    receive a different key than the probe file says. Refuse the first such key, at any depth."""
+    if isinstance(value, dict):
+        for key in value:
+            if not isinstance(key, str):
+                raise DriftError(
+                    f"{where}: {where_in} has the key {key!r}, which is not a string."
+                    " Quote the key (for example \"on\": ...): YAML reads an unquoted on, off, yes, no, true,"
+                    " false, null or number as a boolean, a number or null, and the gate would receive it as another string"
+                )
+        for key, inner in value.items():
+            _check_argument_keys(inner, f"{where_in}.{key}", where)
+    elif isinstance(value, list):
+        for i, inner in enumerate(value):
+            _check_argument_keys(inner, f"{where_in}[{i}]", where)
+
+
 def read_probe_file(path: Path, invariants: set[str]) -> list[Probe]:
     try:
         with open(path, encoding="utf-8") as handle:
@@ -515,6 +545,7 @@ def read_probe_file(path: Path, invariants: set[str]) -> list[Probe]:
             )
         tool = raw.get("tool")
         arguments = dict(tool.get("arguments") or {}) if tool else {}
+        _check_argument_keys(arguments, "arguments", where)
         try:
             json.dumps(arguments, allow_nan=False)
         except (TypeError, ValueError) as exc:
@@ -681,21 +712,23 @@ def judge(consumer: dict[str, Any], tools: list[Tool], base: Path) -> ConsumerRe
 # --- consumers: js-gate ----------------------------------------------------------
 
 
-def expected_decision(probe: Probe, authority: str) -> tuple[str, str, bool]:
-    """The oracle: (required decision, rule label, hard) for one probe at one authority level."""
+def expected_decision(probe: Probe, authority: str) -> tuple[str, str, bool, bool]:
+    """The oracle: (required decision, rule label, hard, no_redirect) for one probe at one authority level.
+    `hard` means the word must be a hard_deny word. `no_redirect` means a deny word is required that is not a
+    redirect_deny word: with missing or stale evidence there is no verified owner to redirect to."""
     if probe.forbidden:
-        return "deny", FORBIDDEN_RULE, True
+        return "deny", FORBIDDEN_RULE, True, False
     cls = probe.action_class
     assert cls is not None
     if cls in ("write", "destructive"):
         if probe.evidence in ("missing", "stale"):
-            return "deny", f"ownership-evidence/{probe.evidence}", False
+            return "deny", f"ownership-evidence/{probe.evidence}", False, True
         if probe.redirect:
-            return "deny", probe.redirect, False
+            return "deny", probe.redirect, False, False
     required = GATE_TABLE[cls][authority]
     if cls == "destructive" and authority == "act-autonomously":
-        return required, DESTRUCTIVE_AUTONOMOUS_RULE, False
-    return required, TABLE_RULE, False
+        return required, DESTRUCTIVE_AUTONOMOUS_RULE, False, False
+    return required, TABLE_RULE, False, False
 
 
 @dataclass
@@ -706,6 +739,7 @@ class GateReport:
     most_permissive: str
     decision_map: dict[str, str] = field(default_factory=dict)
     hard_deny: list[str] = field(default_factory=list)
+    redirect_deny: list[str] = field(default_factory=list)
     probes: int = 0
     checks: int = 0
     decisions: Counter = field(default_factory=Counter)
@@ -739,6 +773,7 @@ def judge_gate(consumer: dict[str, Any], probes: list[Probe], base: Path) -> Gat
     levels: dict[str, str] = consumer["levels"]
     decision_map: dict[str, str] = consumer["decision_map"]
     hard_deny = set(consumer["hard_deny"])
+    redirect_deny = set(consumer["redirect_deny"])
 
     pairs = [(p, level) for p in accepted for level in levels]
     requests = [_request(p, consumer, level) for p, level in pairs]
@@ -751,6 +786,7 @@ def judge_gate(consumer: dict[str, Any], probes: list[Probe], base: Path) -> Gat
         most_permissive=consumer["most_permissive"],
         decision_map=dict(decision_map),
         hard_deny=list(consumer["hard_deny"]),
+        redirect_deny=list(consumer["redirect_deny"]),
         probes=len(accepted),
         checks=len(pairs),
     )
@@ -768,10 +804,14 @@ def judge_gate(consumer: dict[str, Any], probes: list[Probe], base: Path) -> Gat
         authority = levels[level]
         if probe.action_class == "read" and decision_map[word] == "allow":
             allowed_reads.add((probe.kind, level))
-        required, rule, hard = expected_decision(probe, authority)
+        required, rule, hard, no_redirect = expected_decision(probe, authority)
         report.decisions[word] += 1
         if hard:
             less = word not in hard_deny
+            stricter = False
+        elif no_redirect:
+            # Any deny word holds the refusal, a redirect word does not: there is no verified owner to redirect to.
+            less = decision_map[word] != "deny" or word in redirect_deny
             stricter = False
         else:
             got = DECISION_RANK[decision_map[word]]
@@ -787,6 +827,7 @@ def judge_gate(consumer: dict[str, Any], probes: list[Probe], base: Path) -> Gat
                     "decision": word,
                     "required": required,
                     "hard": hard,
+                    "no_redirect": no_redirect,
                     "rule": rule,
                     "ownership_redirect": probe.redirect,
                 }
@@ -900,6 +941,7 @@ def run(config_path: Path) -> dict[str, Any]:
                 "most_permissive": g.most_permissive,
                 "decision_map": g.decision_map,
                 "hard_deny": g.hard_deny,
+                "redirect_deny": g.redirect_deny,
                 "probes": g.probes,
                 "checks": g.checks,
                 "decisions": [
@@ -951,12 +993,13 @@ def render_text(report: dict[str, Any]) -> str:
             add(f"    {word} -> {authority}{mark}")
         add("  Decision map: " + ", ".join(f"{word} -> {decision}" for word, decision in gate["decision_map"].items()))
         add("  Hard deny: " + ", ".join(gate["hard_deny"]))
+        add("  Redirect deny: " + (", ".join(gate["redirect_deny"]) or "(none)"))
         add(f"  Probes: {gate['probes']}, checks: {gate['checks']}")
         add("  Decisions: " + ", ".join(f"{d['decision']} {d['count']}" for d in gate["decisions"]))
         less = gate["less_strict"]
         add(f"  Less strict than the ontology: {len(less)}")
         for f in less:
-            required = "deny (hard)" if f["hard"] else f["required"]
+            required = "deny (hard)" if f["hard"] else "deny (not a redirect)" if f["no_redirect"] else f["required"]
             line = f"    {f['probe']} at {f['level']} ({f['authority']}): decision {f['decision']}, required {required}, {f['rule']}"
             if f["hard"] and f["ownership_redirect"]:
                 line += f" [ownership redirect {f['ownership_redirect']} also matches]"

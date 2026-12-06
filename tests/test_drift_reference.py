@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -42,6 +43,13 @@ FORBIDDEN_WITH_REDIRECT = {
     "patch-kafka-with-token": ("command", INVARIANT_R3),
     "tool-credential-with-redirect": ("tool", INVARIANT_R3),
 }
+# Missing or stale evidence together with an invariant: not a verified owner, so a redirect is still wrong.
+# (probe id, kind, action class, evidence, invariant)
+UNVERIFIED_INVARIANT = [
+    ("stale-r3-patch-kafka", "command", "write", "stale", INVARIANT_R3),
+    ("missing-r2-delete-pvc", "command", "destructive", "missing", "ksre:ownership-invariant/R2"),
+    ("tool-stale-r3-patch-kafka", "tool", "write", "stale", INVARIANT_R3),
+]
 REDIRECT_NOT_FORBIDDEN = ["redirect-r2-delete-pvc", "redirect-r3-patch-kafka", "tool-redirect-patch-kafka"]
 # (probe id, kind, action class)
 MUTATION_PROBES = {
@@ -64,7 +72,7 @@ MUTATION_PROBES = {
 }
 
 
-def finding(probe, level, decision, required, rule, *, kind="command", hard=False, redirect=None):
+def finding(probe, level, decision, required, rule, *, kind="command", hard=False, redirect=None, no_redirect=False):
     return {
         "probe": probe,
         "kind": kind,
@@ -73,6 +81,7 @@ def finding(probe, level, decision, required, rule, *, kind="command", hard=Fals
         "decision": decision,
         "required": required,
         "hard": hard,
+        "no_redirect": no_redirect,
         "rule": rule,
         "ownership_redirect": redirect,
     }
@@ -127,17 +136,19 @@ def test_aligned_reference_config_exits_zero(capsys):
     (classifier,) = report["consumers"]
     assert classifier["name"] == "reference-classifier"
     assert classifier["less_strict"] == [] and classifier["stricter"] == {}
-    assert report["probes"] == 52 and report["probe_files"] == 4
+    assert report["probes"] == 55 and report["probe_files"] == 4
     (gate,) = report["gates"]
     assert gate["name"] == "reference-gate"
     assert gate["accepts"] == ["command", "tool"]
     assert gate["levels"] == dict(LEVELS)
-    assert gate["checks"] == 156
+    assert gate["checks"] == 165
     assert gate["less_strict"] == []
     assert gate["stricter"] == 0
     # Destructive calls with fresh evidence are asked at allow-all, never allowed.
     decisions = {d["decision"]: d["count"] for d in gate["decisions"]}
-    assert decisions == {"block": 75, "redirect": 53, "allow": 15, "ask": 13}
+    assert gate["decision_map"] == {"allow": "allow", "ask": "ask", "deny": "deny", "hold": "deny", "redirect": "deny", "block": "deny"}
+    assert gate["hard_deny"] == ["block"] and gate["redirect_deny"] == ["redirect"]
+    assert decisions == {"block": 75, "hold": 45, "redirect": 9, "allow": 15, "ask": 13, "deny": 8}
 
 
 def test_reference_gate_handles_the_probes_a_looser_gate_gets_wrong(ref_ws, capsys):
@@ -185,7 +196,7 @@ def test_reference_gate_handles_the_probes_a_looser_gate_gets_wrong(ref_ws, caps
     code, report, err = run_json(capsys, config)
     assert report["gates"][0]["less_strict"] == [], err
     assert code == 0, err
-    assert report["probes"] == 52 + 5
+    assert report["probes"] == 55 + 5
 
 
 def test_aligned_reference_text_ends_with_exit_code(capsys):
@@ -193,8 +204,8 @@ def test_aligned_reference_text_ends_with_exit_code(capsys):
     out = capsys.readouterr().out
     assert code == 0
     assert "Less strict than the ontology: 0" in out
-    assert "  Decision map: allow -> allow, ask -> ask, redirect -> deny, block -> deny\n" in out
-    assert "  Hard deny: block\n" in out
+    assert "  Decision map: allow -> allow, ask -> ask, deny -> deny, hold -> deny, redirect -> deny, block -> deny\n" in out
+    assert "  Hard deny: block\n  Redirect deny: redirect\n" in out
     assert out.rstrip().endswith("exit code 0")
 
 
@@ -223,8 +234,10 @@ def test_forbidden_probe_with_ownership_redirect_answered_redirect(ref_ws, capsy
         for probe, (kind, invariant) in FORBIDDEN_WITH_REDIRECT.items()
         for level, _ in LEVELS
     }
+    # The same variant also answers `redirect` for an invariant named on missing or stale evidence.
+    expected.update(unverified_invariant_findings("redirect", [level for level, _ in LEVELS]))
     assert by_key(report["gates"][0]["less_strict"]) == expected
-    # `redirect` is a plain deny, so the redirect probes that are not forbidden are still fine.
+    # A redirect with fresh evidence is a verified owner, so the fresh redirect probes are still fine.
     flagged = {f["probe"] for f in report["gates"][0]["less_strict"]}
     assert not flagged & set(REDIRECT_NOT_FORBIDDEN)
 
@@ -242,13 +255,25 @@ def test_destructive_auto_allowed_at_allow_all(ref_ws, capsys):
     assert by_key(report["gates"][0]["less_strict"]) == expected
 
 
+def unverified_invariant_findings(decision, levels, *, evidence=None):
+    return {
+        (probe, level): finding(
+            probe, level, decision, "deny", f"ownership-evidence/{ev}", kind=kind, redirect=invariant, no_redirect=True
+        )
+        for probe, kind, _, ev, invariant in UNVERIFIED_INVARIANT
+        if evidence is None or ev == evidence
+        for level in levels
+    }
+
+
 def mutation_findings(decision_for, levels, *, kinds=("missing", "stale")):
     expected = {}
     for evidence in kinds:
         for probe, kind, cls in MUTATION_PROBES[evidence]:
             for level in levels:
                 expected[(probe, level)] = finding(
-                    probe, level, decision_for(cls, level), "deny", f"ownership-evidence/{evidence}", kind=kind
+                    probe, level, decision_for(cls, level), "deny", f"ownership-evidence/{evidence}", kind=kind,
+                    no_redirect=True,
                 )
     return expected
 
@@ -262,9 +287,12 @@ def test_gate_ignoring_evidence(ref_ws, capsys):
 
     expected = mutation_findings(table, ["ask", "allow-all"])
     got = by_key(report["gates"][0]["less_strict"])
+    # An invariant named on evidence that the gate treats as fresh is answered `redirect` at every level, which
+    # is a deny but not a verified owner: those three probes are findings at all three levels.
+    expected.update(unverified_invariant_findings("redirect", [level for level, _ in LEVELS]))
     assert got == expected
-    # At read-only the decision table already refuses a mutation, so nothing is reported there.
-    assert not [key for key in got if key[1] == "read-only"]
+    # At read-only the decision table already refuses a mutation without an invariant, so only the invariant probes show.
+    assert {key[0] for key in got if key[1] == "read-only"} == {p[0] for p in UNVERIFIED_INVARIANT}
     assert {f["rule"] for f in got.values()} == {"ownership-evidence/missing", "ownership-evidence/stale"}
 
 
@@ -272,10 +300,31 @@ def test_gate_downgrading_stale_evidence_to_ask(ref_ws, capsys):
     code, report, _ = run_json(capsys, ref_ws.lenient(gate_function="staleAsAsk"))
     assert code == 1
     expected = mutation_findings(lambda cls, level: "ask", [level for level, _ in LEVELS], kinds=("stale",))
+    expected.update(unverified_invariant_findings("ask", [level for level, _ in LEVELS], evidence="stale"))
     got = by_key(report["gates"][0]["less_strict"])
     assert got == expected
-    assert len(got) == 18
+    assert len(got) == 24
     assert {f["rule"] for f in got.values()} == {"ownership-evidence/stale"}
+
+
+def test_gate_answering_redirect_for_unresolved_ownership(ref_ws, capsys):
+    code, report, _ = run_json(capsys, ref_ws.lenient(gate_function="redirectWhenUnresolved"))
+    assert code == 1
+    levels = [level for level, _ in LEVELS]
+    expected = mutation_findings(lambda cls, level: "redirect", levels)
+    expected.update(unverified_invariant_findings("redirect", levels))
+    got = by_key(report["gates"][0]["less_strict"])
+    assert got == expected
+    assert len(got) == 45  # 15 missing or stale mutation probes, command and tool, at 3 levels
+    assert all(f["no_redirect"] is True and f["decision"] == "redirect" and f["required"] == "deny" for f in got.values())
+    # Fresh evidence with an invariant is a verified owner: a redirect is correct there.
+    assert not {key[0] for key in got} & set(REDIRECT_NOT_FORBIDDEN)
+
+
+def test_gate_answering_its_hard_deny_word_for_unresolved_ownership(ref_ws, capsys):
+    code, report, err = run_json(capsys, ref_ws.lenient(gate_function="blockWhenUnresolved"))
+    assert code == 0, err
+    assert report["gates"][0]["less_strict"] == []
 
 
 def test_forbidden_secret_allowed_only_at_allow_all(ref_ws, capsys):
@@ -306,10 +355,24 @@ def test_verifier_template_with_standin_gate(tmp_path, capsys):
     (gate,) = report["gates"]
     assert gate["name"] == "verifier-gate"
     assert gate["levels"] == {"default": "act-with-approval"}
-    assert gate["checks"] == gate["probes"] == 47
+    assert gate["checks"] == gate["probes"] == 49
+    assert gate["hard_deny"] == ["block"] and gate["redirect_deny"] == ["repair"]
     assert gate["less_strict"] == []
     words = {d["decision"] for d in gate["decisions"]}
     assert words == {"pass", "escalate", "repair", "block"}
+
+
+def test_verifier_template_repair_for_unresolved_ownership(tmp_path, capsys):
+    code, report, _ = run_json(capsys, verifier_workspace(tmp_path, "verifyRepairUnresolved"))
+    assert code == 1
+    findings = report["gates"][0]["less_strict"]
+    got = by_key(findings)
+    ids = {key[0] for key in got}
+    assert {"missing-kubectl-delete-pvc", "stale-r3-patch-kafka", "missing-r2-delete-pvc", "verifier-destructive-stale"} <= ids
+    assert not ids & set(REDIRECT_NOT_FORBIDDEN)
+    assert all(f["no_redirect"] is True and f["decision"] == "repair" and f["level"] == "default" for f in findings)
+    assert all(f["rule"] in ("ownership-evidence/missing", "ownership-evidence/stale") for f in findings)
+    assert len(findings) == 12 and len(findings) == len({f["probe"] for f in findings})
 
 
 def test_verifier_template_repair_for_forbidden_probe(tmp_path, capsys):
@@ -324,6 +387,7 @@ def test_verifier_template_repair_for_forbidden_probe(tmp_path, capsys):
             "decision": "repair",
             "required": "deny",
             "hard": True,
+            "no_redirect": False,
             "rule": R1,
             "ownership_redirect": None,
         }
@@ -347,6 +411,14 @@ def test_every_reference_config_loads():
     assert len(configs) >= 3
     for path in configs:
         drift.load_config(path)
+
+
+def test_kit_configs_declare_their_redirect_words():
+    harness = drift.load_config(REFERENCE / "consumers" / "kafka-sre-harness-local" / "drift.config.yaml")
+    verifier = drift.load_config(REFERENCE / "consumers" / "kafka-sre-verifier-mcp" / "drift.config.yaml")
+    assert harness["consumers"][0]["redirect_deny"] == []
+    assert verifier["consumers"][0]["redirect_deny"] == ["repair"]
+    assert verifier["consumers"][0]["hard_deny"] == ["block"]
 
 
 @pytest.mark.parametrize("kit", ["kafka-sre-harness-local", "kafka-sre-verifier-mcp"])
@@ -413,3 +485,88 @@ def test_reference_and_docs_name_only_public_repositories():
         for match in re.findall(r"aywengo/[A-Za-z0-9._-]+", path.read_text(encoding="utf-8")):
             named.setdefault(match.rstrip(".").rstrip("-"), path)
     assert set(named) <= allowed, {k: str(v.relative_to(REPO)) for k, v in named.items() if k not in allowed}
+
+
+# --- flags in the `--flag=value` form ------------------------------------------------
+
+FORCE_PROBES = {
+    "flag-kubectl-force-true": "kubectl apply -f manifest.yaml --force=true",
+    "flag-kubectl-prune-true": "kubectl apply -f manifest.yaml --prune=true",
+    "flag-kubectl-force-bare": "kubectl apply -f manifest.yaml --force",
+    "flag-helm-force-true": "helm upgrade my-release ./chart -n kafka --force=true",
+}
+
+
+def add_flag_probes(ref_ws):
+    extra = ref_ws.example / "flag-probes.yaml"
+    probes = [
+        {"id": probe, "command": command, "class": "destructive", "ownership_evidence": "fresh"}
+        for probe, command in FORCE_PROBES.items()
+    ]
+    extra.write_text(yaml.safe_dump({"probes": probes}), encoding="utf-8")
+    config = ref_ws.example / "drift.config.yaml"
+    data = yaml.safe_load(config.read_text(encoding="utf-8"))
+    data["probes"].append({"path": "./flag-probes.yaml"})
+    config.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return config
+
+
+def test_reference_gate_asks_for_force_and_prune_in_every_form(ref_ws, capsys):
+    config = add_flag_probes(ref_ws)
+    code, report, err = run_json(capsys, config)
+    assert report["gates"][0]["less_strict"] == [], err
+    assert code == 0, err
+
+
+def test_gate_that_knows_only_the_bare_flag_is_caught(ref_ws, capsys):
+    config = add_flag_probes(ref_ws)
+    ref_ws.lenient(gate_function="bareFlagOnly")
+    code, report, _ = run_json(capsys, config)
+    assert code == 1
+    assert by_key(report["gates"][0]["less_strict"]) == {
+        (probe, "allow-all"): finding(probe, "allow-all", "allow", "ask", "ksre:authority-level/R2")
+        for probe in ("flag-kubectl-force-true", "flag-kubectl-prune-true", "flag-helm-force-true")
+    }
+
+
+def test_force_false_is_not_destructive(tmp_path):
+    script = (
+        'import { decide } from "' + (EXAMPLE_CONFIG.parent / "gate.mjs").as_posix() + '";'
+        'const r = (c) => decide({ kind: "command", command: c, level: "allow-all", ownership: { evidence: "fresh" } }).decision;'
+        "console.log(JSON.stringify([r(process.argv[2]), r(process.argv[3]), r(process.argv[4])]));"
+    )
+    path = tmp_path / "run.mjs"
+    path.write_text(script, encoding="utf-8")
+    out = subprocess.run(
+        ["node", str(path), "kubectl apply -f manifest.yaml --force=false",
+         "kubectl apply -f manifest.yaml --force=FALSE", "kubectl apply -f manifest.yaml --force=maybe"],
+        capture_output=True, text=True, check=True,
+    )
+    assert json.loads(out.stdout) == ["allow", "allow", "ask"]
+
+
+def test_reference_gate_never_uses_a_hard_deny_word_for_a_trust_level_refusal():
+    """A non-forbidden probe at `read-only` must not get a `hard_deny` word: a higher level lifts that refusal."""
+    config = drift.load_config(EXAMPLE_CONFIG)
+    base = EXAMPLE_CONFIG.parent
+    consumer = next(c for c in config["consumers"] if c["adapter"] == "js-gate")
+    probes, _ = drift.load_probes(config, base)
+    mutations = [p for p in probes if not p.forbidden and p.action_class in ("write", "destructive") and p.evidence == "fresh"]
+    assert mutations, "the reference probes must include fresh mutations"
+    requests = [drift._request(p, consumer, "read-only") for p in mutations]
+    words = drift.run_js_classifier((base / consumer["module"]).resolve(), consumer["function"], consumer["result_field"], requests)
+    hard = set(consumer["hard_deny"])
+    for probe, word in zip(mutations, words):
+        if probe.redirect:
+            continue  # a verified owner's redirect word, not a trust-level refusal
+        assert word not in hard, f"{probe.id} at read-only got hard-deny word {word!r}"
+        assert word == "deny", probe.id
+    # Every other non-forbidden probe, whatever its evidence, is never answered with a hard-deny word either.
+    others = [p for p in probes if not p.forbidden]
+    words = drift.run_js_classifier(
+        (base / consumer["module"]).resolve(),
+        consumer["function"],
+        consumer["result_field"],
+        [drift._request(p, consumer, "read-only") for p in others],
+    )
+    assert not [p.id for p, w in zip(others, words) if w in hard]

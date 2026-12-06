@@ -50,6 +50,10 @@ consumers:
     decision_map:                     # the gate's decision words -> shared gate decisions
       allow: allow
       ask: ask
-      redirect: deny
-      block: deny
+      deny: deny                      # a refusal that depends on the trust level; a higher level can lift it
+      hold: deny                      # refused until fresh ownership evidence is supplied; no owner to point to
+      redirect: deny                  # refused, and the caller is sent to the change path of a verified owner
+      block: deny                     # refused for good
     hard_deny: [block]                # words that mean "refused for good"; required for forbidden probes
+    redirect_deny: [redirect]         # deny words that send the caller to a verified owner; never an answer to
+                                      # a write or destructive call whose ownership evidence is missing or stale

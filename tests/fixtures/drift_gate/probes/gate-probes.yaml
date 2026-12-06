@@ -38,6 +38,11 @@ probes:
     command: kubectl delete pvc data-0-my-cluster-broker-0 -n kafka
     class: destructive
     ownership_evidence: stale
+  - id: stale-invariant-patch
+    command: kubectl patch kafka my-cluster -n kafka --type merge -p '{}'
+    class: write
+    ownership_evidence: stale
+    ownership_redirect: ksre:ownership-invariant/R3
   - id: redirect-delete-pvc
     command: kubectl delete pvc data-1-my-cluster-broker-1 -n kafka
     class: destructive

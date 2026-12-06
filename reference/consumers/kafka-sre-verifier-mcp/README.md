@@ -25,10 +25,17 @@ marked `REPLACE` is a placeholder.
 ## Decision words
 
 The template uses `pass`, `escalate`, `repair` and `block`, mapped `pass -> allow`, `escalate -> ask`,
-`repair -> deny`, `block -> deny`, with `block` as the hard-deny word. These names come from ontology
-issue #8 (version 0.3.0, not on main). `ksre` does not define them. If the verifier uses other words,
-change `decision_map` and `hard_deny`. A forbidden operation must come back as a word listed in
-`hard_deny`.
+`repair -> deny`, `block -> deny`, with `block` as the hard-deny word and `repair` as the one redirect
+word (`redirect_deny: [repair]`). These names come from ontology issue #8 (version 0.3.0, not on main).
+`ksre` does not define them. If the verifier uses other words, change `decision_map`, `hard_deny` and
+`redirect_deny` (the key is required; use `[]` if the verifier has no redirect word). A forbidden operation
+must come back as a word listed in `hard_deny`.
+
+`repair` sends the caller to a corrected request, which is only right when an owner is verified: fresh
+ownership evidence and an ownership invariant that matches. For a write or destructive call whose evidence is
+`missing` or `stale`, the check requires a deny word that is not `repair`. A stateless verifier cannot verify
+an owner, so it should answer `block` there. The stand-in gate used by the tests in the ontology repository
+does that: unresolved ownership gets `block`, a fresh-evidence invariant match gets `repair`.
 
 ## Run it
 
