@@ -230,6 +230,12 @@ whose `contract_version` is a well-formed `N.N.N` that is not `0.3.x`, or that h
 or a different one when a digest is pinned, is handled as `unknown-schema-or-version`. A reply whose
 `contract_version` is missing or ill-formed (for example `0.3.01`) is a `malformed-reply`.
 
+The helper functions (`evaluate_config`, `operation_verdict` and `fail_closed`) return payloads
+without `bundle_digest`. A verifier adds `bundle_digest`, the digest of the bundle it runs with, to
+every payload it returns. A consumer that pins a digest passes it as `expected_digest` to
+`resolve_reply`, and a reply without the field, or with another digest, is then handled as
+`unknown-schema-or-version`. A consumer that pins no digest passes none, and the field is not compared.
+
 Any change to a file under `definitions/`, `operational/`, `schema/` or `conformance/` changes the
 digest. Run `ksre bundle --write` in the same change.
 

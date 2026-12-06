@@ -999,3 +999,18 @@ def test_operation_verdict_mapping(forbidden, on_violation, target, verdict, cod
     if has_redirect:
         assert result["violations"][0]["redirect_target"] == target
     assert verdicts.check_payload(result).ok
+
+
+def test_a_helper_payload_needs_the_pinned_digest_stamped_by_the_verifier():
+    from ksre import config_invariants
+
+    pinned = "sha256:" + "a" * 64
+    for gate, verdict in (("tool-execution", "block"), ("proposal", "repair")):
+        clean = config_invariants.evaluate_config({"config": {"min.insync.replicas": 2, "replication.factor": 3}}, gate)
+        assert "bundle_digest" not in clean
+        unstamped = verdicts.resolve_reply(clean, gate, expected_digest=pinned)
+        assert unstamped["verdict"] == verdict
+        assert [v["code"] for v in unstamped["violations"]] == ["ksre:violation-category/unknown-schema-or-version"]
+        stamped = verdicts.resolve_reply({**clean, "bundle_digest": pinned}, gate, expected_digest=pinned)
+        assert stamped["verdict"] == "pass"
+        assert stamped["violations"] == []
