@@ -1,4 +1,4 @@
-"""Slice 1 of the 0.3.0 contract: verification terms, config invariants and the verdict schema."""
+"""The verification terms, the config-invariant rules, their schemas and the validate cross-checks."""
 
 from __future__ import annotations
 

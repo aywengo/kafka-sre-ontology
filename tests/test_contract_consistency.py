@@ -1,4 +1,4 @@
-"""Rule text, enum agreement, validation of parity files and bundle details added in slice 4."""
+"""Rule text, enum agreement with the definitions, validation of parity files, missing terms and bundle details."""
 
 from __future__ import annotations
 
@@ -262,3 +262,35 @@ def test_cli_check_exits_2_on_a_version_difference_in_the_parity_file(copy_of_bu
     path.write_text(path.read_text(encoding="utf-8").replace('version: "0.3.0"', 'version: "0.3.1"', 1), encoding="utf-8")
     assert cli.main(["bundle", "--check", "--root", str(copy_of_bundle)]) == 2
     assert "conformance/parity.yaml" in capsys.readouterr().out
+
+
+# --- the shipped files are read with the duplicate-key-refusing loader ----------------------------------------------------
+
+
+def test_the_shipped_vocabulary_loader_refuses_a_duplicate_key(tmp_path, monkeypatch):
+    from ksre import _vocabulary
+
+    (tmp_path / "verification.yaml").write_text('version: "0.3.0"\nversion: "0.3.1"\nterms: []\n', encoding="utf-8")
+    monkeypatch.setattr(schemas, "definitions_dir", lambda: tmp_path)
+    with pytest.raises(ValueError, match="duplicate key 'version'"):
+        _vocabulary.vocabulary.__wrapped__()
+
+
+def test_the_shipped_rule_loader_refuses_a_duplicate_key(tmp_path, monkeypatch):
+    from ksre import _vocabulary
+
+    (tmp_path / "config_invariants.yaml").write_text("config_invariants: []\nconfig_invariants: []\n", encoding="utf-8")
+    monkeypatch.setattr(schemas, "operational_dir", lambda: tmp_path)
+    with pytest.raises(ValueError, match="duplicate key 'config_invariants'"):
+        _vocabulary._shipped_rules.__wrapped__()
+
+
+def test_the_shared_loader_reports_other_yaml_errors_as_value_errors(tmp_path):
+    from ksre import _yaml
+
+    path = tmp_path / "bad.yaml"
+    path.write_text("a: [1, 2\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        _yaml.load_file(path)
+    path.write_text("a: 1\nb: {c: 2}\n", encoding="utf-8")
+    assert _yaml.load_file(path) == {"a": 1, "b": {"c": 2}}

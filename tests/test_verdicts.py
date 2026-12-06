@@ -640,9 +640,109 @@ def test_unverified_claim_status_with_pass_is_rejected():
     assert mode_of(verdicts.check_payload(payload("pass", claim_status="unverified"))) == "malformed-reply"
 
 
-@pytest.mark.parametrize("det", ["escalate", "repair", "block"])
-def test_unverified_claims_are_accepted_when_the_verdict_is_not_pass(det):
-    assert verdicts.check_payload(payload(det, claim_status="unverified", claims=[claim("c1", "unverified")])).ok
+# gate context, deterministic verdict, accepted (an unverified claim is at least repair on a proposal, block on tool-execution)
+UNVERIFIED_CASES = [
+    ("tool-execution", "pass", False),
+    ("tool-execution", "escalate", False),
+    ("tool-execution", "repair", False),
+    ("tool-execution", "block", True),
+    ("proposal", "pass", False),
+    ("proposal", "escalate", False),
+    ("proposal", "repair", True),
+    ("proposal", "block", True),
+]
+
+
+@pytest.mark.parametrize("gate, det, accepted", UNVERIFIED_CASES)
+def test_an_unverified_claim_needs_repair_on_a_proposal_and_block_on_tool_execution(gate, det, accepted):
+    by_claim = payload(det, gate_context=gate, claims=[claim("c1", "unverified")])
+    by_status = payload(det, gate_context=gate, claim_status="unverified")
+    for reply in (by_claim, by_status):
+        check = verdicts.check_payload(reply)
+        assert check.ok is accepted, check.problems
+        if not accepted:
+            assert mode_of(check) == "malformed-reply"
+            assert "never pass or escalate" in check.problems[0]
+
+
+def test_generated_results_with_unverified_claims_satisfy_the_rule():
+    from ksre import config_invariants
+
+    for gate, verdict in (("tool-execution", "block"), ("proposal", "repair")):
+        failed = verdicts.fail_closed("timeout", gate)
+        assert (failed["claim_status"], failed["verdict"]) == ("unverified", verdict)
+        assert verdicts.check_payload(failed).ok
+        unknown = config_invariants.evaluate_config({"config": {"min.insync.replicas": 2}}, gate)
+        assert (unknown["claim_status"], unknown["verdict"]) == ("unverified", verdict)
+        assert verdicts.check_payload(unknown).ok
+
+
+# ownership-violation and the other minimums (R9)
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+@pytest.mark.parametrize("det, accepted", [("escalate", False), ("repair", True), ("block", True)])
+def test_ownership_violation_requires_at_least_repair(gate, det, accepted):
+    check = verdicts.check_payload(payload(det, gate_context=gate, violations=coded(OWNERSHIP)))
+    assert check.ok is accepted
+    if not accepted:
+        assert "requires at least 'repair'" in check.problems[0]
+
+
+@pytest.mark.parametrize(
+    "gate, det, accepted",
+    [("tool-execution", "escalate", False), ("tool-execution", "repair", False), ("tool-execution", "block", True),
+     ("proposal", "escalate", False), ("proposal", "repair", True), ("proposal", "block", True)],
+)
+def test_unsupported_claim_requires_block_on_tool_execution_and_repair_on_proposal(gate, det, accepted):
+    assert verdicts.check_payload(payload(det, gate_context=gate, violations=coded(CAT + "unsupported-claim"))).ok is accepted
+
+
+@pytest.mark.parametrize("category", ["invented-config-key", "version-mismatch", "deprecated-or-removed", "dangerous-default", "availability-risk", "unsatisfiable-config"])
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_any_other_code_requires_at_least_escalate(category, gate):
+    assert verdicts.required_verdict(CAT + category, gate) == "escalate"
+    assert verdicts.check_payload(payload("escalate", gate_context=gate, violations=coded(CAT + category))).ok
+
+
+# required_verdict is safe to call with anything
+
+
+@pytest.mark.parametrize("gate", [None, "", "http", 5, ["proposal"], {}, "TOOL-EXECUTION"])
+def test_required_verdict_treats_an_unknown_gate_context_as_tool_execution(gate):
+    assert verdicts.required_verdict(ZK_FLAG, gate) == "block"
+    assert verdicts.required_verdict(MISSING, gate) == "block"
+
+
+@pytest.mark.parametrize("code", ["ksre:config-invariant/made-up", CAT + "made-up", "", "unverified", None, 5, ["x"], {}, b"x"])
+def test_required_verdict_rejects_a_code_that_is_not_known(code):
+    with pytest.raises(ValueError):
+        verdicts.required_verdict(code, "proposal")
+
+
+# resolve_reply returns plain data
+
+
+def test_resolve_reply_returns_plain_dict_and_list_objects():
+    class Mapping(dict):
+        pass
+
+    class Sequence(list):
+        pass
+
+    class Text(str):
+        pass
+
+    reply = Mapping(payload("repair", gate_context="proposal"))
+    reply["violations"] = Sequence([Mapping({"code": Text(UNSAT), "category": Text(UNSAT)})])
+    result = verdicts.resolve_reply(reply, "proposal")
+    assert result["verdict"] == "repair"
+    assert type(result) is dict
+    assert type(result["violations"]) is list
+    assert type(result["violations"][0]) is dict
+    assert type(result["violations"][0]["code"]) is str
+    assert type(result["gate_context"]) is str
+    assert result == {**payload("repair", gate_context="proposal"), "violations": [{"code": UNSAT, "category": UNSAT}]}
 
 
 def test_a_valid_chain_is_accepted():
@@ -703,7 +803,7 @@ def test_precedence_against_the_real_ownership_model():
         assert verdicts.check_payload(both).ok
 
 
-# --- slice 4: R9, the check order, forbidden redirects, failure payloads, operation mapping -------------------------------------
+# --- required verdicts (R9), the check order, forbidden redirects, failure payloads, operation mapping ---------------------
 
 ZK_FLAG = "ksre:config-invariant/zookeeper-flag-in-kraft-mode"
 STRIMZI = "ksre:config-invariant/strimzi-removed-api-version"
@@ -791,7 +891,7 @@ def test_required_verdict_values(gate, expected):
     assert verdicts.required_verdict(FORBIDDEN, gate) == "block"
     assert verdicts.required_verdict(SECRET, gate) == "block"
     assert verdicts.required_verdict(EQUALS, gate) == "escalate"
-    assert verdicts.required_verdict(UNSAT, gate) == "pass"
+    assert verdicts.required_verdict(UNSAT, gate) == "escalate"
 
 
 # the check order of ksre:verifier-failure-mode/R3

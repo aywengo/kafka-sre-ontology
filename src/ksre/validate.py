@@ -11,6 +11,7 @@ import yaml
 from jsonschema import ValidationError
 
 from . import config_invariants, parity, schemas
+from ._yaml import UniqueKeyLoader
 
 MAX_MESSAGE = 200
 
@@ -66,23 +67,6 @@ def location(parts: Iterable[Any]) -> str:
 
 def yaml_files(directory: Path) -> list[Path]:
     return sorted(p for p in directory.iterdir() if p.is_file() and p.suffix in (".yaml", ".yml"))
-
-
-class UniqueKeyLoader(yaml.SafeLoader):
-    """A safe loader that fails on a duplicate mapping key instead of keeping the last one."""
-
-    def construct_mapping(self, node: Any, deep: bool = False) -> dict[Any, Any]:
-        seen: set[Any] = set()
-        for key_node, _ in node.value:
-            key = self.construct_object(key_node, deep=deep)
-            try:
-                hash(key)
-            except TypeError:
-                continue
-            if key in seen:
-                raise yaml.constructor.ConstructorError(None, None, f"duplicate key {key!r}", key_node.start_mark)
-            seen.add(key)
-        return super().construct_mapping(node, deep=deep)
 
 
 def load_yaml(path: Path, problems: list[Problem], unique_keys: bool = False) -> Any:

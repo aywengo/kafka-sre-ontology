@@ -250,7 +250,7 @@ def write_parity(tmp_path: Path, cases: list[dict[str, Any]]) -> Path:
 def test_shipped_parity_file_is_clean_under_validate():
     res = validate.run(DEFINITIONS, None, OPERATIONAL, CONFORMANCE)
     assert not res.problems, "\n".join(str(p) for p in res.problems)
-    assert res.parity_cases == len(CASES) == 301
+    assert res.parity_cases == len(CASES) == 327
 
 
 def test_validate_run_without_conformance_still_works():
@@ -262,12 +262,12 @@ def test_validate_run_without_conformance_still_works():
 def test_cli_summary_counts_parity_cases(capsys):
     args = ["validate", "--definitions", str(DEFINITIONS), "--operational", str(OPERATIONAL), "--conformance", str(CONFORMANCE)]
     assert cli.main(args) == 0
-    assert capsys.readouterr().out.strip() == "ok: 12 terms in 2 definitions file(s); 5 operational file(s); 301 parity case(s)"
+    assert capsys.readouterr().out.strip() == "ok: 12 terms in 2 definitions file(s); 5 operational file(s); 327 parity case(s)"
 
 
 def test_cli_conformance_accepts_a_single_file(capsys):
     assert cli.main(["validate", "--definitions", str(DEFINITIONS), "--conformance", str(PARITY_FILE)]) == 0
-    assert "301 parity case(s)" in capsys.readouterr().out
+    assert "327 parity case(s)" in capsys.readouterr().out
 
 
 def test_duplicate_case_id_is_a_problem(tmp_path):
@@ -335,9 +335,9 @@ def test_a_missing_conformance_path_is_a_problem(tmp_path):
     assert validate.run(DEFINITIONS, None, None, tmp_path).problems  # an empty directory
 
 
-# --- slice 4 ----------------------------------------------------------------------------------------------------
+# --- coverage of the fail-closed, digest, quarantine, operation, domain and number-reading rules ---------------------------
 
-SLICE4_NAMES = [
+FAIL_CLOSED_NAMES = [
     "reply-weak-repair-zookeeper-flag", "reply-weak-escalate-zookeeper-flag", "reply-weak-repair-strimzi",
     "reply-weak-escalate-strimzi", "reply-weak-repair-missing-precondition", "reply-weak-escalate-missing-precondition",
     "reply-weak-repair-verifier-failure-without-mode", "reply-weak-repair-unknown-schema-without-mode", "reply-stricter-than-required",
@@ -361,9 +361,9 @@ SLICE4_NAMES = [
 ]
 
 
-@pytest.mark.parametrize("name", SLICE4_NAMES)
+@pytest.mark.parametrize("name", FAIL_CLOSED_NAMES)
 @pytest.mark.parametrize("gate", CONTEXTS)
-def test_slice4_cases_are_present_in_both_gate_contexts(name, gate):
+def test_fail_closed_cases_are_present_in_both_gate_contexts(name, gate):
     assert f"ksre:parity/{name}-{gate}" in BY_ID
 
 
@@ -408,3 +408,20 @@ def test_the_claim_cases_cover_the_three_claim_rules():
         valid = BY_ID[f"ksre:parity/reply-claims-valid-chain-{gate}"]
         assert valid["expect"] == {"verdict": "pass", "violation_codes": []}
         assert [c["status"] for c in valid["input"]["reply"]["claims"]] == ["observed", "inferred"]
+
+
+# --- shared loader: duplicate keys ----------------------------------------------------------------------------------
+
+
+def test_load_cases_refuses_a_duplicate_key(tmp_path):
+    path = tmp_path / "parity.yaml"
+    path.write_text('version: "0.3.0"\nnamespace: ksre\nparity_cases: []\nparity_cases: []\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="duplicate key 'parity_cases'"):
+        parity.load_cases(path)
+
+
+def test_load_cases_refuses_a_duplicate_key_inside_a_case(tmp_path):
+    path = tmp_path / "parity.yaml"
+    path.write_text("parity_cases:\n  - id: a\n    expect: {verdict: pass, verdict: block}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="duplicate key 'verdict'"):
+        parity.load_cases(path)

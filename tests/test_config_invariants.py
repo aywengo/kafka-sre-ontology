@@ -165,8 +165,6 @@ ABSENT = object()
         ("0.0", "indeterminate"),
         ("", "indeterminate"),
         ("   ", "indeterminate"),
-        (None, "indeterminate"),
-        ([0], "indeterminate"),
         ("٠", "indeterminate"),  # a non-ASCII digit is not an integer
     ],
 )
@@ -205,7 +203,6 @@ def test_a_zero_rate_wins_over_an_unreadable_one():
         ("1", "indeterminate"),
         ("yes", "indeterminate"),
         ("", "indeterminate"),
-        (None, "indeterminate"),
         (ABSENT, "no-violation"),
     ],
 )
@@ -342,7 +339,6 @@ def test_process_roles_rule_by_mode(mode, expected):
         ("kafka.strimzi.io/v1beta2", "no-violation"),
         ("kafka.strimzi.io/v1", "no-violation"),
         (ABSENT, "no-violation"),
-        (None, "indeterminate"),
         (3.5, "indeterminate"),
     ],
 )
@@ -377,8 +373,8 @@ def test_flag_match_is_exact(flags, expected):
 def test_presence_is_never_unknown_even_for_a_none_value():
     present = {"source": "config", "key": "k", "op": "present"}
     absent = {"source": "config", "key": "k", "op": "absent"}
-    assert ci.evaluate_rule(custom([present]), {"config": {"k": None}}) == "violation"
-    assert ci.evaluate_rule(custom([absent]), {"config": {"k": None}}) == "no-violation"
+    assert ci.evaluate_rule(custom([present]), {"config": {"k": ""}}) == "violation"
+    assert ci.evaluate_rule(custom([absent]), {"config": {"k": ""}}) == "no-violation"
     assert ci.evaluate_rule(custom([absent]), {}) == "violation"
     required = {**present, "required": True}
     assert ci.evaluate_rule(custom([required]), {}) == "no-violation"
@@ -588,7 +584,7 @@ def test_flag_value_forms_are_rule_examples():
     assert names["a different flag that starts with the same letters"] == "no-violation"
 
 
-# --- slice 4: domain, number reading, wording ------------------------------------------------------------------------
+# --- domain, number reading, input values, wording ----------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("mode", ["KRaft", "KRAFT", "kraft ", "combined", "", "true", True, 1, 3.5, "migration", "ZooKeeper"])
@@ -727,3 +723,90 @@ def test_wording_of_the_shipped_rules():
     ]
     assert "effectively stalls" in rules[THROTTLE]["explanation"]
     assert "does not make progress" not in rules[THROTTLE]["explanation"]
+
+
+# --- values of the wrong type -------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"config": {"retention.ms": [1]}},
+        {"config": {"x": None}},
+        {"context": {"owner": {"a": 1}}},
+        {"context": {"kraft_mode": None}},
+        {"config": {"x": 1, "y": (1, 2)}},
+        {"config": {"x": {}}},
+        {"config": {"x": b"1"}},
+    ],
+)
+@pytest.mark.parametrize("gate, verdict", [("tool-execution", "block"), ("proposal", "repair")])
+def test_a_value_that_is_not_a_string_a_number_or_a_boolean_fails_closed(bad, gate, verdict):
+    result = ci.evaluate_config(bad, gate)
+    assert (result["verdict"], result["claim_status"]) == (verdict, "unverified")
+    assert [(v["code"], v["category"]) for v in result["violations"]] == [(MISSING, MISSING)]
+    assert "rule" not in result["violations"][0]
+    assert verdicts.check_payload(result).ok
+    with pytest.raises(ValueError):
+        ci.evaluate_rule(rule(ISR_EXCEEDS), bad)
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+@pytest.mark.parametrize("given", [{"config": {"x": 1.5}}, {"config": {"x": 1.5, "retention.ms": "86400000"}}, {"context": {"ratio": 0.25}}, {"config": {"x": True, "y": ""}}])
+def test_a_number_with_a_fraction_is_a_scalar(given, gate):
+    result = ci.evaluate_config(given, gate)
+    assert (result["verdict"], result["violations"]) == ("pass", [])
+
+
+# --- domain applies only to comparisons ----------------------------------------------------------------------------------
+
+
+def test_domain_is_ignored_by_the_evaluator_for_op_in():
+    condition = {"source": "config", "key": "k", "op": "in", "type": "string", "values": ["a"], "domain": ["b"]}
+    assert ci.evaluate_rule(custom([condition]), {"config": {"k": "a"}}) == "violation"
+    assert ci.evaluate_rule(custom([condition]), {"config": {"k": "z"}}) == "no-violation"
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        {"source": "context", "key": "k", "op": "eq", "type": "string", "value": "x", "domain": ["a", 3.5]},
+        {"source": "context", "key": "k", "op": "eq", "type": "string", "value": "x", "domain": ["a", 3]},
+        {"source": "context", "key": "k", "op": "eq", "type": "string", "value": "x", "domain": [True]},
+        {"source": "context", "key": "k", "op": "eq", "type": "integer", "value": 1, "domain": [1, "2"]},
+        {"source": "context", "key": "k", "op": "eq", "type": "integer", "value": 1, "domain": [1.5]},
+        {"source": "context", "key": "k", "op": "eq", "type": "boolean", "value": True, "domain": [True, "false"]},
+        {"source": "context", "key": "k", "op": "eq", "type": "integer", "other": {"source": "config", "key": "j"}, "domain": ["a"]},
+    ],
+)
+def test_domain_entries_must_have_the_declared_type(condition):
+    from ksre import schemas
+
+    doc = {"version": "0.3.0", "namespace": "ksre", "config_invariants": [{**rule(ISR_EXCEEDS), "when": {"all": [condition]}}]}
+    assert list(schemas.validator(schemas.CONFIG_INVARIANTS).iter_errors(doc))
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        {"source": "context", "key": "k", "op": "eq", "type": "string", "value": "x", "domain": ["a", "b"]},
+        {"source": "context", "key": "k", "op": "eq", "type": "integer", "value": 1, "domain": [1, 2]},
+        {"source": "context", "key": "k", "op": "eq", "type": "boolean", "value": True, "domain": [True]},
+        {"source": "context", "key": "k", "op": "gt", "type": "integer", "other": {"source": "config", "key": "j"}, "domain": [1]},
+    ],
+)
+def test_domain_entries_of_the_declared_type_are_accepted(condition):
+    from ksre import schemas
+
+    doc = {"version": "0.3.0", "namespace": "ksre", "config_invariants": [{**rule(ISR_EXCEEDS), "when": {"all": [condition]}}]}
+    assert list(schemas.validator(schemas.CONFIG_INVARIANTS).iter_errors(doc)) == []
+
+
+# --- duplicate mapping keys ------------------------------------------------------------------------------------------------
+
+
+def test_load_rules_refuses_a_duplicate_key(tmp_path):
+    path = tmp_path / "rules.yaml"
+    path.write_text("config_invariants:\n  - id: a\n    id: b\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="duplicate key 'id'"):
+        ci.load_rules(path)

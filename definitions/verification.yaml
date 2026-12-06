@@ -89,10 +89,13 @@ terms:
           The deterministic verdict is at least as strict as every violation code
           requires in this gate context: a config-invariant code requires that rule's
           verdict for the gate context; missing-precondition requires what
-          ksre:violation-category/R4 says; unknown-schema-or-version and
-          verifier-failure require the table's verdict; forbidden-operation and
-          secret-exposure require block. A reply that breaks this is a malformed reply.
-          A stricter verdict than required is valid.
+          ksre:violation-category/R4 says; unknown-schema-or-version requires the
+          verdict of its row of the table; verifier-failure requires the verdict of the
+          malformed-reply, timeout and verifier-unreachable rows, which are the same;
+          forbidden-operation and secret-exposure require block; ownership-violation
+          requires at least repair; unsupported-claim requires block on tool-execution
+          and repair on proposal. Any other code requires at least escalate. A reply that
+          breaks this is a malformed reply. A stricter verdict than required is valid.
       - id: ksre:verification-verdict/R10
         text: >
           The verdict of an operation when no forbidden operation applies. No
@@ -223,7 +226,10 @@ terms:
           An unverified claim is not presented as fact and is not the basis of an
           action or a precondition.
       - id: ksre:claim-evidence-status/R5
-        text: A result that contains an unverified claim is never pass.
+        text: >
+          A result that contains an unverified claim, or whose claim_status is
+          unverified, is at least repair on a proposal and block on tool-execution. It
+          is never pass or escalate.
 
   - id: ksre:violation-category
     label: Violation category
@@ -290,7 +296,8 @@ terms:
           A check that cannot be evaluated because an input is absent or unreadable is
           reported as missing-precondition. It is block on tool-execution and repair on
           proposal, its claim status is unverified, and it is never pass. The same holds
-          for an evaluation input that does not have the documented shape.
+          for an evaluation input that does not have the documented shape, or that
+          carries a value that is not a string, a number or a boolean.
       - id: ksre:violation-category/R5
         text: >
           A forbidden operation is reported with the code forbidden-operation.

@@ -15,9 +15,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from . import _vocabulary, verdicts
+from ._yaml import load_file
 
 Tri = bool | None  # True, False, or None for Unknown
 
@@ -42,8 +41,7 @@ def load_rules(path: str | Path | None = None) -> list[dict[str, Any]]:
     """The rules of a config-invariants file (the shipped one by default), as fresh copies."""
     if path is None:
         return copy.deepcopy(list(_vocabulary.shipped_rules()))
-    with open(path, encoding="utf-8") as handle:
-        doc = yaml.safe_load(handle)
+    doc = load_file(path)
     if not isinstance(doc, Mapping) or not isinstance(doc.get("config_invariants"), list):
         raise ValueError(f"{path}: not a config-invariants file")
     return list(doc["config_invariants"])
@@ -181,15 +179,15 @@ def evaluate_condition(cond: Mapping[str, Any], config: Mapping[str, Any], conte
     if cond["key"] not in subject_map:
         return None if cond.get("required") is True else False
     subject = reader(subject_map[cond["key"]])
+
+    if op == "in":  # domain does not apply to in
+        if subject is None:
+            return None
+        return subject in {_declared({"value": v, "type": cond["type"]}, reader) for v in cond["values"]}
     if subject is not None and "domain" in cond:
         # A value outside the domain is not understood, so the condition is unknown, not false.
         if subject not in {_declared({"value": d, "type": cond["type"]}, reader) for d in cond["domain"]}:
             return None
-
-    if op == "in":
-        if subject is None:
-            return None
-        return subject in {_declared({"value": v, "type": cond["type"]}, reader) for v in cond["values"]}
 
     if "other" in cond:
         other_map = _mapping_for(cond["other"]["source"], config, context)
@@ -229,6 +227,10 @@ def _split_inputs(inputs: Any) -> tuple[Mapping[str, Any], Mapping[str, Any], li
         raise ValueError("context must be a mapping")
     if not all(isinstance(k, str) for k in config) or not all(isinstance(k, str) for k in context):
         raise ValueError("config and context keys must be strings")
+    for where, mapping in (("config", config), ("context", context)):
+        for key, value in mapping.items():
+            if not isinstance(value, (str, int, float, bool)):
+                raise ValueError(f"{where} value of {key!r} must be a string, a number or a boolean")
     if not isinstance(flags, list) or not all(isinstance(f, str) for f in flags):
         raise ValueError("flags must be a list of strings")
     return config, context, flags

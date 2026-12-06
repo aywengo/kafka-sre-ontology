@@ -7,7 +7,11 @@
 #   config:  {key: scalar}   proposed effective values
 #   context: {key: scalar}   facts about the target (kraft_mode, strimzi_api_version)
 #   flags:   [string]        command-line flags of a proposed command
-# All three are optional. Scalars are strings, integers or booleans.
+# All three are optional. Every value in config and context is a string, a number or a
+# boolean. null, a list or a mapping as a value is the wrong shape: evaluating such an
+# input fails closed as a missing precondition, whether or not a rule reads that key. A
+# number with a fraction, such as 1.5, is a number and is allowed; a rule that reads it
+# as an integer gets unknown.
 #
 # A condition is true, false or unknown. A comparison on an absent key is false (the
 # rule does not apply) unless the condition says required: true, which makes it

@@ -11,9 +11,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from . import config_invariants, schemas, verdicts
+from ._yaml import load_file
 
 
 def conformance_dir() -> Path:
@@ -24,8 +23,7 @@ def conformance_dir() -> Path:
 def load_cases(path: str | Path | None = None) -> list[dict[str, Any]]:
     """The cases of a parity file (the shipped one by default)."""
     target = Path(path) if path is not None else conformance_dir() / "parity.yaml"
-    with open(target, encoding="utf-8") as handle:
-        doc = yaml.safe_load(handle)
+    doc = load_file(target)
     if not isinstance(doc, Mapping) or not isinstance(doc.get("parity_cases"), list):
         raise ValueError(f"{target}: not a parity file")
     return list(doc["parity_cases"])

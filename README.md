@@ -150,8 +150,9 @@ because of it. The gate context is a property of where the result is used, not o
 carried the request. A missing or unknown gate context is handled as `tool-execution`.
 
 A claim has one evidence status: `observed`, `cited`, `inferred` or `unverified`. `unverified` is a
-status of a claim and is never a verdict. A reply that uses it as a verdict is malformed, and a result
-that contains an unverified claim is never `pass`.
+status of a claim and is never a verdict. A reply that uses it as a verdict is malformed. A result
+that contains an unverified claim, or whose `claim_status` is `unverified`, is at least `repair` on a
+proposal and `block` on `tool-execution`. It is never `pass` or `escalate`.
 
 When the verification itself fails, the failure mode decides the verdict:
 
@@ -266,7 +267,9 @@ as `tool-execution`, and the fixtures include such cases.
   Kafka writes it (`3`, `true`).
 - The `config` of an input holds effective values. To check a proposal against an existing topic,
   pass the `replication.factor` of that topic in `config` together with the proposed keys. An input
-  of the wrong shape fails closed as a missing precondition.
+  of the wrong shape fails closed as a missing precondition. So does a `config` or `context` value
+  that is not a string, a number or a boolean (null, a list or a mapping), whether or not a rule reads
+  its key.
 - Rules passed to `evaluate_config` that are not the shipped ones can produce violation codes that
   `check_payload` does not know. A payload with such a code is a `malformed-reply`.
 

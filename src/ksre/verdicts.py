@@ -8,7 +8,6 @@ the YAML the first time they are used.
 
 from __future__ import annotations
 
-import copy
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -35,6 +34,7 @@ VERIFIER_FAILURE_CATEGORY = CATEGORY_PREFIX + "verifier-failure"
 OWNERSHIP_CATEGORY = CATEGORY_PREFIX + "ownership-violation"
 FORBIDDEN_CATEGORY = CATEGORY_PREFIX + "forbidden-operation"
 SECRET_CATEGORY = CATEGORY_PREFIX + "secret-exposure"
+UNSUPPORTED_CLAIM_CATEGORY = CATEGORY_PREFIX + "unsupported-claim"
 SECRET_OPERATIONS = frozenset(
     {"ksre:forbidden-operation/secret-read", "ksre:forbidden-operation/credential-in-arguments"}
 )
@@ -48,6 +48,9 @@ JUDGE_ESCALATE = "escalate"
 # ksre:violation-category/R4: a check that cannot be evaluated is missing-precondition, block on
 # tool-execution and repair on proposal. It is its own rule and does not borrow a failure-mode row.
 MISSING_PRECONDITION_VERDICT = {"tool-execution": "block", "proposal": "repair"}
+
+# ksre:claim-evidence-status/R5: a result with an unverified claim is at least this strict. It is never pass or escalate.
+UNVERIFIED_CLAIM_VERDICT = {"tool-execution": "block", "proposal": "repair"}
 
 _PART = r"(?:0|[1-9][0-9]*)"
 _SEMVER = re.compile(rf"{_PART}\.{_PART}\.{_PART}")
@@ -209,8 +212,14 @@ def _check_claims(payload: dict[str, Any]) -> list[str]:
                 state[node] = 2
                 stack.pop()
     has_unverified = payload.get("claim_status") == UNVERIFIED or any(c["status"] == UNVERIFIED for c in claims)
-    if has_unverified and payload["deterministic_verdict"] == PASS:
-        problems.append("a result with an unverified claim is never pass")
+    if has_unverified:
+        # ksre:claim-evidence-status/R5: at least repair on a proposal and block on tool-execution.
+        needed = UNVERIFIED_CLAIM_VERDICT[payload["gate_context"]]
+        order = _vocab().verdicts
+        if order.index(payload["deterministic_verdict"]) < order.index(needed):
+            problems.append(
+                f"a result with an unverified claim is at least {needed!r} in {payload['gate_context']!r}, never pass or escalate"
+            )
     return problems
 
 
@@ -227,22 +236,32 @@ def _rule_verdicts() -> dict[str, dict[str, str]]:
     return {rule["id"]: dict(rule["verdict"]) for rule in _vocabulary.shipped_rules()}
 
 
-def required_verdict(code: str, context: str) -> str:
-    """The least strict deterministic verdict a violation code allows in a gate context (R9)."""
+def required_verdict(code: str, context: Any) -> str:
+    """The least strict deterministic verdict a violation code allows in a gate context (R9).
+
+    An unknown or missing gate context is handled as tool-execution. A value that is not a known
+    violation code raises ValueError.
+    """
     vocab = _vocab()
+    if not isinstance(code, str) or code not in _known_codes():
+        raise ValueError(f"unknown violation code {code!r}")
+    gate = resolve_gate_context(context)
     rules = _rule_verdicts()
     if code in rules:
-        return rules[code][context]
+        return rules[code][gate]
     if code == MISSING_PRECONDITION_CATEGORY:
-        return MISSING_PRECONDITION_VERDICT[context]  # ksre:violation-category/R4
-    name = code.removeprefix(CATEGORY_PREFIX)
-    if name in ALWAYS_BLOCK_CATEGORIES:
+        return MISSING_PRECONDITION_VERDICT[gate]  # ksre:violation-category/R4
+    if code in (FORBIDDEN_CATEGORY, SECRET_CATEGORY):
         return BLOCK
+    if code == OWNERSHIP_CATEGORY:
+        return REPAIR  # ksre:verification-verdict/R10 only ever gives repair or block
+    if code == UNSUPPORTED_CLAIM_CATEGORY:
+        return UNVERIFIED_CLAIM_VERDICT[gate]
     if code == UNKNOWN_SCHEMA_CATEGORY:
-        return vocab.failure_table[UNKNOWN_SCHEMA][context]
+        return vocab.failure_table[UNKNOWN_SCHEMA][gate]
     if code == VERIFIER_FAILURE_CATEGORY:
-        return strictest(vocab.failure_table[mode][context] for mode in UNREADABLE_FAILURES)
-    return PASS
+        return strictest(vocab.failure_table[mode][gate] for mode in UNREADABLE_FAILURES)
+    return ESCALATE  # any other code requires at least escalate
 
 
 def _check_payload(payload: Any, expected_digest: str | None) -> PayloadCheck:
@@ -340,10 +359,30 @@ def _check_payload(payload: Any, expected_digest: str | None) -> PayloadCheck:
     return PayloadCheck(ok=True)
 
 
+def _plain(value: Any) -> Any:
+    """A copy made only of dict, list, str, int, float, bool and None, so no subclass comes back."""
+    if isinstance(value, dict):
+        return {_plain(k): _plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    if isinstance(value, bool):
+        return bool(value)
+    if isinstance(value, int):
+        return int(value)
+    if isinstance(value, float):
+        return float(value)
+    if isinstance(value, str):
+        return str(value)
+    if value is None:
+        return None
+    raise TypeError(f"not plain data: {type(value).__name__}")
+
+
 def resolve_reply(reply: Any, gate_context: Any, *, expected_digest: str | None = None) -> dict[str, Any]:
     """The harness-side rule: a valid reply for this gate context is kept, anything else fails closed.
 
-    A valid reply comes back as a deep copy, so the caller's object is never shared.
+    A valid reply comes back as a copy made of plain dict and list objects, so the caller's object is
+    never shared and no subclass of the caller comes back.
     """
     context = resolve_gate_context(gate_context)
     try:
@@ -352,7 +391,7 @@ def resolve_reply(reply: Any, gate_context: Any, *, expected_digest: str | None 
             return fail_closed(check.failure_mode, context)
         if reply["gate_context"] != context:
             return fail_closed(MALFORMED_REPLY, context)
-        return copy.deepcopy(reply)
+        return _plain(reply)
     except Exception:  # noqa: BLE001 - never raise on any input
         return fail_closed(MALFORMED_REPLY, context)
 

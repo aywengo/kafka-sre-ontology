@@ -16,7 +16,7 @@
   },
   "$defs": {
     "text": { "type": "string", "minLength": 1 },
-    "scalar": { "description": "A string, a number or a boolean. Numbers are read as integers only when they have no fractional part.", "type": ["string", "number", "boolean"] },
+    "scalar": { "description": "A string, a number or a boolean. Numbers are read as integers only when they have no fractional part. null, a list and a mapping are not scalars.", "type": ["string", "number", "boolean"] },
     "rule_id": {
       "description": "The id of a rule is the violation code it reports.",
       "type": "string",
@@ -69,7 +69,7 @@
           "description": "The values the subject may have, read as the declared type. A subject outside the domain makes the condition unknown. The comparison is exact and case-sensitive.",
           "type": "array",
           "minItems": 1,
-          "items": { "$ref": "#/$defs/scalar" }
+          "items": { "type": "integer" }
         }
       }
     },
@@ -88,7 +88,7 @@
           "description": "The values the subject may have, read as the declared type. A subject outside the domain makes the condition unknown. The comparison is exact and case-sensitive.",
           "type": "array",
           "minItems": 1,
-          "items": { "$ref": "#/$defs/scalar" }
+          "items": { "type": "boolean" }
         }
       }
     },
@@ -107,7 +107,7 @@
           "description": "The values the subject may have, read as the declared type. A subject outside the domain makes the condition unknown. The comparison is exact and case-sensitive.",
           "type": "array",
           "minItems": 1,
-          "items": { "$ref": "#/$defs/scalar" }
+          "items": { "type": "string" }
         }
       }
     },
@@ -127,7 +127,7 @@
           "description": "The values the subject may have, read as the declared type. A subject outside the domain makes the condition unknown. The comparison is exact and case-sensitive.",
           "type": "array",
           "minItems": 1,
-          "items": { "$ref": "#/$defs/scalar" }
+          "items": { "type": "integer" }
         }
       }
     },

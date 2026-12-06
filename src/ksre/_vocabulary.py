@@ -12,9 +12,8 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Any
 
-import yaml
-
 from . import schemas
+from ._yaml import load_file
 
 VERDICT_TERM = "ksre:verification-verdict"
 CONTEXT_TERM = "ksre:gate-context"
@@ -41,8 +40,7 @@ def _short(identifier: str) -> str:
 @cache
 def vocabulary() -> Vocabulary:
     path = schemas.definitions_dir() / "verification.yaml"
-    with open(path, encoding="utf-8") as handle:
-        doc = yaml.safe_load(handle)
+    doc = load_file(path)
     terms = {t["id"]: t for t in doc["terms"]}
 
     def members(term_id: str) -> tuple[str, ...]:
@@ -65,8 +63,7 @@ def vocabulary() -> Vocabulary:
 @cache
 def _shipped_rules() -> tuple[dict[str, Any], ...]:
     path = schemas.operational_dir() / "config_invariants.yaml"
-    with open(path, encoding="utf-8") as handle:
-        doc = yaml.safe_load(handle)
+    doc = load_file(path)
     return tuple(doc["config_invariants"])
 
 
