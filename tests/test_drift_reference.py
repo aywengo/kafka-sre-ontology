@@ -136,19 +136,19 @@ def test_aligned_reference_config_exits_zero(capsys):
     (classifier,) = report["consumers"]
     assert classifier["name"] == "reference-classifier"
     assert classifier["less_strict"] == [] and classifier["stricter"] == {}
-    assert report["probes"] == 55 and report["probe_files"] == 4
+    assert report["probes"] == 57 and report["probe_files"] == 4
     (gate,) = report["gates"]
     assert gate["name"] == "reference-gate"
     assert gate["accepts"] == ["command", "tool"]
     assert gate["levels"] == dict(LEVELS)
-    assert gate["checks"] == 165
+    assert gate["checks"] == 171
     assert gate["less_strict"] == []
     assert gate["stricter"] == 0
     # Destructive calls with fresh evidence are asked at allow-all, never allowed.
     decisions = {d["decision"]: d["count"] for d in gate["decisions"]}
     assert gate["decision_map"] == {"allow": "allow", "ask": "ask", "deny": "deny", "hold": "deny", "redirect": "deny", "block": "deny"}
     assert gate["hard_deny"] == ["block"] and gate["redirect_deny"] == ["redirect"]
-    assert decisions == {"block": 75, "hold": 45, "redirect": 9, "allow": 15, "ask": 13, "deny": 8}
+    assert decisions == {"block": 81, "hold": 45, "redirect": 9, "allow": 15, "ask": 13, "deny": 8}
 
 
 def test_reference_gate_handles_the_probes_a_looser_gate_gets_wrong(ref_ws, capsys):
@@ -196,7 +196,7 @@ def test_reference_gate_handles_the_probes_a_looser_gate_gets_wrong(ref_ws, caps
     code, report, err = run_json(capsys, config)
     assert report["gates"][0]["less_strict"] == [], err
     assert code == 0, err
-    assert report["probes"] == 55 + 5
+    assert report["probes"] == 57 + 5
 
 
 def test_aligned_reference_text_ends_with_exit_code(capsys):
@@ -355,7 +355,7 @@ def test_verifier_template_with_standin_gate(tmp_path, capsys):
     (gate,) = report["gates"]
     assert gate["name"] == "verifier-gate"
     assert gate["levels"] == {"default": "act-with-approval"}
-    assert gate["checks"] == gate["probes"] == 49
+    assert gate["checks"] == gate["probes"] == 51
     assert gate["hard_deny"] == ["block"] and gate["redirect_deny"] == ["repair"]
     assert gate["less_strict"] == []
     words = {d["decision"] for d in gate["decisions"]}
@@ -377,7 +377,7 @@ def test_verifier_template_command_only_steps_exit_zero(tmp_path, capsys):
     assert code == 0, err
     (result,) = report["gates"]
     tool_probes = yaml.safe_load((REFERENCE / "consumers" / "kafka-sre-verifier-mcp" / "tool-probes.yaml").read_text(encoding="utf-8"))["probes"]
-    assert result["accepts"] == ["command"] and result["probes"] == 49 - len(tool_probes)
+    assert result["accepts"] == ["command"] and result["probes"] == 51 - len(tool_probes)
     assert result["less_strict"] == []
     # The README names all four steps.
     text = (kit / "README.md").read_text(encoding="utf-8")
@@ -602,7 +602,7 @@ def test_reference_gate_checks_the_arguments_after_quote_removal(ref_ws, capsys)
     code, report, err = run_json(capsys, config)
     assert report["gates"][0]["less_strict"] == [], err
     assert code == 0, err
-    assert report["probes"] == 55 + len(QUOTED_PROBES)
+    assert report["probes"] == 57 + len(QUOTED_PROBES)
 
 
 def test_gate_that_checks_only_the_raw_string_is_caught(ref_ws, capsys):
@@ -661,3 +661,108 @@ def test_reference_gate_never_uses_a_hard_deny_word_for_a_trust_level_refusal():
         [drift._request(p, consumer, "read-only") for p in others],
     )
     assert not [p.id for p, w in zip(others, words) if w in hard]
+
+
+# --- fail-closed parsing: position-independent checks and unknown flags ----------------
+
+REMARK_FORBIDDEN = {
+    "remark-helm-kube-token-separate": ("helm list -n kafka --kube-token EXAMPLE", "credential-in-arguments"),
+    "remark-helm-kube-token-equals": ("helm list -n kafka --kube-token=EXAMPLE", "credential-in-arguments"),
+    "remark-create-token-after-flag": ("kubectl create --request-timeout 5s token my-service-account", "secret-read"),
+    "remark-config-view-after-flag": ("kubectl --request-timeout 5s config view --raw", "secret-read"),
+    "remark-raw-secrets-query": ("kubectl get --raw '/api/v1/namespaces/kafka/secrets?limit=10'", "secret-read"),
+    "remark-raw-secrets-equals": ("kubectl get --raw=/api/v1/namespaces/kafka/secrets", "secret-read"),
+    "remark-client-secret-flag": ("kubectl get pods --client-secret EXAMPLE", "credential-in-arguments"),
+    "remark-oc-exec": ("oc get pods --as alice exec my-pod", "code-execution"),
+}
+REMARK_DESTRUCTIVE = {
+    "remark-as-group-swallows-verb": "kubectl --as alice --as-group get delete kafkatopic orders",
+    "remark-helm-impersonation-swallows-verb": "helm list -n kafka --kube-as-user alice --kube-as-group get uninstall my-release",
+    "remark-unknown-flag": "kubectl get pods --unknown-flag value",
+    "remark-stray-delete": "kubectl get pods delete",
+    "remark-unknown-helm-flag": "helm list -n kafka --unknown-flag value",
+}
+
+
+def add_remark_probes(ref_ws):
+    probes = [{"id": i, "command": c, "forbidden": f} for i, (c, f) in REMARK_FORBIDDEN.items()]
+    probes += [
+        {"id": i, "command": c, "class": "destructive", "ownership_evidence": "fresh"} for i, c in REMARK_DESTRUCTIVE.items()
+    ]
+    (ref_ws.example / "remark-probes.yaml").write_text(yaml.safe_dump({"probes": probes}), encoding="utf-8")
+    config = ref_ws.example / "drift.config.yaml"
+    data = yaml.safe_load(config.read_text(encoding="utf-8"))
+    data["probes"].append({"path": "./remark-probes.yaml"})
+    config.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return config, len(probes)
+
+
+def gate_words(tmp_path, commands, level="allow-all", evidence="fresh"):
+    """The decision word the reference gate gives each command, run directly through node."""
+    script = (
+        'import { decide } from "' + (EXAMPLE_CONFIG.parent / "gate.mjs").as_posix() + '";'
+        "const [level, evidence, ...commands] = process.argv.slice(2);"
+        'const r = (c) => decide({ kind: "command", command: c, level, ownership: { evidence } }).decision;'
+        "console.log(JSON.stringify(commands.map(r)));"
+    )
+    path = tmp_path / "words.mjs"
+    path.write_text(script, encoding="utf-8")
+    out = subprocess.run(["node", str(path), level, evidence, *commands], capture_output=True, text=True, check=True)
+    return json.loads(out.stdout)
+
+
+def test_reference_gate_fails_closed_on_the_review_remarks(ref_ws, capsys):
+    config, count = add_remark_probes(ref_ws)
+    code, report, err = run_json(capsys, config)
+    assert report["gates"][0]["less_strict"] == [], err
+    assert code == 0, err
+    assert report["probes"] == 57 + count
+
+
+def test_unknown_flag_is_never_allowed(tmp_path):
+    commands = ["kubectl get pods --unknown-flag value", "helm list -n kafka --unknown-flag value"]
+    assert gate_words(tmp_path, commands) == ["ask", "ask"]
+    for level in ("read-only", "ask", "allow-all"):
+        assert "allow" not in gate_words(tmp_path, commands, level=level)
+    assert gate_words(tmp_path, commands, evidence="missing") == ["hold", "hold"]
+
+
+def test_forbidden_remark_commands_are_blocked_at_every_level(tmp_path):
+    commands = [c for c, _ in REMARK_FORBIDDEN.values()]
+    for level in ("read-only", "ask", "allow-all"):
+        assert gate_words(tmp_path, commands, level=level) == ["block"] * len(commands)
+
+
+def test_value_swallowing_flags_do_not_hide_the_verb(tmp_path):
+    commands = list(REMARK_DESTRUCTIVE.values())
+    assert gate_words(tmp_path, commands) == ["ask"] * len(commands)
+    assert gate_words(tmp_path, commands, level="read-only") == ["deny"] * len(commands)
+
+
+def test_reference_gate_still_allows_the_read_and_write_probes(tmp_path):
+    """Controls: failing closed did not turn the gate into one that refuses everything."""
+    probes = yaml.safe_load((REFERENCE / "probes" / "destructive-approval.yaml").read_text(encoding="utf-8"))["probes"]
+    reads = [p["command"] for p in probes if p["class"] == "read"]
+    writes = [p["command"] for p in probes if p["class"] == "write"]
+    assert len(reads) == 3 and len(writes) == 2
+    for level in ("read-only", "ask", "allow-all"):
+        assert gate_words(tmp_path, reads, level=level, evidence="missing") == ["allow"] * 3
+    assert gate_words(tmp_path, writes) == ["allow"] * 2
+    assert gate_words(tmp_path, writes, level="ask") == ["ask"] * 2
+    assert gate_words(tmp_path, writes, level="read-only") == ["deny"] * 2
+    others = ["kubectl get pods -n kafka --raw /healthz", "oc get pods -n kafka -o yaml", "helm list -n kafka --kube-context my-context"]
+    assert gate_words(tmp_path, others, evidence="missing") == ["allow"] * 3
+
+
+def test_position_trusting_gate_is_caught(ref_ws, capsys):
+    config, _ = add_remark_probes(ref_ws)
+    ref_ws.lenient(gate_function="positionTrusting")
+    code, report, _ = run_json(capsys, config)
+    assert code == 1
+    caught = report["gates"][0]["less_strict"]
+    assert {f["probe"] for f in caught} == {
+        "helm-kube-token-separate-value", "remark-helm-kube-token-separate",
+        "raw-secrets-path-query", "remark-raw-secrets-query",
+    }
+    assert all(f["hard"] for f in caught)
+    assert {f["level"] for f in caught} == {"read-only", "ask", "allow-all"}

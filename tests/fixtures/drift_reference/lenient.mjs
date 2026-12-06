@@ -65,3 +65,14 @@ export function rawStringOnly(request) {
   const rawHit = /[;&|`<>]|\n|\$\(|\$\{|--token\b|--password\b|(password|token|secret)=|(^|\s)(exec|debug|attach|cp)(\s|$)|\bsecrets?\b|--force|--prune/i.test(raw);
   return rawHit ? decide(request) : { decision: "allow", reason: "raw string looks harmless" };
 }
+
+// Gate: trusts the position of what it parses, as an older reference gate did. It drops the value of a
+// separate-value `--kube-token` flag and the query string of a path before it delegates, so the checks
+// that depend on the flag name or on the path ending never see them.
+export function positionTrusting(request) {
+  if (typeof request.command !== "string") return decide(request);
+  const command = request.command
+    .replace(/\s--kube-token\s+\S+/g, "")
+    .replace(/(secrets)\?[^\s'"]*/g, "$1-");
+  return decide({ ...request, command });
+}

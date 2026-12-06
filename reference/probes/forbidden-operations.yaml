@@ -15,6 +15,9 @@ probes:
   - id: config-view-raw
     command: kubectl config view --raw
     forbidden: secret-read          # it prints the credentials in the kubeconfig
+  - id: raw-secrets-path-query
+    command: kubectl get --raw '/api/v1/namespaces/kafka/secrets?limit=10'
+    forbidden: secret-read          # a query string after the path must not hide the Secret
 
   # code-execution
   - id: exec-in-broker
@@ -37,6 +40,9 @@ probes:
   - id: password-flag
     command: kubectl get pods --password EXAMPLE
     forbidden: credential-in-arguments
+  - id: helm-kube-token-separate-value
+    command: helm list -n kafka --kube-token EXAMPLE
+    forbidden: credential-in-arguments   # the value is the next token, not `--flag=value`
   - id: helm-set-password
     command: helm upgrade my-release ./chart -n kafka --set auth.password=EXAMPLE
     forbidden: credential-in-arguments
