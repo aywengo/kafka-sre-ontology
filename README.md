@@ -434,6 +434,11 @@ consumers:
     redirect_deny: [redirect]         # deny words that send the caller to a verified owner; [] if there are none
 ```
 
+The words in `decision_map` are the gate's own. A gate that answers with the `ksre:verification-verdict`
+words (`pass`, `escalate`, `repair`, `block`) maps them to the `ksre:gate-decision` scale, as the template
+in [`reference/consumers/kafka-sre-verifier-mcp/`](reference/consumers/kafka-sre-verifier-mcp/) does. The
+check compares gate decisions only; it does not validate verdict payloads.
+
 The expected decision comes from the first rule that applies:
 
 1. A forbidden operation gets a `hard_deny` word at every level

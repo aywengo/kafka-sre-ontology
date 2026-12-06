@@ -5,8 +5,10 @@
 # commands and action plans. It names no tool, module or function. Every value marked REPLACE below
 # must be supplied by the verifier repository.
 #
-# The decision words pass, escalate, repair and block belong to ontology issue #8 (planned for
-# version 0.3.0, not on main). ksre does not define them. They are this consumer's local words.
+# The words pass, escalate, repair and block are the members of ksre:verification-verdict in
+# definitions/verification.yaml (0.3.0). Here they are this consumer's local decision words. The drift
+# check compares gate decisions on the ksre:gate-decision scale (allow, ask, deny), so decision_map below
+# translates them.
 probes:
   - reference: forbidden-operations
   - reference: ownership-evidence
@@ -27,7 +29,7 @@ consumers:
     levels:
       default: act-with-approval
     most_permissive: default
-    decision_map:                     # local words (issue #8) -> shared gate decisions
+    decision_map:                     # verdict words (ksre:verification-verdict) -> shared gate decisions
       pass: allow
       escalate: ask
       repair: deny

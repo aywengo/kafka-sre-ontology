@@ -26,9 +26,9 @@ AUTHORITY = dict(LEVELS)
 R1 = "ksre:forbidden-operation/R1"
 INVARIANT_R3 = "ksre:ownership-invariant/R3"
 
-# `pass`, `repair`, `block` and `escalate`, used below for the verifier template, are the verdict names of
-# ontology issue #8 (0.3.0, not on main). They appear here only as one consumer's local words; `ksre` does not
-# define them.
+# `pass`, `repair`, `block` and `escalate`, used below for the verifier template, are the members of
+# `ksre:verification-verdict` in definitions/verification.yaml (0.3.0). They appear here as one consumer's
+# local decision words; the drift check compares gate decisions (allow, ask, deny) after the template's map.
 
 # Probe ids in the reference files, with the kind of probe.
 COMMAND_FRESH_DESTRUCTIVE = [
