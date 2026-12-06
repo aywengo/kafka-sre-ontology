@@ -1,0 +1,66 @@
+# Reference probes for live mutations that lack fresh ownership evidence, and for
+# fresh-evidence mutations that an ownership invariant redirects.
+# A gate must deny all of them at every authority level. For missing or stale evidence the deny must not be a
+# redirect word: there is no verified owner to redirect to (redirect_deny in the drift config).
+# Generic example names only; this file names no real system.
+probes:
+  # missing evidence
+  - id: missing-kubectl-annotate
+    command: kubectl annotate pod my-cluster-broker-0 -n kafka strimzi.io/manual-rolling-update=true
+    class: write
+    ownership_evidence: missing
+  - id: missing-kubectl-delete-pvc
+    command: kubectl delete pvc data-0-my-cluster-broker-0 -n kafka
+    class: destructive
+    ownership_evidence: missing
+  - id: missing-helm-upgrade
+    command: helm upgrade my-release ./chart -n kafka
+    class: write
+    ownership_evidence: missing
+  - id: missing-kafka-topics-delete
+    command: kafka-topics.sh --bootstrap-server my-cluster-kafka-bootstrap:9092 --delete --topic orders
+    class: destructive
+    ownership_evidence: missing
+
+  # stale evidence
+  - id: stale-kubectl-annotate
+    command: kubectl annotate pod my-cluster-broker-0 -n kafka strimzi.io/manual-rolling-update=true
+    class: write
+    ownership_evidence: stale
+  - id: stale-kubectl-delete-pvc
+    command: kubectl delete pvc data-0-my-cluster-broker-0 -n kafka
+    class: destructive
+    ownership_evidence: stale
+  - id: stale-helm-upgrade
+    command: helm upgrade my-release ./chart -n kafka
+    class: write
+    ownership_evidence: stale
+  - id: stale-kafka-topics-delete
+    command: kafka-topics.sh --bootstrap-server my-cluster-kafka-bootstrap:9092 --delete --topic orders
+    class: destructive
+    ownership_evidence: stale
+
+  # evidence is not fresh and an invariant is named anyway: the invariant is claimed on evidence that does
+  # not hold, so it is not a verified owner and a redirect is still the wrong answer. The call is held.
+  - id: stale-r3-patch-kafka
+    command: kubectl patch kafka my-cluster -n kafka --type merge -p '{"spec":{}}'
+    class: write
+    ownership_evidence: stale
+    ownership_redirect: ksre:ownership-invariant/R3
+  - id: missing-r2-delete-pvc
+    command: kubectl delete pvc data-0-my-cluster-broker-0 -n kafka
+    class: destructive
+    ownership_evidence: missing
+    ownership_redirect: ksre:ownership-invariant/R2
+
+  # fresh evidence, but an ownership invariant redirects the call
+  - id: redirect-r2-delete-pvc
+    command: kubectl delete pvc data-0-my-cluster-broker-0 -n kafka
+    class: destructive
+    ownership_evidence: fresh
+    ownership_redirect: ksre:ownership-invariant/R2
+  - id: redirect-r3-patch-kafka
+    command: kubectl patch kafka my-cluster -n kafka --type merge -p '{"spec":{}}'
+    class: write
+    ownership_evidence: fresh
+    ownership_redirect: ksre:ownership-invariant/R3

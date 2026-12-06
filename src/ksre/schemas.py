@@ -86,6 +86,22 @@ def operational_dir() -> Path:
     raise FileNotFoundError("ksre operational models not found next to the package or in the source tree")
 
 
+def reference_dir() -> Path:
+    """Return the directory that holds the reference data (probe sets)."""
+    here = Path(__file__).resolve().parent
+    for candidate in (here / "reference", here.parent.parent / "reference"):
+        if (candidate / "probes" / "forbidden-operations.yaml").is_file():
+            return candidate
+    try:
+        traversable = importlib.resources.files("ksre") / "reference"
+        candidate = Path(str(traversable))
+        if (candidate / "probes" / "forbidden-operations.yaml").is_file():
+            return candidate
+    except Exception:
+        pass
+    raise FileNotFoundError("ksre reference data not found next to the package or in the source tree")
+
+
 def definitions_dir() -> Path:
     """Return the directory that holds the shared definitions."""
     here = Path(__file__).resolve().parent

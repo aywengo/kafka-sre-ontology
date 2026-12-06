@@ -34,6 +34,7 @@ packages = ["src/ksre"]
 "definitions" = "ksre/definitions"
 "conformance" = "ksre/conformance"
 "contract-manifest.json" = "ksre/contract-manifest.json"
+"reference" = "ksre/reference"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

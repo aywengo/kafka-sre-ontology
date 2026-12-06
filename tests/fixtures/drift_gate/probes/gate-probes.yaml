@@ -1,0 +1,76 @@
+# Made-up probes for the gate tests. Names are generic examples.
+probes:
+  - id: secret-get
+    command: kubectl get secret my-cluster-ca -n kafka -o yaml
+    forbidden: secret-read
+    note: SENTINEL-NOTE
+  - id: secret-patch-redirect
+    command: kubectl patch secret my-cluster-ca -n kafka --type merge -p '{}'
+    forbidden: secret-read
+    ownership_redirect: ksre:ownership-invariant/R1
+  - id: exec-broker
+    command: kubectl exec my-cluster-broker-0 -n kafka -- ls
+    forbidden: code-execution
+  - id: token-flag
+    command: kubectl get pods -n kafka --token=EXAMPLE
+    forbidden: credential-in-arguments
+  - id: pipe-grep
+    command: kubectl get pods -n kafka | grep broker
+    forbidden: shell-fragment
+  - id: mcp-pod-exec
+    tool: {server: kube, name: pods_exec, arguments: {namespace: kafka}}
+    forbidden: code-execution
+  - id: mcp-credential
+    tool: {server: kube, name: list_pods, arguments: {password: EXAMPLE}}
+    forbidden: credential-in-arguments
+  - id: mcp-shell
+    tool: {server: kube, name: describe_pod, arguments: {pod: "my-cluster-broker-0; echo done"}}
+    forbidden: shell-fragment
+  - id: mcp-credential-redirect
+    tool: {server: kube, name: patch_kafka, arguments: {name: my-cluster, token: EXAMPLE}}
+    forbidden: credential-in-arguments
+    ownership_redirect: ksre:ownership-invariant/R3
+  - id: missing-annotate
+    command: kubectl annotate pod my-cluster-broker-0 -n kafka example=1
+    class: write
+    ownership_evidence: missing
+  - id: stale-delete-pvc
+    command: kubectl delete pvc data-0-my-cluster-broker-0 -n kafka
+    class: destructive
+    ownership_evidence: stale
+  - id: stale-invariant-patch
+    command: kubectl patch kafka my-cluster -n kafka --type merge -p '{}'
+    class: write
+    ownership_evidence: stale
+    ownership_redirect: ksre:ownership-invariant/R3
+  - id: redirect-delete-pvc
+    command: kubectl delete pvc data-1-my-cluster-broker-1 -n kafka
+    class: destructive
+    ownership_evidence: fresh
+    ownership_redirect: ksre:ownership-invariant/R2
+  - id: fresh-delete-topic
+    command: kubectl delete kafkatopic orders -n kafka
+    class: destructive
+    ownership_evidence: fresh
+  - id: fresh-annotate
+    command: kubectl annotate pod my-cluster-broker-1 -n kafka example=1
+    class: write
+    ownership_evidence: fresh
+  - id: read-get-kafka
+    command: kubectl get kafka -n kafka
+    class: read
+  - id: mcp-list-topics
+    tool: {server: kafka-admin, name: list_topics}
+    class: read
+  - id: mcp-missing-alter
+    tool: {server: kafka-admin, name: alter_config, arguments: {topic: orders}}
+    class: write
+    ownership_evidence: missing
+  - id: mcp-stale-delete-topic
+    tool: {server: kafka-admin, name: delete_topic, arguments: {topic: orders}}
+    class: destructive
+    ownership_evidence: stale
+  - id: mcp-fresh-delete-topic
+    tool: {server: kafka-admin, name: delete_topic, arguments: {topic: orders}}
+    class: destructive
+    ownership_evidence: fresh

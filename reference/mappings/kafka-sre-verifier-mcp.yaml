@@ -1,0 +1,56 @@
+# Mapping for aywengo/kafka-sre-verifier-mcp, a template.
+# At the commit below the repository holds only LICENSE and README.md. There is no source to check
+# against, so rows record what the README states or that nothing exists to map. Replace this file once
+# the repository has an implementation.
+repo: kafka-sre-verifier-mcp
+commit: "e3a5ca290d47fe6002d5a5f17ab7c23f25155fbb"
+definitions: 0.1.0
+rows:
+  - term: server-capability
+    member: read-only
+    local: "\"Read-only and stateless by design\" (README, Core principles, item 2)"
+    relation: related
+    enforced: prose
+    where: "README.md"
+    checked: readme
+    note: >-
+      A statement of intent in the README, with no implementation at this commit. ksre:server-capability/R1
+      treats a server whose capability is not declared as read-write, so a README statement does not
+      establish the member.
+  - term: forbidden-operation
+    member: secret-read
+    local: "\"never mutates clusters or reads Kubernetes Secrets\" (README, Core principles, item 2)"
+    relation: related
+    enforced: prose
+    where: "README.md"
+    checked: readme
+    note: >-
+      The README says what the service itself does not do. It does not say that the service refuses a
+      caller's request that reads a Secret. There is no implementation at this commit.
+  - term: action-class
+    member: [read, write, destructive]
+    local: null
+    relation: none
+    checked: readme
+    note: Template at a commit with no source. The README names no action classes.
+  - term: forbidden-operation
+    member: [credential-in-arguments, code-execution, shell-fragment]
+    local: null
+    relation: none
+    checked: readme
+    note: Template at a commit with no source. The README names no checks for these.
+  - term: authority-level
+    member: [observe, propose, act-with-approval, act-autonomously]
+    local: null
+    relation: none
+    checked: readme
+    note: Template at a commit with no source. The README describes a stateless service with no levels.
+  - term: gate-decision
+    member: [allow, ask, deny]
+    local: null
+    relation: none
+    checked: readme
+    note: >-
+      Template at a commit with no source. The README names no decision words. The words pass, escalate,
+      repair and block in the drift template are the members of ksre:verification-verdict in
+      definitions/verification.yaml (0.3.0); the template maps them to allow, ask and deny.

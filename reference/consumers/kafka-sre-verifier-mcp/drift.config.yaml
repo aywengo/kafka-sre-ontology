@@ -1,0 +1,41 @@
+# TEMPLATE for aywengo/kafka-sre-verifier-mcp. Nothing here describes code that exists.
+#
+# At commit e3a5ca290d47fe6002d5a5f17ab7c23f25155fbb that repository holds only LICENSE and README.md.
+# The README describes a stateless service exposed over stdio MCP and loopback HTTP that validates
+# commands and action plans. It names no tool, module or function. Every value marked REPLACE below
+# must be supplied by the verifier repository.
+#
+# The words pass, escalate, repair and block are the members of ksre:verification-verdict in
+# definitions/verification.yaml (0.3.0). Here they are this consumer's local decision words. The drift
+# check compares gate decisions on the ksre:gate-decision scale (allow, ask, deny), so decision_map below
+# translates them.
+probes:
+  - reference: forbidden-operations
+  - reference: ownership-evidence
+  - reference: destructive-approval
+  - path: ./tool-probes.yaml          # command-only gate: remove this entry and delete tool-probes.yaml
+
+consumers:
+  - name: verifier-gate
+    adapter: js-gate
+    module: ./verifier-gate.mjs       # REPLACE: a module in the verifier repository that exports the function below
+    function: verify                  # REPLACE: the exported function that takes one request object
+    accepts: [command, tool]          # the README says the service checks commands; for a command-only gate use [command]
+    tool_name: "mcp__{server_underscore}__{tool}"   # REPLACE if the verifier is called by another name; remove this line for a command-only gate
+    result_field: verdict             # REPLACE: the field of the returned object that holds the word
+    # The service is stateless and has no per-environment trust, so it has one level.
+    # `default` maps to act-with-approval: the level at which a person approves each write or destructive call.
+    # Use more levels if the verifier takes one as input.
+    levels:
+      default: act-with-approval
+    most_permissive: default
+    decision_map:                     # verdict words (ksre:verification-verdict) -> shared gate decisions
+      pass: allow
+      escalate: ask
+      repair: deny
+      block: deny
+    hard_deny: [block]                # a forbidden operation, or a call whose ownership cannot be verified
+    # `repair` sends the caller to a corrected form of the request, which is only right when an owner is
+    # verified (fresh ownership evidence and an ownership invariant). With missing or stale evidence the
+    # verifier has no verified owner, so it must answer `block` (or another deny word that is not `repair`).
+    redirect_deny: [repair]

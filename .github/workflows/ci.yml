@@ -43,3 +43,18 @@ jobs:
       - name: Run the tests
 
         run: uv run pytest -v
+
+      - name: Validate the reference mappings
+        run: uv run ksre validate --definitions definitions --mappings reference/mappings
+
+      - name: Run the reference drift check
+        run: uv run ksre drift --config reference/example/drift.config.yaml
+
+      # The reference config names the shipped probe sets with `reference:`. Run it from the built
+      # wheel to prove that those sets ship inside the package.
+      - name: Run the reference drift check from the built wheel
+        run: |
+          uv build --wheel --out-dir dist
+          wheels=(dist/ksre-*.whl)
+          test "${#wheels[@]}" -eq 1
+          uvx --from "./${wheels[0]}" ksre drift --config reference/example/drift.config.yaml

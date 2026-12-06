@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import shutil
 from pathlib import Path
 from typing import Any
@@ -81,3 +82,63 @@ def node_is_required() -> None:
     # The end-to-end drift tests run a JavaScript classifier. Fail loudly rather than skip.
     if shutil.which("node") is None:
         pytest.fail("node is not on PATH; the drift tests need it", pytrace=False)
+
+
+GATE_FIXTURES = FIXTURES / "drift_gate"
+
+GATE_CONSUMER: dict[str, Any] = {
+    "name": "cli-gate",
+    "adapter": "js-gate",
+    "module": "gate.mjs",
+    "function": "decide",
+    "accepts": ["command", "tool"],
+    "tool_name": "mcp__{server_underscore}__{tool}",
+    "result_field": "decision",
+    "levels": {"read-only": "observe", "ask": "act-with-approval", "allow-all": "act-autonomously"},
+    "most_permissive": "allow-all",
+    "decision_map": {"allow": "allow", "ask": "ask", "deny": "deny", "hold": "deny", "redirect": "deny", "block": "deny"},
+    "hard_deny": ["block"],
+    "redirect_deny": ["redirect"],
+}
+
+
+class GateWorkspace(DriftWorkspace):
+    """A temp directory with the fake gate and its probes, optionally with the classifier fixtures too."""
+
+    def __init__(self, root: Path, mixed: bool = False):
+        self.root = root
+        shutil.copytree(GATE_FIXTURES, root, dirs_exist_ok=True)
+        gate = copy.deepcopy(GATE_CONSUMER)
+        if mixed:
+            shutil.copytree(FIXTURES / "drift", root, dirs_exist_ok=True)
+            self.config = {
+                "declared": copy.deepcopy(BASE_CONFIG["declared"]),
+                "class_map": copy.deepcopy(BASE_CONFIG["class_map"]),
+                "probes": [{"path": "probes"}],
+                "consumers": [copy.deepcopy(BASE_CONFIG["consumers"][0]), gate],
+            }
+        else:
+            self.config = {"probes": [{"path": "probes"}], "consumers": [gate]}
+
+    @property
+    def gate(self) -> dict[str, Any]:
+        return next(c for c in self.config["consumers"] if c["adapter"] == "js-gate")
+
+    def behave(self, *rules: dict[str, Any]) -> None:
+        (self.root / "behavior.json").write_text(json.dumps(list(rules)), encoding="utf-8")
+
+    def edit_probes(self, mutate) -> None:
+        path = self.root / "probes" / "gate-probes.yaml"
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        mutate(data["probes"])
+        path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+@pytest.fixture
+def gate_ws(tmp_path: Path) -> GateWorkspace:
+    return GateWorkspace(tmp_path / "ws")
+
+
+@pytest.fixture
+def mixed_ws(tmp_path: Path) -> GateWorkspace:
+    return GateWorkspace(tmp_path / "ws", mixed=True)
