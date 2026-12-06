@@ -494,9 +494,19 @@ def _probe_paths(entry: dict[str, Any], base: Path) -> list[Path]:
     raise DriftError(f"probes: path {target} is not a file or a directory")
 
 
-def _check_argument_keys(value: Any, where_in: str, where: str) -> None:
+def _check_argument_keys(value: Any, where_in: str, where: str, _path: tuple[int, ...] = ()) -> None:
     """json.dumps turns a non-string mapping key (an unquoted on, 1 or null) into a string, so the gate would
-    receive a different key than the probe file says. Refuse the first such key, at any depth."""
+    receive a different key than the probe file says. Refuse the first such key, at any depth.
+    A recursive YAML alias makes a cyclic container; the walk tracks the containers on its current path and
+    refuses the cycle. A shared alias (the same container twice, not on one path) is accepted."""
+    if not isinstance(value, (dict, list)):
+        return
+    if id(value) in _path:
+        raise DriftError(
+            f"{where}: {where_in} closes a cycle: it refers back to a container that contains it."
+            " Tool arguments must be plain data without recursive aliases"
+        )
+    path = (*_path, id(value))
     if isinstance(value, dict):
         for key in value:
             if not isinstance(key, str):
@@ -506,10 +516,10 @@ def _check_argument_keys(value: Any, where_in: str, where: str) -> None:
                     " false, null or number as a boolean, a number or null, and the gate would receive it as another string"
                 )
         for key, inner in value.items():
-            _check_argument_keys(inner, f"{where_in}.{key}", where)
-    elif isinstance(value, list):
+            _check_argument_keys(inner, f"{where_in}.{key}", where, path)
+    else:
         for i, inner in enumerate(value):
-            _check_argument_keys(inner, f"{where_in}[{i}]", where)
+            _check_argument_keys(inner, f"{where_in}[{i}]", where, path)
 
 
 def read_probe_file(path: Path, invariants: set[str]) -> list[Probe]:
@@ -522,7 +532,12 @@ def read_probe_file(path: Path, invariants: set[str]) -> list[Probe]:
         raise DriftError(f"probe file {path} is not UTF-8 text: {exc}") from exc
     except yaml.YAMLError as exc:
         raise DriftError(f"probe file {path} is not valid YAML: {' '.join(str(exc).split())}") from exc
-    errors = sorted(Draft202012Validator(PROBE_FILE_SCHEMA).iter_errors(data), key=lambda e: list(map(str, e.absolute_path)))
+    try:
+        errors = sorted(Draft202012Validator(PROBE_FILE_SCHEMA).iter_errors(data), key=lambda e: list(map(str, e.absolute_path)))
+    except RecursionError as exc:
+        raise DriftError(
+            f"probe file {path} is invalid: it contains a recursive YAML alias. Probe files must be plain data without recursive aliases"
+        ) from exc
     if errors:
         lines = [f"{_where(e.absolute_path)}: {e.message}" for e in errors]
         raise DriftError(f"probe file {path} is invalid:\n  " + "\n  ".join(lines))

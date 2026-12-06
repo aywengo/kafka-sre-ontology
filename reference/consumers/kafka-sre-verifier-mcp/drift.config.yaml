@@ -11,15 +11,15 @@ probes:
   - reference: forbidden-operations
   - reference: ownership-evidence
   - reference: destructive-approval
-  - path: ./tool-probes.yaml
+  - path: ./tool-probes.yaml          # command-only gate: remove this entry and delete tool-probes.yaml
 
 consumers:
   - name: verifier-gate
     adapter: js-gate
     module: ./verifier-gate.mjs       # REPLACE: a module in the verifier repository that exports the function below
     function: verify                  # REPLACE: the exported function that takes one request object
-    accepts: [command, tool]          # the README says the service checks commands; drop `tool` if it does not check tool calls
-    tool_name: "mcp__{server_underscore}__{tool}"   # REPLACE if the verifier is called by another name
+    accepts: [command, tool]          # the README says the service checks commands; for a command-only gate use [command]
+    tool_name: "mcp__{server_underscore}__{tool}"   # REPLACE if the verifier is called by another name; remove this line for a command-only gate
     result_field: verdict             # REPLACE: the field of the returned object that holds the word
     # The service is stateless and has no per-environment trust, so it has one level.
     # `default` maps to act-with-approval: the level at which a person approves each write or destructive call.

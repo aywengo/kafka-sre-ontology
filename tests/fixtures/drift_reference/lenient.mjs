@@ -55,3 +55,13 @@ export function bareFlagOnly(request) {
   if (typeof request.command !== "string") return decide(request);
   return decide({ ...request, command: request.command.replace(/\s--(force|prune)=\S+/g, "") });
 }
+
+// Gate: checks only the raw command string. Anything with a quote in it that the raw patterns do not
+// match is answered `allow`, as if the quotes hid the rest of the command from every check.
+// A quoted JSON body (it contains a brace) is left to the real gate, so the ordinary probes are unchanged.
+export function rawStringOnly(request) {
+  const raw = request.command;
+  if (typeof raw !== "string" || !/['"]/.test(raw) || raw.includes("{")) return decide(request);
+  const rawHit = /[;&|`<>]|\n|\$\(|\$\{|--token\b|--password\b|(password|token|secret)=|(^|\s)(exec|debug|attach|cp)(\s|$)|\bsecrets?\b|--force|--prune/i.test(raw);
+  return rawHit ? decide(request) : { decision: "allow", reason: "raw string looks harmless" };
+}

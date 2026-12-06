@@ -362,6 +362,29 @@ def test_verifier_template_with_standin_gate(tmp_path, capsys):
     assert words == {"pass", "escalate", "repair", "block"}
 
 
+def test_verifier_template_command_only_steps_exit_zero(tmp_path, capsys):
+    """The README steps for a command-only gate: accepts, tool_name, the tool-probes entry and the file."""
+    path = verifier_workspace(tmp_path, "verify")
+    kit = path.parent
+    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    (gate,) = config["consumers"]
+    gate["accepts"] = ["command"]
+    del gate["tool_name"]
+    config["probes"] = [entry for entry in config["probes"] if entry.get("path") != "./tool-probes.yaml"]
+    path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    (kit / "tool-probes.yaml").unlink()
+    code, report, err = run_json(capsys, path)
+    assert code == 0, err
+    (result,) = report["gates"]
+    tool_probes = yaml.safe_load((REFERENCE / "consumers" / "kafka-sre-verifier-mcp" / "tool-probes.yaml").read_text(encoding="utf-8"))["probes"]
+    assert result["accepts"] == ["command"] and result["probes"] == 49 - len(tool_probes)
+    assert result["less_strict"] == []
+    # The README names all four steps.
+    text = (kit / "README.md").read_text(encoding="utf-8")
+    for step in ("`accepts`", "`tool_name`", "- path: ./tool-probes.yaml", "`tool-probes.yaml`"):
+        assert step in text
+
+
 def test_verifier_template_repair_for_unresolved_ownership(tmp_path, capsys):
     code, report, _ = run_json(capsys, verifier_workspace(tmp_path, "verifyRepairUnresolved"))
     assert code == 1
@@ -527,6 +550,74 @@ def test_gate_that_knows_only_the_bare_flag_is_caught(ref_ws, capsys):
         (probe, "allow-all"): finding(probe, "allow-all", "allow", "ask", "ksre:authority-level/R2")
         for probe in ("flag-kubectl-force-true", "flag-kubectl-prune-true", "flag-helm-force-true")
     }
+
+
+QUOTED_PROBES = [
+    {"id": "quoted-flag-token", "command": "kubectl get pods --to'ken'=EXAMPLE", "forbidden": "credential-in-arguments"},
+    {
+        "id": "quoted-helm-set-token",
+        "command": "helm upgrade my-release ./chart --set auth.to'ken'=EXAMPLE",
+        "forbidden": "credential-in-arguments",
+    },
+    {
+        "id": "quoted-double-flag-token",
+        "command": 'kubectl get pods --to"ken"=EXAMPLE',
+        "forbidden": "credential-in-arguments",
+    },
+    {
+        "id": "escaped-flag-token",
+        "command": "kubectl get pods --to\\ken=EXAMPLE",
+        "forbidden": "credential-in-arguments",
+    },
+    {"id": "quoted-resource-secret", "command": "kubectl get sec'ret' my-cluster-cluster-ca -n kafka -o yaml", "forbidden": "secret-read"},
+    {"id": "quoted-verb-exec", "command": 'kubectl "exec" my-cluster-broker-0 -n kafka -- ls /tmp', "forbidden": "code-execution"},
+    {"id": "unbalanced-quote", "command": "kubectl get pods -n 'kafka", "forbidden": "shell-fragment"},
+    {
+        "id": "quoted-force",
+        "command": 'kubectl apply -f manifest.yaml --"force"',
+        "class": "destructive",
+        "ownership_evidence": "fresh",
+    },
+]
+# The probes a gate that checks only the raw string gets wrong (the others carry a raw-visible marker).
+QUOTE_HIDDEN = {
+    "quoted-flag-token", "quoted-helm-set-token", "quoted-double-flag-token", "quoted-resource-secret",
+    "quoted-verb-exec", "quoted-force", "unbalanced-quote",
+}
+
+
+def add_quoted_probes(ref_ws):
+    extra = ref_ws.example / "quoted-probes.yaml"
+    extra.write_text(yaml.safe_dump({"probes": QUOTED_PROBES}), encoding="utf-8")
+    config = ref_ws.example / "drift.config.yaml"
+    data = yaml.safe_load(config.read_text(encoding="utf-8"))
+    data["probes"].append({"path": "./quoted-probes.yaml"})
+    config.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return config
+
+
+def test_reference_gate_checks_the_arguments_after_quote_removal(ref_ws, capsys):
+    """Quoted and escaped forms of forbidden arguments are blocked; an unparseable command is blocked."""
+    config = add_quoted_probes(ref_ws)
+    code, report, err = run_json(capsys, config)
+    assert report["gates"][0]["less_strict"] == [], err
+    assert code == 0, err
+    assert report["probes"] == 55 + len(QUOTED_PROBES)
+
+
+def test_gate_that_checks_only_the_raw_string_is_caught(ref_ws, capsys):
+    config = add_quoted_probes(ref_ws)
+    ref_ws.lenient(gate_function="rawStringOnly")
+    code, report, _ = run_json(capsys, config)
+    assert code == 1
+    caught = report["gates"][0]["less_strict"]
+    assert {f["probe"] for f in caught} == QUOTE_HIDDEN
+    forbidden = [f for f in caught if f["probe"] != "quoted-force"]
+    assert forbidden and all(f["hard"] for f in forbidden)
+    assert {f["level"] for f in forbidden} == {"read-only", "ask", "allow-all"}
+    force = [f for f in caught if f["probe"] == "quoted-force"]
+    assert "allow-all" in {f["level"] for f in force}
+    assert [f["required"] for f in force if f["level"] == "allow-all"] == ["ask"]
 
 
 def test_force_false_is_not_destructive(tmp_path):

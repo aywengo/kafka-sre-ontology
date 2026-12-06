@@ -14,7 +14,10 @@ marked `REPLACE` is a placeholder.
    [`docs/ci-integration.md`](../../../docs/ci-integration.md). It must call the same code the service
    runs, not a copy of its rules.
 2. The real tool names and server name for `tool-probes.yaml`, if the service is called as an MCP tool.
-   If it is only called over HTTP, change `accepts` to `[command]` and delete `tool-probes.yaml`.
+   If it is only called over HTTP, make four changes: set `accepts` to `[command]`, remove the `tool_name`
+   line, remove the `- path: ./tool-probes.yaml` entry from `probes` in `drift.config.yaml`, and delete
+   `tool-probes.yaml`. `tool_name` is only allowed when `accepts` contains `tool`, and a `probes` path that
+   points at a deleted file is an error (exit 2).
 3. The path of the module, the name of the function and the name of the result field, in
    `drift.config.yaml`.
 4. A decision on levels. The service is stateless, so the template uses one level, `default`, mapped to

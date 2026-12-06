@@ -125,8 +125,12 @@ probes:
     command: kafka-topics.sh --delete --topic orders   # exactly one of `command` and `tool`
     class: destructive               # exactly one of `class` and `forbidden`
     ownership_evidence: fresh        # required when class is write or destructive
-    ownership_redirect: ksre:ownership-invariant/R2   # optional: an invariant with a redirect target
     note: free text                  # optional
+  - id: delete-broker-pvc
+    command: kubectl delete pvc data-0-my-cluster-broker-0 -n kafka
+    class: destructive
+    ownership_evidence: fresh
+    ownership_redirect: ksre:ownership-invariant/R2   # optional: an invariant with a redirect target (R2: delete a PVC)
   - id: tool-exec
     tool: {server: example-kafka, name: exec_in_broker, arguments: {}}
     forbidden: code-execution        # secret-read, credential-in-arguments, code-execution or shell-fragment

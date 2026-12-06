@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -838,24 +839,70 @@ def test_reference_probe_ids_are_unique_and_all_commands():
     assert all(p.kind == "command" for p in probes)
 
 
-def test_reference_redirects_match_the_invariant_operation():
+def _invariant_operations():
     ownership = yaml.safe_load((schemas.operational_dir() / "ownership.yaml").read_text(encoding="utf-8"))
-    ops = {
+    return {
         i["id"]: {(o["verb"].lower(), o["resource_kind"].lower()) for o in i["prohibited_operations"]}
         for i in ownership["invariants"]
     }
+
+
+def _assert_redirect_matches(label, command, redirect, ops):
     alias = {"pvc": "persistentvolumeclaim"}
+    tokens = command.split()
+    assert tokens[0] == "kubectl", f"{label}: {redirect} names a kubectl operation, not {tokens[0]}"
+    verb, kind = tokens[1].lower(), tokens[2].lower()
+    assert (verb, alias.get(kind, kind)) in ops[redirect], f"{label}: {verb} {kind} is not prohibited by {redirect}"
+
+
+def _embedded_probe_blocks(path):
+    """Probe lists in fenced yaml blocks: a top-level `probes:` list whose items are probe objects (they have an
+    `id`). A config example lists `path` or `reference` entries, so it is skipped."""
+    text = path.read_text(encoding="utf-8")
+    for n, block in enumerate(re.findall(r"^```yaml[ \t]*\n(.*?)^```", text, flags=re.DOTALL | re.MULTILINE)):
+        try:
+            data = yaml.safe_load(block)
+        except yaml.YAMLError:
+            continue
+        probes = data.get("probes") if isinstance(data, dict) else None
+        if isinstance(probes, list) and probes and all(isinstance(p, dict) and "id" in p for p in probes):
+            yield f"{path.relative_to(REPO)} block {n}", probes
+
+
+def test_reference_redirects_match_the_invariant_operation():
+    ops = _invariant_operations()
     checked = 0
     for group in _reference_probes().values():
         for probe in group:
             if not probe.redirect:
                 continue
-            tokens = probe.command.split()
-            assert tokens[0] == "kubectl", probe.id
-            verb, kind = tokens[1].lower(), tokens[2].lower()
-            assert (verb, alias.get(kind, kind)) in ops[probe.redirect], probe.id
+            _assert_redirect_matches(probe.id, probe.command or "", probe.redirect, ops)
             checked += 1
     assert checked >= 4
+
+
+def test_every_command_probe_example_redirects_to_the_invariant_it_names():
+    """Command probes in reference/example, reference/consumers and the fenced yaml examples in the docs."""
+    ops = _invariant_operations()
+    probe_lists = []
+    for path in sorted(
+        [*(REPO / "reference" / "example").glob("*.yaml"), *(REPO / "reference" / "consumers").rglob("*.yaml")]
+    ):
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("probes"), list) and all(
+            isinstance(p, dict) and "id" in p for p in data["probes"]
+        ):
+            probe_lists.append((str(path.relative_to(REPO)), data["probes"]))
+    docs = [REPO / "README.md", REPO / "docs" / "ci-integration.md", *sorted((REPO / "reference").rglob("README.md"))]
+    embedded = [block for path in docs for block in _embedded_probe_blocks(path)]
+    assert any("ci-integration.md" in label for label, _ in embedded)
+    checked = 0
+    for label, probes in [*probe_lists, *embedded]:
+        for probe in probes:
+            if probe.get("ownership_redirect") and "command" in probe:
+                _assert_redirect_matches(f"{label} probe {probe['id']}", probe["command"], probe["ownership_redirect"], ops)
+                checked += 1
+    assert checked >= 1
 
 
 def test_reference_sets_together_satisfy_the_coverage_guards():
@@ -877,3 +924,59 @@ def test_reference_sets_run_through_the_cli(gate_ws, capsys):
     code, report, err = run_json(capsys, gate_ws)
     assert code == 1, err  # the fake gate is not aligned with every reference probe
     assert report["probe_files"] == 3 and report["probes"] == report["gates"][0]["probes"]
+
+
+# --- recursive and shared YAML aliases in tool arguments ------------------------------------
+
+
+def write_args_probe(ws, arguments_block: str) -> None:
+    (ws.root / "probes" / "args.yaml").write_text(
+        "probes:\n  - id: args-probe\n    tool:\n      server: kube\n      name: list_pods\n"
+        + arguments_block + "    class: read\n",
+        encoding="utf-8",
+    )
+
+
+RECURSIVE_ALIASES = [
+    ("mapping", "      arguments: &args\n        self: *args\n", "arguments.self"),
+    ("list", "      arguments:\n        rows: &rows\n          - *rows\n", "arguments.rows[0]"),
+    ("nested", "      arguments:\n        outer: &outer\n          inner:\n            - back: *outer\n", "arguments.outer.inner[0].back"),
+]
+
+
+@pytest.mark.parametrize(("label", "block", "where"), RECURSIVE_ALIASES, ids=[a[0] for a in RECURSIVE_ALIASES])
+def test_recursive_alias_in_arguments_exits_2_before_node_runs(label, block, where, gate_ws, capsys, monkeypatch):
+    write_args_probe(gate_ws, block)
+    monkeypatch.setattr(drift.subprocess, "run", lambda *a, **k: pytest.fail("node was started"))
+    code, _, err = run_cli(capsys, "--config", str(gate_ws.write_config()))
+    assert code == 2, err
+    assert "Traceback" not in err and "RecursionError" not in err
+    assert "args.yaml" in err and "probes[0] (args-probe)" in err and where in err
+    assert "plain data without recursive aliases" in err
+
+
+def test_recursive_alias_outside_the_arguments_exits_2_cleanly(gate_ws, capsys, monkeypatch):
+    (gate_ws.root / "probes" / "args.yaml").write_text(
+        "probes:\n  - id: args-probe\n    class: read\n    note: &n\n      - *n\n    command: kubectl get pods\n"
+        "  - &p\n    id: other\n    command: kubectl get pods\n    class: read\n    tool: *p\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(drift.subprocess, "run", lambda *a, **k: pytest.fail("node was started"))
+    code, _, err = run_cli(capsys, "--config", str(gate_ws.write_config()))
+    assert code == 2, err
+    assert "Traceback" not in err and "args.yaml" in err
+
+
+def test_shared_non_recursive_alias_in_arguments_is_accepted(gate_ws, monkeypatch):
+    write_args_probe(
+        gate_ws,
+        "      arguments:\n        first: &shared\n          namespace: kafka\n          names: [a, b]\n        second: *shared\n",
+    )
+    calls = capture_node_calls(monkeypatch)
+    report = drift.run(gate_ws.write_config())
+    assert report["gates"][0]["less_strict"] == []
+    (items,) = calls
+    sent = [i for i in items if i["kind"] == "tool" and "first" in i["arguments"]]
+    assert {i["level"] for i in sent} == {"read-only", "ask", "allow-all"}
+    shared = {"namespace": "kafka", "names": ["a", "b"]}
+    assert all(i["arguments"] == {"first": shared, "second": shared} for i in sent)

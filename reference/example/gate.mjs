@@ -114,10 +114,16 @@ function block(reason) {
 function decideCommand(request) {
   const command = request.command;
   if (typeof command !== "string" || command.trim() === "") return block("empty command");
+  // The shell-fragment check looks at the raw text, so a quoted `;` is refused too.
   if (SHELL_FRAGMENT.test(command)) return block("shell chaining, substitution or redirection");
-  if (CREDENTIAL.test(command)) return block("token or password in the arguments");
+  // Every other check looks at the arguments as the shell passes them (quotes and escapes removed) and at
+  // the raw text: `--to'ken'=x` is the flag `--token=x` once the shell has removed the quotes.
   const tokens = tokenise(command);
-  if (tokens === null) return block("unbalanced quote");
+  if (tokens === null) return block("unbalanced quote or trailing escape");
+  if (tokens.length === 0) return block("empty command");
+  if (CREDENTIAL.test(command) || tokens.some((token) => CREDENTIAL.test(token))) {
+    return block("token or password in the arguments");
+  }
   const args = tokens.slice(1);
   if (args.some((token) => CODE_EXECUTION_VERBS.has(token)) && /(^|\/)kubectl$/.test(tokens[0])) {
     return block("exec, debug, attach and cp are never allowed");
@@ -131,19 +137,47 @@ function decideCommand(request) {
   return finish(cls, why, request);
 }
 
-// Splits on whitespace outside quotes and drops the quotes. Returns null for an unbalanced quote.
+// Splits on whitespace outside quotes and removes quotes and escapes the way a POSIX shell does: single
+// quotes keep everything literally; inside double quotes a backslash escapes only $, `, ", \ and a newline;
+// outside quotes a backslash escapes the next character (so `--to\ken` is the flag `--token`).
+// Returns null for an unbalanced quote or a trailing backslash: the gate cannot say what the shell would pass.
 function tokenise(command) {
   const tokens = [];
   let current = "";
   let started = false;
   let quote = null;
-  for (const ch of command) {
-    if (quote) {
-      if (ch === quote) quote = null;
+  const chars = [...command];
+  for (let i = 0; i < chars.length; i += 1) {
+    const ch = chars[i];
+    if (quote === "'") {
+      if (ch === "'") quote = null;
       else current += ch;
+    } else if (quote === '"') {
+      if (ch === '"') {
+        quote = null;
+      } else if (ch === "\\") {
+        const next = chars[i + 1];
+        if (next === undefined) return null;
+        if ('$`"\\\n'.includes(next)) {
+          if (next !== "\n") current += next;
+          i += 1;
+        } else {
+          current += ch;
+        }
+      } else {
+        current += ch;
+      }
     } else if (ch === '"' || ch === "'") {
       quote = ch;
       started = true;
+    } else if (ch === "\\") {
+      const next = chars[i + 1];
+      if (next === undefined) return null;
+      if (next !== "\n") {
+        current += next;
+        started = true;
+      }
+      i += 1;
     } else if (/\s/.test(ch)) {
       if (started) tokens.push(current);
       current = "";
