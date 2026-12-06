@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Parity fixtures",
+  "description": "Shared cases with an input and the expected verdict and violation codes, so that every transport of a verifier can assert identical results.",
+  "type": "object",
+  "required": ["version", "namespace", "parity_cases"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "namespace": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "parity_cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/case" }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "minLength": 1 },
+    "scalar": { "type": ["string", "number", "boolean"] },
+    "verdict": { "type": "string", "enum": ["pass", "escalate", "repair", "block"] },
+    "gate_context": { "type": "string", "enum": ["tool-execution", "proposal"] },
+    "scalar_map": { "type": "object", "additionalProperties": { "$ref": "#/$defs/scalar" } },
+    "full_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*:[A-Za-z0-9][A-Za-z0-9-]*(/[A-Za-z0-9][A-Za-z0-9-]*)+$"
+    },
+    "config_input": {
+      "description": "Any object. An input of the wrong shape is a case too: the evaluation fails closed.",
+      "type": "object"
+    },
+    "reply_input": {
+      "description": "Either a reply, which may be any JSON value, or a failure of the transport.",
+      "type": "object",
+      "additionalProperties": false,
+      "oneOf": [{ "required": ["reply"] }, { "required": ["failure"] }],
+      "properties": {
+        "reply": {},
+        "failure": { "type": "string", "enum": ["timeout", "verifier-unreachable"] },
+        "expected_digest": { "description": "A bundle digest the harness pinned. A reply without it, or with another one, is unknown-schema-or-version.", "type": "string" },
+        "operation": { "description": "An operation checked beside the reply. Its result and the resolved reply are combined (ksre:verification-verdict/R11).", "$ref": "#/$defs/operation_input" }
+      }
+    },
+    "operation_input": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "forbidden_operations": { "type": "array", "items": { "type": "string" } },
+        "on_violation": { "description": "Any JSON value. Anything that is not null and not a known word blocks." },
+        "redirect_target": { "description": "Any JSON value." }
+      }
+    },
+    "judge_input": {
+      "description": "judge_action is any string or null: a refused action is a case too.",
+      "type": "object",
+      "required": ["deterministic_verdict", "judge_action"],
+      "additionalProperties": false,
+      "properties": {
+        "deterministic_verdict": { "type": "string" },
+        "judge_action": { "type": ["string", "null"] }
+      }
+    },
+    "expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [{ "required": ["verdict"] }, { "required": ["rejected"] }],
+      "properties": {
+        "verdict": { "$ref": "#/$defs/verdict" },
+        "violation_codes": { "description": "The distinct violation codes, sorted. Not used by judge cases.", "type": "array", "items": { "$ref": "#/$defs/full_id" } },
+        "claim_status": { "const": "unverified" },
+        "quarantined": { "type": "boolean" },
+        "redirect_target": { "description": "The redirect_target of the result, when it carries one.", "type": "string" },
+        "failure_mode": {
+          "type": "string",
+          "enum": ["unknown-schema-or-version", "malformed-reply", "timeout", "verifier-unreachable"]
+        },
+        "rejected": { "const": true }
+      }
+    },
+    "case": {
+      "type": "object",
+      "required": ["id", "kind", "gate_context", "description", "input", "expect"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*:parity/[a-z0-9]+(-[a-z0-9]+)*$" },
+        "kind": { "type": "string", "enum": ["config", "verifier-reply", "operation", "judge"] },
+        "gate_context": { "description": "Any string. A value that is not a member of ksre:gate-context is handled as tool-execution.", "type": "string" },
+        "description": { "$ref": "#/$defs/text" },
+        "input": { "type": "object" },
+        "expect": { "$ref": "#/$defs/expect" }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "config" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/config_input" } } } },
+        { "if": { "properties": { "kind": { "const": "verifier-reply" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/reply_input" } } } },
+        { "if": { "properties": { "kind": { "const": "operation" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/operation_input" } } } },
+        { "if": { "properties": { "kind": { "const": "judge" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/judge_input" } } } },
+        {
+          "if": { "properties": { "kind": { "enum": ["config", "verifier-reply", "operation"] } } },
+          "then": { "properties": { "expect": { "required": ["verdict", "violation_codes"], "not": { "required": ["rejected"] } } } }
+        }
+      ]
+    }
+  }
+}

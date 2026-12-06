@@ -7,13 +7,14 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__, drift, validate
+from . import __version__, bundle, drift, validate
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
     mappings = Path(args.mappings) if args.mappings else None
     operational = Path(args.operational) if getattr(args, "operational", None) else None
-    result = validate.run(Path(args.definitions), mappings, operational)
+    conformance = Path(args.conformance) if getattr(args, "conformance", None) else None
+    result = validate.run(Path(args.definitions), mappings, operational, conformance)
     if result.problems:
         for problem in result.problems:
             print(problem)
@@ -21,11 +22,35 @@ def cmd_validate(args: argparse.Namespace) -> int:
     summary = f"ok: {len(result.terms)} terms in {result.definition_files} definitions file(s)"
     if result.operational_files:
         summary += f"; {result.operational_files} operational file(s)"
+    if result.parity_cases:
+        summary += f"; {result.parity_cases} parity case(s)"
     if mappings is not None:
         summary += f"; {result.mapping_rows} rows in {result.mapping_files} mapping file(s)"
     print(summary)
     return 0
 
+
+
+def cmd_bundle(args: argparse.Namespace) -> int:
+    root = Path(args.root) if args.root else None
+    if args.write:
+        try:
+            manifest = bundle.write(root)
+        except ValueError as exc:
+            print(f"ksre bundle: error: {exc}", file=sys.stderr)
+            return 2
+        print(manifest["digest"])
+        return 0
+    if args.check:
+        problems = bundle.check(root)
+        for problem in problems:
+            print(problem)
+        if problems:
+            return 2
+        print(f"ok: {bundle.compute(root)['digest']}")
+        return 0
+    print(bundle.compute(root)["digest"])
+    return 0
 
 
 def cmd_drift(args: argparse.Namespace) -> int:
@@ -65,9 +90,25 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="an operational file, or a directory of them (ownership, collectors)",
     )
+    v.add_argument(
+        "--conformance",
+        metavar="PATH",
+        help="a parity fixture file, or a directory of them (conformance/parity.yaml)",
+    )
     v.add_argument("--mappings", metavar="DIR", help="a directory of mapping files to check against the definitions")
     v.set_defaults(func=cmd_validate)
 
+
+    b = sub.add_parser(
+        "bundle",
+        help="print or check the SHA-256 digest of the contract bundle",
+        description="Print the digest. With --check, exit 0 when contract-manifest.json matches the files, 2 otherwise.",
+    )
+    mode = b.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="compare contract-manifest.json with the files")
+    mode.add_argument("--write", action="store_true", help="regenerate contract-manifest.json")
+    b.add_argument("--root", metavar="PATH", help="the bundle root (default: next to the schema directory)")
+    b.set_defaults(func=cmd_bundle)
 
     d = sub.add_parser(
         "drift",

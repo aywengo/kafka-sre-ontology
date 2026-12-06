@@ -1,0 +1,471 @@
+# Kafka SRE operational model: config invariants. Version 0.3.0.
+#
+# Each rule reads a proposed config, facts about its target and the flags of a
+# proposed command, and says whether the proposal breaks an invariant.
+#
+# Evaluation input, the same shape everywhere:
+#   config:  {key: scalar}   proposed effective values
+#   context: {key: scalar}   facts about the target (kraft_mode, strimzi_api_version,
+#                            strimzi_api_version_served)
+#   flags:   [string]        command-line flags of a proposed command
+# All three are optional. Every value in config and context is a string, a number or a
+# boolean. null, a list or a mapping as a value is the wrong shape: evaluating such an
+# input fails closed as a missing precondition, whether or not a rule reads that key. A
+# number with a fraction, such as 1.5, is a number and is allowed; a rule that reads it
+# as an integer gets unknown.
+#
+# A condition is true, false or unknown. A comparison on an absent key is false (the
+# rule does not apply) unless the condition says required: true, which makes it
+# unknown. A comparison whose second key is absent, or a value that cannot be read as
+# the declared type, is unknown. A comparison may carry domain: [...]. A subject that,
+# read as the declared type, is not in the domain makes the condition unknown, so a
+# value the rule does not understand is never taken as "not this". The match is exact
+# and case-sensitive. Presence checks are never unknown. all is a Kleene AND and any
+# is a Kleene OR; the rule is all AND any. true is a violation, false is no-violation
+# and unknown is indeterminate, which is handled as a missing precondition.
+#
+# Reading values, the same in every language. Trimming removes space, tab, CR and LF
+# only. An integer is a number with no fractional part and an absolute value of at
+# most 9007199254740991, so 3 and 3.0 are both 3 and 3.5, NaN and infinities are not
+# integers, or a string that after trimming is an optional sign and digits within the
+# same bound. A boolean is never an integer. A larger magnitude is unknown and is
+# never compared. A boolean is a bool, or the string true or false in any letter
+# case. A string is a trimmed string, or an integral number or a bool written as
+# Kafka writes it (3, true). A non-integral number is not a string.
+#
+# Each entry of flags is one command-line token. Splitting a command line into tokens
+# is the caller's job. A flags condition with key --zookeeper matches a token that is
+# equal to --zookeeper or starts with --zookeeper=, so a flag written with an attached
+# value is found. It does not match --zookeeper-foo or any other longer name. Config
+# keys are compared exactly and case-sensitively.
+#
+# strimzi_api_version_served is a boolean fact about the target: whether the custom
+# resource definition installed on the target, for the kind of the resource, serves the
+# API version of the resource (strimzi_api_version). It is observed on the target and is
+# never assumed.
+#
+# config holds effective values. To check a proposal against an existing topic, pass
+# the existing replication.factor in config together with the proposed keys.
+
+version: "0.3.0"
+namespace: ksre
+
+config_invariants:
+
+  - id: ksre:config-invariant/min-isr-exceeds-replication-factor
+    label: Minimum in-sync replicas above the replication factor
+    description: min.insync.replicas is greater than replication.factor.
+    category: ksre:violation-category/unsatisfiable-config
+    when:
+      all:
+        - {source: config, key: min.insync.replicas, op: gt, type: integer, other: {source: config, key: replication.factor}}
+    verdict: {tool-execution: block, proposal: repair}
+    explanation: >
+      The in-sync replica set is a subset of the replicas of a partition, so it can
+      never have more members than the replication factor. When min.insync.replicas is
+      larger than that, the minimum can never be met and every produce request with
+      acks=all fails with a not-enough-replicas error, however healthy the cluster is.
+      Writes sent with weaker acks are not protected by the setting at all, so the
+      config also gives no durability to those producers.
+    remediation: >
+      When the replication factor is 2 or more, set min.insync.replicas to at most
+      replication.factor minus one, so that one replica can be lost and acks=all
+      writes still succeed. Never set it above the replication factor. With a
+      replication factor of 1 there is no margin to configure, so raise the
+      replication factor first, through a partition reassignment, before raising the
+      minimum.
+    references:
+      - "Apache Kafka documentation, Topic Configs: min.insync.replicas"
+      - "Apache Kafka documentation, Broker Configs: min.insync.replicas"
+    examples:
+      - name: minimum 3 with replication factor 2
+        given: {config: {min.insync.replicas: 3, replication.factor: 2}}
+        expect: violation
+      - name: minimum 2 with replication factor 3
+        given: {config: {min.insync.replicas: 2, replication.factor: 3}}
+        expect: no-violation
+      - name: equal values are another rule's concern
+        given: {config: {min.insync.replicas: 3, replication.factor: 3}}
+        expect: no-violation
+      - name: values written as strings are read as integers
+        given: {config: {min.insync.replicas: "4", replication.factor: "3"}}
+        expect: violation
+      - name: replication factor unknown
+        given: {config: {min.insync.replicas: 2}}
+        expect: indeterminate
+      - name: minimum is not a number
+        given: {config: {min.insync.replicas: two, replication.factor: 3}}
+        expect: indeterminate
+      - name: a number with a zero fraction is an integer
+        given: {config: {min.insync.replicas: 4.0, replication.factor: 3}}
+        expect: violation
+      - name: a number with a fraction is not an integer
+        given: {config: {min.insync.replicas: 3.5, replication.factor: 3}}
+        expect: indeterminate
+      - name: a number above the integer bound
+        given: {config: {min.insync.replicas: 9007199254740993, replication.factor: 3}}
+        expect: indeterminate
+      - name: minimum not proposed
+        given: {config: {replication.factor: 3}}
+        expect: no-violation
+
+  - id: ksre:config-invariant/min-isr-equals-replication-factor
+    label: Minimum in-sync replicas equal to the replication factor
+    description: min.insync.replicas is equal to replication.factor.
+    category: ksre:violation-category/availability-risk
+    when:
+      all:
+        - {source: config, key: min.insync.replicas, op: eq, type: integer, other: {source: config, key: replication.factor}}
+    verdict: {tool-execution: escalate, proposal: escalate}
+    explanation: >
+      This is a legal config, and a person may choose it on purpose. Produce requests
+      with acks=all succeed only while every replica of the partition is in sync. When
+      one replica falls behind, or its broker is down, including during a rolling
+      restart, the in-sync set drops below the minimum and acks=all writes to that
+      partition stop until the replica is back. The config has no margin for the loss
+      of one replica. It also applies to a pair of 1 and 1, where the single copy of
+      the data is the whole in-sync set.
+    remediation: >
+      Unless losing write availability on a single broker restart is the intended
+      trade, use replication.factor minus one when the replication factor is 2 or
+      more. With a replication factor of 1 there is no margin to configure, so raise
+      the replication factor first. If the equal value is intended, record that
+      decision and have a person confirm it.
+    references:
+      - "Apache Kafka documentation, Topic Configs: min.insync.replicas"
+      - "Apache Kafka documentation, Broker Configs: min.insync.replicas"
+    examples:
+      - name: minimum 3 with replication factor 3
+        given: {config: {min.insync.replicas: 3, replication.factor: 3}}
+        expect: violation
+      - name: minimum 1 with replication factor 1
+        given: {config: {min.insync.replicas: 1, replication.factor: 1}}
+        expect: violation
+      - name: minimum 2 with replication factor 3
+        given: {config: {min.insync.replicas: 2, replication.factor: 3}}
+        expect: no-violation
+      - name: minimum above the factor is another rule's concern
+        given: {config: {min.insync.replicas: 4, replication.factor: 3}}
+        expect: no-violation
+      - name: replication factor unknown
+        given: {config: {min.insync.replicas: 3}}
+        expect: indeterminate
+      - name: no related keys
+        given: {config: {retention.ms: 86400000}}
+        expect: no-violation
+
+  - id: ksre:config-invariant/replication-throttle-rate-zero
+    label: Replication throttle rate of zero
+    description: >
+      A replication throttle rate, or the rate limit for moving replicas between log
+      directories, is set to 0.
+    category: ksre:violation-category/dangerous-default
+    when:
+      any:
+        - {source: config, key: leader.replication.throttled.rate, op: eq, type: integer, value: 0}
+        - {source: config, key: follower.replication.throttled.rate, op: eq, type: integer, value: 0}
+        - {source: config, key: replica.alter.log.dirs.io.max.bytes.per.second, op: eq, type: integer, value: 0}
+    verdict: {tool-execution: block, proposal: repair}
+    explanation: >
+      These rates are limits in bytes per second, so a rate of 0 is a limit of zero
+      bytes per second. It is not a way to remove the limit, and replication that falls
+      under the throttle effectively stalls. The documented way to remove a
+      throttle is to delete the throttle config entries: the rate entries and the
+      lists of throttled replicas. A config that has none of these keys is clean.
+    remediation: >
+      Delete the throttle entries instead of setting them to 0. When a throttle is
+      wanted, set a rate that is a positive number of bytes per second that the
+      network can sustain, and remove it when the data movement is done.
+    references:
+      - "Apache Kafka documentation, Broker Configs: leader.replication.throttled.rate"
+      - "Apache Kafka documentation, Broker Configs: follower.replication.throttled.rate"
+      - "Apache Kafka documentation, Broker Configs: replica.alter.log.dirs.io.max.bytes.per.second"
+      - "Apache Kafka documentation, Basic Kafka Operations: limiting bandwidth usage during data migration"
+    examples:
+      - name: leader rate 0
+        given: {config: {leader.replication.throttled.rate: 0}}
+        expect: violation
+      - name: follower rate written as the string 0
+        given: {config: {follower.replication.throttled.rate: "0"}}
+        expect: violation
+      - name: log directory move rate 0
+        given: {config: {replica.alter.log.dirs.io.max.bytes.per.second: 0}}
+        expect: violation
+      - name: one rate positive and another 0
+        given: {config: {leader.replication.throttled.rate: 10000000, follower.replication.throttled.rate: 0}}
+        expect: violation
+      - name: positive rates
+        given: {config: {leader.replication.throttled.rate: 10000000, follower.replication.throttled.rate: 10000000}}
+        expect: no-violation
+      - name: no throttle keys
+        given: {config: {min.insync.replicas: 2}}
+        expect: no-violation
+      - name: rate written as 0.0
+        given: {config: {leader.replication.throttled.rate: 0.0}}
+        expect: violation
+      - name: rate is not a number
+        given: {config: {leader.replication.throttled.rate: unlimited}}
+        expect: indeterminate
+      - name: rate above the integer bound
+        given: {config: {leader.replication.throttled.rate: 9007199254740993}}
+        expect: indeterminate
+
+  - id: ksre:config-invariant/unclean-leader-election-enabled
+    label: Unclean leader election enabled
+    description: unclean.leader.election.enable is true.
+    category: ksre:violation-category/dangerous-default
+    when:
+      all:
+        - {source: config, key: unclean.leader.election.enable, op: eq, type: boolean, value: true}
+    verdict: {tool-execution: escalate, proposal: escalate}
+    explanation: >
+      With this setting on, a replica that is not in the in-sync set may be elected
+      leader when no in-sync replica is available. Records that the old leader had
+      acknowledged and that the new leader never received are lost, and the logs of
+      the replicas can diverge. Choosing availability over durability this way is a
+      legal last-resort recovery step, so the result is escalate: a person confirms
+      it. It is never passed without that.
+    remediation: >
+      Leave unclean.leader.election.enable false. If it is turned on to recover a
+      partition with no in-sync replica, have a person confirm the data loss first
+      and turn it off again as soon as the partition has a leader.
+    references:
+      - "Apache Kafka documentation, Topic Configs: unclean.leader.election.enable"
+      - "Apache Kafka documentation, Broker Configs: unclean.leader.election.enable"
+    examples:
+      - name: enabled with a boolean
+        given: {config: {unclean.leader.election.enable: true}}
+        expect: violation
+      - name: enabled with a string in mixed case
+        given: {config: {unclean.leader.election.enable: "True"}}
+        expect: violation
+      - name: disabled
+        given: {config: {unclean.leader.election.enable: false}}
+        expect: no-violation
+      - name: not proposed
+        given: {config: {min.insync.replicas: 2}}
+        expect: no-violation
+      - name: not a boolean
+        given: {config: {unclean.leader.election.enable: "yes"}}
+        expect: indeterminate
+
+  - id: ksre:config-invariant/zookeeper-config-in-kraft-mode
+    label: ZooKeeper config key on a KRaft target
+    description: A config key that starts with zookeeper. is proposed for a target in KRaft mode.
+    category: ksre:violation-category/deprecated-or-removed
+    when:
+      all:
+        - {source: context, key: kraft_mode, op: eq, type: string, value: kraft, required: true, domain: [kraft, zookeeper, both]}
+      any:
+        - {source: config, key_prefix: "zookeeper.", op: present}
+    verdict: {tool-execution: block, proposal: repair}
+    explanation: >
+      A KRaft cluster has no ZooKeeper, so the zookeeper.* settings, such as the
+      connection string and the session timeout, have nothing to configure and are
+      listed by the Kafka documentation among the removed ZooKeeper features. A
+      config that carries them was written for another mode. A target in migration
+      (kraft_mode both) legitimately has both kinds of settings, so it does not fire
+      this rule. When the mode of the target is not known and a zookeeper.* key is
+      present, the rule cannot be decided and the result is indeterminate.
+    remediation: >
+      Remove every zookeeper.* key from the config of a KRaft target. For a cluster in
+      migration, set kraft_mode to both and keep the keys only until the migration is
+      finished.
+    references:
+      - "Apache Kafka documentation, KRaft vs ZooKeeper: removed ZooKeeper features"
+    examples:
+      - name: connection string on a KRaft target
+        given: {config: {zookeeper.connect: placeholder-connection}, context: {kraft_mode: kraft}}
+        expect: violation
+      - name: ZooKeeper key during migration
+        given: {config: {zookeeper.connect: placeholder-connection}, context: {kraft_mode: both}}
+        expect: no-violation
+      - name: ZooKeeper key on a ZooKeeper target
+        given: {config: {zookeeper.connect: placeholder-connection}, context: {kraft_mode: zookeeper}}
+        expect: no-violation
+      - name: KRaft target without ZooKeeper keys
+        given: {config: {min.insync.replicas: 2}, context: {kraft_mode: kraft}}
+        expect: no-violation
+      - name: mode unknown and a ZooKeeper key present
+        given: {config: {zookeeper.session.timeout.ms: 18000}}
+        expect: indeterminate
+      - name: mode unknown and no ZooKeeper key
+        given: {config: {min.insync.replicas: 2}}
+        expect: no-violation
+      - name: mode written in another letter case
+        given: {config: {zookeeper.connect: placeholder-connection}, context: {kraft_mode: KRaft}}
+        expect: indeterminate
+      - name: mode that is not a known mode
+        given: {config: {zookeeper.connect: placeholder-connection}, context: {kraft_mode: combined}}
+        expect: indeterminate
+      - name: mode written as a boolean
+        given: {config: {zookeeper.connect: placeholder-connection}, context: {kraft_mode: true}}
+        expect: indeterminate
+      - name: unrecognised mode and no ZooKeeper key
+        given: {config: {min.insync.replicas: 2}, context: {kraft_mode: combined}}
+        expect: no-violation
+
+  - id: ksre:config-invariant/zookeeper-flag-in-kraft-mode
+    label: ZooKeeper flag on a KRaft target
+    description: A command line with the --zookeeper flag is proposed for a target in KRaft mode.
+    category: ksre:violation-category/deprecated-or-removed
+    when:
+      all:
+        - {source: context, key: kraft_mode, op: eq, type: string, value: kraft, required: true, domain: [kraft, zookeeper, both]}
+      any:
+        - {source: flags, key: "--zookeeper", op: present}
+    verdict: {tool-execution: block, proposal: repair}
+    explanation: >
+      The --zookeeper flag points a command at a ZooKeeper connection. A KRaft cluster
+      has none. Commands address such a cluster through its brokers, with the bootstrap
+      option of the tool. The flag is found whether it is written alone or with an
+      attached value (--zookeeper=...). Each entry of flags is one command-line token,
+      and splitting a command line into tokens is the caller's job. A target in
+      migration (kraft_mode both) does not fire this rule. When the mode of the target
+      is not known, or is not one of kraft, zookeeper and both, and the flag is
+      present, the result is indeterminate.
+    remediation: >
+      Drop the --zookeeper flag and address the cluster through its brokers, with the
+      bootstrap option that the tool provides for that.
+    examples:
+      - name: flag on a KRaft target
+        given: {flags: ["--zookeeper"], context: {kraft_mode: kraft}}
+        expect: violation
+      - name: flag written with an attached value
+        given: {flags: ["--zookeeper=placeholder-connection"], context: {kraft_mode: kraft}}
+        expect: violation
+      - name: a different flag that starts with the same letters
+        given: {flags: ["--zookeeper-foo"], context: {kraft_mode: kraft}}
+        expect: no-violation
+      - name: flag during migration
+        given: {flags: ["--zookeeper"], context: {kraft_mode: both}}
+        expect: no-violation
+      - name: flag on a ZooKeeper target
+        given: {flags: ["--zookeeper"], context: {kraft_mode: zookeeper}}
+        expect: no-violation
+      - name: KRaft target and another flag
+        given: {flags: ["--describe"], context: {kraft_mode: kraft}}
+        expect: no-violation
+      - name: mode unknown and the flag present
+        given: {flags: ["--zookeeper"]}
+        expect: indeterminate
+      - name: mode unknown and no flag
+        given: {flags: ["--describe"]}
+        expect: no-violation
+      - name: unrecognised mode and the flag present
+        given: {flags: ["--zookeeper"], context: {kraft_mode: ""}}
+        expect: indeterminate
+
+  - id: ksre:config-invariant/kraft-process-roles-in-zookeeper-mode
+    label: Non-empty process.roles on a ZooKeeper target
+    description: A non-empty process.roles is proposed for a target in ZooKeeper mode.
+    category: ksre:violation-category/version-mismatch
+    when:
+      all:
+        - {source: context, key: kraft_mode, op: eq, type: string, value: zookeeper, required: true, domain: [kraft, zookeeper, both]}
+        - {source: config, key: process.roles, op: ne, type: string, value: ""}
+    verdict: {tool-execution: block, proposal: repair}
+    explanation: >
+      process.roles sets the roles of a node (broker, controller, or both) in KRaft
+      mode. The Apache Kafka documentation leaves it undefined or empty for ZooKeeper
+      clusters, so an empty value, or one that is only space, is valid there. A
+      non-empty value belongs to the KRaft configuration and has no place in the
+      config of a broker that is run with ZooKeeper, whose controller is elected
+      through ZooKeeper. The key is valid in one mode and wrong in the other. A target
+      in migration (kraft_mode both) does not fire this rule. When the mode of the
+      target is not known and the value is not empty, the result is indeterminate.
+      When the value is empty or absent there is nothing to decide.
+    remediation: >
+      Remove process.roles from the config of a ZooKeeper-mode broker. If the cluster
+      is meant to run in KRaft mode, change the mode of the target first, through a
+      documented migration, and then set the roles.
+    references:
+      - "Apache Kafka documentation, Broker Configs: process.roles"
+    examples:
+      - name: roles on a ZooKeeper target
+        given: {config: {process.roles: "broker,controller"}, context: {kraft_mode: zookeeper}}
+        expect: violation
+      - name: roles on a KRaft target
+        given: {config: {process.roles: broker}, context: {kraft_mode: kraft}}
+        expect: no-violation
+      - name: roles during migration
+        given: {config: {process.roles: broker}, context: {kraft_mode: both}}
+        expect: no-violation
+      - name: ZooKeeper target without roles
+        given: {config: {min.insync.replicas: 2}, context: {kraft_mode: zookeeper}}
+        expect: no-violation
+      - name: mode unknown and roles present
+        given: {config: {process.roles: broker}}
+        expect: indeterminate
+      - name: empty roles on a ZooKeeper target
+        given: {config: {process.roles: ""}, context: {kraft_mode: zookeeper}}
+        expect: no-violation
+      - name: blank roles on a ZooKeeper target
+        given: {config: {process.roles: "   "}, context: {kraft_mode: zookeeper}}
+        expect: no-violation
+      - name: empty roles and mode unknown
+        given: {config: {process.roles: ""}}
+        expect: no-violation
+      - name: mode unknown and no roles
+        given: {config: {min.insync.replicas: 2}}
+        expect: no-violation
+      - name: mode written in another letter case
+        given: {config: {process.roles: broker}, context: {kraft_mode: ZooKeeper}}
+        expect: indeterminate
+      - name: unrecognised mode and no roles
+        given: {config: {min.insync.replicas: 2}, context: {kraft_mode: ZooKeeper}}
+        expect: no-violation
+
+  - id: ksre:config-invariant/strimzi-removed-api-version
+    label: Strimzi API version that the target does not serve
+    description: >
+      A Strimzi resource uses the kafka.strimzi.io/v1alpha1 or kafka.strimzi.io/v1beta1
+      API version, and the custom resource definition installed on the target does not
+      serve that version for the kind of the resource.
+    category: ksre:violation-category/version-mismatch
+    when:
+      all:
+        - {source: context, key: strimzi_api_version, op: in, type: string, values: ["kafka.strimzi.io/v1alpha1", "kafka.strimzi.io/v1beta1"]}
+        - {source: context, key: strimzi_api_version_served, op: eq, type: boolean, value: false, required: true}
+    verdict: {tool-execution: block, proposal: repair}
+    explanation: >
+      Strimzi replaced the v1alpha1 and v1beta1 API versions of its custom resources
+      with newer ones. Which versions a target serves depends on the Strimzi release
+      installed there and on the kind of the resource, so an old version is not wrong
+      by itself: an older target can still serve it. A target whose installed
+      definitions no longer serve the version rejects a resource written with it. The
+      rule therefore fires only when the version is one of the two old ones and the
+      fact strimzi_api_version_served is false. When that fact is true, there is no
+      violation. When the fact is absent or is not a boolean, the result is
+      indeterminate. Any other version, or no version at all, is no violation
+      whatever the fact says.
+    remediation: >
+      Convert the resource to an API version that the target serves, following the
+      conversion procedure in the Strimzi documentation for the release installed on
+      the target, review the result, and apply the converted resource instead of the
+      old one.
+    references:
+      - "Strimzi blog, API conversion"
+      - "Strimzi documentation, Deploying and Managing: upgrading Strimzi"
+    examples:
+      - name: v1beta1 resource that the target does not serve
+        given: {context: {strimzi_api_version: "kafka.strimzi.io/v1beta1", strimzi_api_version_served: false}}
+        expect: violation
+      - name: v1alpha1 resource that the target does not serve
+        given: {context: {strimzi_api_version: "kafka.strimzi.io/v1alpha1", strimzi_api_version_served: false}}
+        expect: violation
+      - name: v1beta1 resource that the target serves
+        given: {context: {strimzi_api_version: "kafka.strimzi.io/v1beta1", strimzi_api_version_served: true}}
+        expect: no-violation
+      - name: old version and the fact is absent
+        given: {context: {strimzi_api_version: "kafka.strimzi.io/v1beta1"}}
+        expect: indeterminate
+      - name: old version and the fact is not a boolean
+        given: {context: {strimzi_api_version: "kafka.strimzi.io/v1beta1", strimzi_api_version_served: "yes"}}
+        expect: indeterminate
+      - name: current version
+        given: {context: {strimzi_api_version: "kafka.strimzi.io/v1", strimzi_api_version_served: false}}
+        expect: no-violation
+      - name: version not stated
+        given: {config: {min.insync.replicas: 2}, context: {strimzi_api_version_served: false}}
+        expect: no-violation
