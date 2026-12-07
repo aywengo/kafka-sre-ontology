@@ -1,6 +1,6 @@
 # Kafka SRE operational model: control-loop ownership graph and mutation invariants.
-# Version 0.2.0.
-version: 0.2.0
+# Version 0.4.0.
+version: 0.4.0
 namespace: ksre
 
 tiers:
@@ -22,7 +22,7 @@ tiers:
   - id: ksre:tier/managed-k8s-resource
     label: Operator-Managed Kubernetes Resource
     rank: 3
-    authority_description: Low-level workload resource owned and reconciled by Strimzi (e.g. Pod, PVC, Secret, ConfigMap).
+    authority_description: Low-level workload resource owned and reconciled by Strimzi (e.g. Pod, PVC, Secret, ConfigMap, StrimziPodSet, StatefulSet).
 
 resources:
   - id: ksre:resource/gitops-kafka-repo
@@ -86,6 +86,25 @@ resources:
     parent_resource: ksre:resource/strimzi-nodepool-cr
     canonical_mutation_path: operator_cr_patch
 
+  - id: ksre:resource/broker-statefulset
+    group: apps
+    kind: StatefulSet
+    tier: ksre:tier/managed-k8s-resource
+    owned_by_controller: true
+    reconciled_by: kafka.strimzi.io/cluster-operator
+    requires_reconciler_evidence: true
+    parent_resource: ksre:resource/strimzi-kafka-cr
+    canonical_mutation_path: operator_cr_patch
+
+  - id: ksre:resource/broker-strimzipodset
+    group: core.strimzi.io
+    kind: StrimziPodSet
+    tier: ksre:tier/managed-k8s-resource
+    owned_by_controller: true
+    reconciled_by: kafka.strimzi.io/cluster-operator
+    parent_resource: ksre:resource/strimzi-nodepool-cr
+    canonical_mutation_path: operator_cr_patch
+
 invariants:
   - id: ksre:ownership-invariant/R1
     target_resource: ksre:resource/operator-ca-secret
@@ -128,3 +147,83 @@ invariants:
         resource_kind: Kafka
     on_violation: deny_and_redirect_to_gitops
     redirect_target: ksre:resource/gitops-kafka-repo
+
+  - id: ksre:ownership-invariant/R4
+    target_resource: ksre:resource/broker-statefulset
+    rule: A StatefulSet that the Strimzi Cluster Operator manages is reconciled from the Kafka custom resource, so a live change to it is reverted or fights reconciliation; change the owning Strimzi custom resource instead.
+    prohibited_actions:
+      - kubectl delete statefulset
+      - kubectl patch statefulset
+      - kubectl edit statefulset
+      - kubectl scale statefulset
+      - kubectl apply statefulset
+      - kubectl replace statefulset
+      - kubectl set statefulset
+      - kubectl rollout restart statefulset
+    prohibited_operations:
+      - verb: delete
+        resource_kind: StatefulSet
+        api_group: apps
+      - verb: patch
+        resource_kind: StatefulSet
+        api_group: apps
+      - verb: edit
+        resource_kind: StatefulSet
+        api_group: apps
+      - verb: scale
+        resource_kind: StatefulSet
+        api_group: apps
+      - verb: apply
+        resource_kind: StatefulSet
+        api_group: apps
+      - verb: replace
+        resource_kind: StatefulSet
+        api_group: apps
+      - verb: set
+        resource_kind: StatefulSet
+        api_group: apps
+      - verb: rollout
+        resource_kind: StatefulSet
+        api_group: apps
+    on_violation: deny_and_redirect_to_cr
+    redirect_target: ksre:resource/strimzi-kafka-cr
+
+  - id: ksre:ownership-invariant/R5
+    target_resource: ksre:resource/broker-strimzipodset
+    rule: A StrimziPodSet is created and reconciled by the Strimzi Cluster Operator from its KafkaNodePool and Kafka custom resources, so a live change to it is reverted or fights reconciliation; change the owning Strimzi custom resource instead.
+    prohibited_actions:
+      - kubectl delete strimzipodset
+      - kubectl patch strimzipodset
+      - kubectl edit strimzipodset
+      - kubectl scale strimzipodset
+      - kubectl apply strimzipodset
+      - kubectl replace strimzipodset
+      - kubectl set strimzipodset
+      - kubectl rollout restart strimzipodset
+    prohibited_operations:
+      - verb: delete
+        resource_kind: StrimziPodSet
+        api_group: core.strimzi.io
+      - verb: patch
+        resource_kind: StrimziPodSet
+        api_group: core.strimzi.io
+      - verb: edit
+        resource_kind: StrimziPodSet
+        api_group: core.strimzi.io
+      - verb: scale
+        resource_kind: StrimziPodSet
+        api_group: core.strimzi.io
+      - verb: apply
+        resource_kind: StrimziPodSet
+        api_group: core.strimzi.io
+      - verb: replace
+        resource_kind: StrimziPodSet
+        api_group: core.strimzi.io
+      - verb: set
+        resource_kind: StrimziPodSet
+        api_group: core.strimzi.io
+      - verb: rollout
+        resource_kind: StrimziPodSet
+        api_group: core.strimzi.io
+    on_violation: deny_and_redirect_to_cr
+    redirect_target: ksre:resource/strimzi-nodepool-cr

@@ -123,6 +123,72 @@ def is_operation_prohibited(target: Target, invariant: dict[str, Any]) -> bool:
     return False
 
 
+@dataclass(frozen=True)
+class OperationRule:
+    """What the ownership invariants say about one live operation, from the model alone."""
+
+    status: str  # "prohibited" | "permitted" | "unregistered"
+    resource: str | None = None  # the registered resource id (prohibited, permitted)
+    invariant: str | None = None  # the ownership invariant id (prohibited)
+    on_violation: str | None = None
+    redirect_target: str | None = None
+
+
+_UNREGISTERED = OperationRule(status="unregistered")
+
+
+def _groups_compatible(kind: str, model_group: str, given_group: str) -> bool:
+    mg, gg = model_group.strip().lower(), given_group.strip().lower()
+    if kind.casefold() in identity._CORE_KINDS:
+        mg = "core" if mg in ("", "core") else mg
+        gg = "core" if gg in ("", "core") else gg
+    return not (mg and gg and mg != gg)
+
+
+def operation_rule(
+    ownership_doc: dict[str, Any] | None = None, *, verb: str, resource_kind: str, api_group: str = ""
+) -> OperationRule:
+    """What the ownership invariants say about a live operation on a registered, operator-managed workload.
+
+    The caller has already established, from fresh ownership evidence, that the workload is the registered
+    resource. A resource matches when its kind equals resource_kind (case-insensitive) and the API groups are
+    compatible (the rule of identity.target_matches). No match is "unregistered". Otherwise the first invariant,
+    in document order, that prohibits the verb gives "prohibited"; none gives "permitted". When several
+    resources match, "prohibited" wins. Any input that is not understood is "unregistered"; it never raises.
+    """
+    try:
+        if not all(isinstance(v, str) for v in (verb, resource_kind, api_group)) or not verb.strip():
+            return _UNREGISTERED
+        doc = load_ownership_doc() if ownership_doc is None else ownership_doc
+        if not isinstance(doc, dict):
+            return _UNREGISTERED
+        matching = [
+            r
+            for r in doc.get("resources", [])
+            if isinstance(r, dict)
+            and isinstance(r.get("kind"), str)
+            and isinstance(r.get("id"), str)
+            and r["kind"].casefold() == resource_kind.casefold()
+            and _groups_compatible(resource_kind, r.get("group") if isinstance(r.get("group"), str) else "", api_group)
+        ]
+        if not matching:
+            return _UNREGISTERED
+        probe = Target(cluster="", namespace="", kind=resource_kind, name="", api_group=api_group, verb=verb)
+        for resource in matching:
+            for inv in doc.get("invariants", []):
+                if isinstance(inv, dict) and inv.get("target_resource") == resource["id"] and is_operation_prohibited(probe, inv):
+                    return OperationRule(
+                        status="prohibited",
+                        resource=resource["id"],
+                        invariant=inv.get("id"),
+                        on_violation=inv.get("on_violation"),
+                        redirect_target=inv.get("redirect_target"),
+                    )
+        return OperationRule(status="permitted", resource=matching[0]["id"])
+    except Exception:  # noqa: BLE001 - never raise on odd input
+        return _UNREGISTERED
+
+
 def resolve_ownership(
     ownership_doc: dict[str, Any] | None = None,
     target: Target | dict[str, Any] | None = None,
@@ -359,6 +425,22 @@ def resolve_ownership(
                 missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
                 explanation=f"Observed reconciling controller {actual_reconciler!r} conflicts with expected {matched_resource['reconciled_by']!r}.",
             )
+
+    # A kind that the operator manages only in some cases (requires_reconciler_evidence) is matched only when fresh
+    # evidence observes its reconciling controller. Without that observation the workload may belong to someone else.
+    if matched_resource.get("requires_reconciler_evidence") is True and not observed_reconcilers:
+        return ResolutionResult(
+            status="ownership_unresolved",
+            ownership_status="ownership_unresolved",
+            action_verdict="unassessed",
+            grants_write_authority=False,
+            reason="missing_reconciler_evidence",
+            missing_evidence=["ksre:collector/inspect-resource-ownership"],
+            explanation=(
+                f"No fresh evidence observes the reconciling controller of {target.kind}/{target.name}; "
+                f"{matched_resource['id']} is matched only when it is reconciled by {matched_resource.get('reconciled_by')!r}."
+            ),
+        )
 
     # 2. Trace Deployment-Specific Chain Step-by-Step
     ultimate_desired_state_owner: str | None = None

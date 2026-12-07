@@ -94,6 +94,7 @@ The `operational/` directory contains machine-checkable models of control loops 
 - [`operational/ownership.yaml`](operational/ownership.yaml): Maps resource ownership tiers (Git desired
   state -> GitOps controller -> Strimzi CR -> operator-managed resource) and mutation invariants (e.g.
   operator-managed CA secrets must never be patched live; Argo CD-synced CRs redirect live mutations to Git).
+  It also registers the two broker workload kinds, described below.
 - [`operational/collectors.yaml`](operational/collectors.yaml): Capability-scoped read-only diagnostic
   collector contracts that forbid credential access and cross-namespace reads by construction.
 - [`operational/actions.yaml`](operational/actions.yaml): High-risk operational action taxonomy specifying
@@ -105,6 +106,36 @@ The `operational/` directory contains machine-checkable models of control loops 
 - [`operational/config_invariants.yaml`](operational/config_invariants.yaml): Rules over a proposed Kafka config,
   facts about its target and the flags of a proposed command. Each rule has a violation code, a category, a
   verdict for each gate context, an explanation, a remediation and examples that `ksre validate` runs.
+
+#### StatefulSet and StrimziPodSet
+
+The ownership model registers two workload kinds of a Strimzi-managed broker, each with its own resource
+and redirect invariant:
+
+| Resource | Kind (API group) | Invariant | Prohibited verbs | Redirect target |
+| --- | --- | --- | --- | --- |
+| `ksre:resource/broker-statefulset` | `StatefulSet` (`apps`) | `R4` | `delete`, `patch`, `edit`, `scale`, `apply`, `replace`, `set`, `rollout` | `ksre:resource/strimzi-kafka-cr` |
+| `ksre:resource/broker-strimzipodset` | `StrimziPodSet` (`core.strimzi.io`) | `R5` | the same eight | `ksre:resource/strimzi-nodepool-cr` |
+
+Both invariants are `deny_and_redirect_to_cr`: the Cluster Operator reverts or fights a live change, so the
+change belongs in the owning Strimzi custom resource. `annotate` and `label` are not prohibited, because
+the `strimzi.io/manual-rolling-update` annotation is the supported way to ask for a rolling restart.
+
+A resource may set `requires_reconciler_evidence: true`. It is then matched only when fresh evidence
+observes a reconciling controller equal to `reconciled_by`, and `resolve_ownership` returns
+`ownership_unresolved` with the reason `missing_reconciler_evidence` otherwise (an observed controller that
+differs is still `conflicting_reconciliation`). The flag needs a non-empty `reconciled_by`. `StatefulSet` has
+it because the operator managed brokers with a StatefulSet only before StrimziPodSets, and any other
+workload of that kind belongs to someone else, so the kind alone proves nothing. `StrimziPodSet` does not
+have it: the kind is the operator's own.
+
+`ksre.ownership.operation_rule(ownership_doc=None, *, verb, resource_kind, api_group="")` answers from the
+model alone what the invariants say about one live operation on a workload that fresh ownership evidence
+already shows to be the registered resource. It returns an `OperationRule` whose `status` is `prohibited`
+(with `resource`, `invariant`, `on_violation` and `redirect_target`), `permitted` or `unregistered`. The
+kind is matched without regard to case, an empty `api_group` matches any group and a stated group that
+differs does not match. When several resources match, `prohibited` wins. An input that is not understood
+(including an empty verb) is `unregistered`; the function never raises.
 
 The eight config-invariant rules (the code is `ksre:config-invariant/<name>`; the categories are `ksre:violation-category/<name>`):
 
@@ -345,8 +376,8 @@ digest. Run `ksre bundle --write` in the same change.
 [`conformance/parity.yaml`](conformance/parity.yaml) holds shared cases: an input, a gate context, and
 the verdict and violation codes every transport of a verifier must return for it. A case is keyed by
 gate context and never by transport. Every transport of a verifier and every harness hook runs the
-same cases and must get the same verdict and the same violation codes. A case is one of five kinds:
-`config`, `verifier-reply`, `operation`, `judge` or `action`. The shape is in
+same cases and must get the same verdict and the same violation codes. A case is one of six kinds:
+`config`, `verifier-reply`, `operation`, `judge`, `action` or `ownership`. The shape is in
 [`schema/parity.schema.json`](schema/parity.schema.json).
 
 `ksre.parity` is the reference runner. `load_cases()` reads the cases, `run_case(case)` returns what
@@ -356,6 +387,13 @@ An `action` case has the input `action` (an action id), `facts` (a list of fact 
 (an RFC 3339 string), and optionally `target`, `approval`, `ownership` (objects) and `plan_revision`
 (a string). The runner calls `evaluate_action_preconditions` on the shipped actions model and maps the
 result with `action_verdict`.
+
+An `ownership` case has the input `verb`, `resource_kind` and optionally `api_group` (strings): a live
+operation on a workload that fresh ownership evidence shows to be the registered operator-managed resource.
+The runner looks it up with `operation_rule` in the shipped ownership invariants. A prohibited operation is
+mapped with `operation_verdict` (a `deny_and_redirect_*` word is `repair` with the redirect target,
+`block_destructive` is `block`), a permitted one is `pass`, and a kind or group the model does not register
+is `missing-precondition` (`block` on `tool-execution`, `repair` on `proposal`, claim unverified).
 
 A case's `gate_context` is any string. A value that is not a member of `ksre:gate-context` is handled
 as `tool-execution`, and the fixtures include such cases.

@@ -454,6 +454,11 @@ def check_ownership(
         parent = res.get("parent_resource")
         if parent and parent not in resource_ids:
             problems.append(Problem(str(path), f"{at}.parent_resource", f"unknown parent_resource {parent!r}"))
+        reconciler = res.get("reconciled_by")
+        if res.get("requires_reconciler_evidence") is True and not (isinstance(reconciler, str) and reconciler.strip()):
+            problems.append(
+                Problem(str(path), f"{at}.requires_reconciler_evidence", "requires_reconciler_evidence needs a non-empty reconciled_by")
+            )
 
     problems.extend(check_parent_cycles(doc.get("resources", []), path))
 

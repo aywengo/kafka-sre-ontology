@@ -575,3 +575,22 @@ def operation_verdict(
         "violations": sorted(violations, key=lambda v: v["code"]),
         "bundle_digest": bundle.published_digest() if bundle_digest is None else bundle_digest,
     }
+
+
+def missing_precondition_verdict(message: str, gate_context: Any, *, bundle_digest: str | None = None) -> dict[str, Any]:
+    """The payload of a check that cannot be evaluated (ksre:violation-category/R4).
+
+    One missing-precondition violation, claim_status unverified, and the verdict that rule gives in the gate
+    context (block on tool-execution, repair on proposal).
+    """
+    gate = resolve_gate_context(gate_context)
+    verdict = required_verdict(MISSING_PRECONDITION_CATEGORY, gate)
+    return {
+        "contract_version": contract_version(),
+        "gate_context": gate,
+        "deterministic_verdict": verdict,
+        "verdict": verdict,
+        "violations": [{"code": MISSING_PRECONDITION_CATEGORY, "category": MISSING_PRECONDITION_CATEGORY, "message": message}],
+        "claim_status": UNVERIFIED,
+        "bundle_digest": bundle.published_digest() if bundle_digest is None else bundle_digest,
+    }

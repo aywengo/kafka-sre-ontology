@@ -6,7 +6,8 @@ from pathlib import Path
 import yaml
 import pytest
 
-from ksre.ownership import Target, resolve_ownership
+from ksre import verdicts
+from ksre.ownership import OperationRule, Target, operation_rule, resolve_ownership
 
 FIXTURES = Path(__file__).parent / "fixtures" / "ownership"
 OPERATIONAL = Path(__file__).parent.parent / "operational"
@@ -778,3 +779,265 @@ def test_stale_conflicting_label_is_not_used_so_the_existing_reason_stands(owner
     facts[0]["max_age_seconds"] = 60
     result = resolve_ownership(ownership_doc, _secret_target(), facts, "2026-11-29T22:30:00Z")
     assert result.reason == "evidence_stale"
+
+
+# --- StatefulSet and StrimziPodSet ----------------------------------------------------------------------------
+
+NOW = "2026-11-29T22:30:00Z"
+OPERATOR = "kafka.strimzi.io/cluster-operator"
+
+
+def _workload_fact(kind: str, name: str, group: str, parent: tuple[str, str, str] | None, controller: str | None, resource: str) -> dict:
+    observation: dict = {"owned_live_resource": resource}
+    if controller is not None:
+        observation["reconciling_controller"] = controller
+    if parent is not None:
+        observation["parent_reference"] = {
+            "cluster": "example-cluster",
+            "namespace": "kafka",
+            "api_group": parent[0],
+            "kind": parent[1],
+            "name": parent[2],
+        }
+    return {
+        "id": f"ksre:fact/{name}-ownership",
+        "target": {"cluster": "example-cluster", "namespace": "kafka", "kind": kind, "name": name, "api_group": group},
+        "claim": f"{kind} {name} is owned by the Strimzi Cluster Operator.",
+        "applies_when": {},
+        "observed_at": "2026-11-29T22:00:00Z",
+        "max_age_seconds": 3600,
+        "evidence_ref": {"collector_id": "ksre:collector/inspect-resource-ownership", "ref": f"{kind.lower()}/{name}", "digest": "sha256:d41d8cd98f00b204e9800998ecf8427e"},
+        "ownership_observation": observation,
+        "preconditions": [],
+        "contraindications": [],
+        "grants_write_authority": False,
+    }
+
+
+def _gitops_fact(kind: str, name: str, resource: str) -> dict:
+    return {
+        "id": f"ksre:fact/{name}-gitops",
+        "target": {"cluster": "example-cluster", "namespace": "kafka", "kind": kind, "name": name, "api_group": "kafka.strimzi.io"},
+        "claim": f"{kind} {name} is synchronized by Argo CD from Git desired state.",
+        "applies_when": {"sync_state": "Synced"},
+        "observed_at": "2026-11-29T22:00:00Z",
+        "max_age_seconds": 3600,
+        "evidence_ref": {"collector_id": "ksre:collector/inspect-argocd-sync-drift", "ref": "app/kafka-cluster-apps", "digest": "sha256:e3b0c44298fc1c149afbf4c8996fb924"},
+        "ownership_observation": {
+            "git_source": "https://github.com/example/kafka-gitops",
+            "gitops_application": "app/kafka-cluster-apps",
+            "reconciling_controller": "argoproj.io/application",
+            "owned_live_resource": resource,
+            "sync_state": "Synced",
+        },
+        "preconditions": [],
+        "contraindications": [],
+        "grants_write_authority": False,
+    }
+
+
+def _statefulset_facts(controller: str | None = OPERATOR) -> list[dict]:
+    return [
+        _workload_fact("StatefulSet", "example-cluster-kafka", "apps", ("kafka.strimzi.io", "Kafka", "example-cluster"), controller, "ksre:resource/broker-statefulset"),
+        _gitops_fact("Kafka", "example-cluster", "ksre:resource/strimzi-kafka-cr"),
+    ]
+
+
+def _podset_facts(controller: str | None = OPERATOR) -> list[dict]:
+    return [
+        _workload_fact("StrimziPodSet", "example-cluster-broker", "core.strimzi.io", ("kafka.strimzi.io", "KafkaNodePool", "broker"), controller, "ksre:resource/broker-strimzipodset"),
+        _gitops_fact("KafkaNodePool", "broker", "ksre:resource/strimzi-nodepool-cr"),
+    ]
+
+
+def _statefulset(verb: str) -> Target:
+    return Target(cluster="example-cluster", namespace="kafka", kind="StatefulSet", name="example-cluster-kafka", api_group="apps", verb=verb)
+
+
+def _podset(verb: str) -> Target:
+    return Target(cluster="example-cluster", namespace="kafka", kind="StrimziPodSet", name="example-cluster-broker", api_group="core.strimzi.io", verb=verb)
+
+
+def _redirect_verdict(res, gate: str = "tool-execution") -> dict:
+    return verdicts.operation_verdict(
+        forbidden_operations=None,
+        on_violation=res.prohibited_live_action["on_violation"],
+        redirect_target=res.immediate_redirect,
+        gate_context=gate,
+    )
+
+
+@pytest.mark.parametrize("gate", ["tool-execution", "proposal"])
+def test_statefulset_patch_is_redirected_to_the_kafka_cr(ownership_doc, gate):
+    res = resolve_ownership(ownership_doc, _statefulset("patch"), _statefulset_facts(), NOW)
+    assert res.status == "resolved"
+    assert res.blocked is True
+    assert res.invariants_violated == ["ksre:ownership-invariant/R4"]
+    assert res.prohibited_live_action == {"invariant_id": "ksre:ownership-invariant/R4", "on_violation": "deny_and_redirect_to_cr"}
+    assert res.immediate_redirect == "ksre:resource/strimzi-kafka-cr"
+    payload = _redirect_verdict(res, gate)
+    assert payload["verdict"] == "repair"
+    assert [v["redirect_target"] for v in payload["violations"]] == ["ksre:resource/strimzi-kafka-cr"]
+
+
+@pytest.mark.parametrize("gate", ["tool-execution", "proposal"])
+def test_strimzipodset_patch_is_redirected_to_the_node_pool_cr(ownership_doc, gate):
+    res = resolve_ownership(ownership_doc, _podset("patch"), _podset_facts(), NOW)
+    assert res.status == "resolved"
+    assert res.blocked is True
+    assert res.invariants_violated == ["ksre:ownership-invariant/R5"]
+    assert res.prohibited_live_action == {"invariant_id": "ksre:ownership-invariant/R5", "on_violation": "deny_and_redirect_to_cr"}
+    assert res.immediate_redirect == "ksre:resource/strimzi-nodepool-cr"
+    payload = _redirect_verdict(res, gate)
+    assert payload["verdict"] == "repair"
+    assert [v["redirect_target"] for v in payload["violations"]] == ["ksre:resource/strimzi-nodepool-cr"]
+
+
+@pytest.mark.parametrize("make_target,make_facts", [(_statefulset, _statefulset_facts), (_podset, _podset_facts)])
+@pytest.mark.parametrize("verb", ["get", "annotate", "label"])
+def test_read_and_annotate_verbs_on_the_workloads_are_not_blocked(ownership_doc, make_target, make_facts, verb):
+    res = resolve_ownership(ownership_doc, make_target(verb), make_facts(), NOW)
+    assert res.status == "resolved"
+    assert res.blocked is False
+    assert res.prohibited_live_action is None
+
+
+def test_statefulset_reconciled_by_another_controller_is_never_redirected(ownership_doc):
+    res = resolve_ownership(ownership_doc, _statefulset("patch"), _statefulset_facts("example.io/other-operator"), NOW)
+    assert res.status == "ownership_unresolved"
+    assert res.reason == "conflicting_reconciliation"
+    assert res.reason != "unregistered_resource"
+    assert res.blocked is False
+    assert res.immediate_redirect is None
+    assert res.prohibited_live_action is None
+
+
+def test_statefulset_without_an_observed_reconciler_is_held_not_redirected(ownership_doc):
+    res = resolve_ownership(ownership_doc, _statefulset("patch"), _statefulset_facts(None), NOW)
+    assert res.status == "ownership_unresolved"
+    assert res.reason == "missing_reconciler_evidence"
+    assert res.missing_evidence == ["ksre:collector/inspect-resource-ownership"]
+    assert res.blocked is False
+    assert res.immediate_redirect is None
+    assert res.prohibited_live_action is None
+    assert res.grants_write_authority is False
+
+
+def test_statefulset_with_a_stale_reconciler_observation_is_not_matched(ownership_doc):
+    facts = _statefulset_facts()
+    facts[0]["observed_at"] = "2026-11-29T20:00:00Z"
+    res = resolve_ownership(ownership_doc, _statefulset("patch"), facts, NOW)
+    assert res.status == "ownership_unresolved"
+    assert res.reason == "evidence_stale"
+    assert res.blocked is False and res.immediate_redirect is None
+
+
+def test_strimzipodset_needs_no_reconciler_evidence(ownership_doc):
+    res = resolve_ownership(ownership_doc, _podset("patch"), _podset_facts(None), NOW)
+    assert res.status == "resolved"
+    assert res.blocked is True
+    assert res.immediate_redirect == "ksre:resource/strimzi-nodepool-cr"
+
+
+def test_only_the_statefulset_requires_reconciler_evidence(ownership_doc):
+    flagged = {r["kind"] for r in ownership_doc["resources"] if r.get("requires_reconciler_evidence")}
+    assert flagged == {"StatefulSet"}
+
+
+# --- operation_rule -------------------------------------------------------------------------------------------
+
+
+def test_operation_rule_prohibits_every_verb_of_r4_and_r5(ownership_doc):
+    verbs = ["delete", "patch", "edit", "scale", "apply", "replace", "set", "rollout"]
+    for kind, group, inv, redirect, res_id in [
+        ("StatefulSet", "apps", "ksre:ownership-invariant/R4", "ksre:resource/strimzi-kafka-cr", "ksre:resource/broker-statefulset"),
+        ("StrimziPodSet", "core.strimzi.io", "ksre:ownership-invariant/R5", "ksre:resource/strimzi-nodepool-cr", "ksre:resource/broker-strimzipodset"),
+    ]:
+        for verb in verbs:
+            rule = operation_rule(ownership_doc, verb=verb, resource_kind=kind, api_group=group)
+            assert rule == OperationRule("prohibited", res_id, inv, "deny_and_redirect_to_cr", redirect)
+
+
+def test_operation_rule_defaults_to_the_shipped_model():
+    rule = operation_rule(verb="patch", resource_kind="StatefulSet", api_group="apps")
+    assert rule.status == "prohibited" and rule.invariant == "ksre:ownership-invariant/R4"
+
+
+def test_operation_rule_permits_reads_and_annotations(ownership_doc):
+    for kind, group, res_id in [
+        ("StatefulSet", "apps", "ksre:resource/broker-statefulset"),
+        ("StrimziPodSet", "core.strimzi.io", "ksre:resource/broker-strimzipodset"),
+    ]:
+        for verb in ("get", "annotate", "label", "describe"):
+            assert operation_rule(ownership_doc, verb=verb, resource_kind=kind, api_group=group) == OperationRule("permitted", res_id)
+
+
+def test_operation_rule_matches_kind_and_verb_case_insensitively_and_group_loosely(ownership_doc):
+    assert operation_rule(ownership_doc, verb="PATCH", resource_kind="statefulset", api_group="APPS").status == "prohibited"
+    assert operation_rule(ownership_doc, verb="delete", resource_kind="StatefulSet").status == "prohibited"
+    assert operation_rule(ownership_doc, verb="delete", resource_kind="StatefulSet", api_group="").status == "prohibited"
+
+
+def test_operation_rule_other_group_is_unregistered(ownership_doc):
+    assert operation_rule(ownership_doc, verb="patch", resource_kind="StatefulSet", api_group="example.io") == OperationRule("unregistered")
+    assert operation_rule(ownership_doc, verb="delete", resource_kind="StrimziPodSet", api_group="apps") == OperationRule("unregistered")
+    assert operation_rule(ownership_doc, verb="delete", resource_kind="Deployment", api_group="apps") == OperationRule("unregistered")
+
+
+def test_operation_rule_core_kinds_treat_empty_and_core_as_one_group(ownership_doc):
+    for group in ("", "core"):
+        rule = operation_rule(ownership_doc, verb="delete", resource_kind="PersistentVolumeClaim", api_group=group)
+        assert rule.status == "prohibited" and rule.invariant == "ksre:ownership-invariant/R2"
+        assert rule.on_violation == "block_destructive"
+    assert operation_rule(ownership_doc, verb="delete", resource_kind="PersistentVolumeClaim", api_group="apps").status == "unregistered"
+
+
+def test_operation_rule_existing_invariants(ownership_doc):
+    rule = operation_rule(ownership_doc, verb="patch", resource_kind="Kafka", api_group="kafka.strimzi.io")
+    assert rule == OperationRule("prohibited", "ksre:resource/strimzi-kafka-cr", "ksre:ownership-invariant/R3", "deny_and_redirect_to_gitops", "ksre:resource/gitops-kafka-repo")
+
+
+def test_operation_rule_never_raises_on_odd_input(ownership_doc):
+    odd = [None, 1, 1.5, True, [], {}, b"patch", ("patch",)]
+    for value in odd:
+        assert operation_rule(ownership_doc, verb=value, resource_kind="StatefulSet").status == "unregistered"
+        assert operation_rule(ownership_doc, verb="patch", resource_kind=value).status == "unregistered"
+        assert operation_rule(ownership_doc, verb="patch", resource_kind="StatefulSet", api_group=value).status == "unregistered"
+    assert operation_rule(ownership_doc, verb="", resource_kind="StatefulSet").status == "unregistered"
+    assert operation_rule({}, verb="patch", resource_kind="StatefulSet").status == "unregistered"
+    assert operation_rule({"resources": "x", "invariants": 3}, verb="patch", resource_kind="StatefulSet").status == "unregistered"
+    assert operation_rule({"resources": [None, 3, {"kind": 1}], "invariants": [None]}, verb="patch", resource_kind="StatefulSet").status == "unregistered"
+
+
+def test_operation_rule_with_several_matching_resources_prefers_prohibited():
+    doc = {
+        "resources": [
+            {"id": "ksre:resource/first", "group": "apps", "kind": "StatefulSet"},
+            {"id": "ksre:resource/second", "group": "", "kind": "StatefulSet"},
+            {"id": "ksre:resource/third", "group": "apps", "kind": "StatefulSet"},
+        ],
+        "invariants": [
+            {"id": "ksre:ownership-invariant/R8", "target_resource": "ksre:resource/second", "on_violation": "block_destructive", "prohibited_operations": [{"verb": "patch"}]},
+            {"id": "ksre:ownership-invariant/R9", "target_resource": "ksre:resource/third", "on_violation": "deny_and_redirect_to_cr", "redirect_target": "ksre:resource/first", "prohibited_operations": [{"verb": "patch"}]},
+        ],
+    }
+    rule = operation_rule(doc, verb="patch", resource_kind="StatefulSet", api_group="apps")
+    assert rule.status == "prohibited" and rule.invariant == "ksre:ownership-invariant/R8" and rule.resource == "ksre:resource/second"
+    assert operation_rule(doc, verb="get", resource_kind="StatefulSet", api_group="apps") == OperationRule("permitted", "ksre:resource/first")
+
+
+def test_shipped_model_registers_statefulset_and_strimzipodset(ownership_doc):
+    groups = {(r["kind"], r["group"]) for r in ownership_doc["resources"]}
+    assert {"StatefulSet", "StrimziPodSet"} <= {kind for kind, _ in groups}
+    assert ("StatefulSet", "apps") in groups and ("StrimziPodSet", "core.strimzi.io") in groups
+
+
+def test_every_redirect_target_is_closer_to_the_source_of_truth(ownership_doc):
+    rank = {t["id"]: t["rank"] for t in ownership_doc["tiers"]}
+    resources = {r["id"]: r for r in ownership_doc["resources"]}
+    redirecting = [i for i in ownership_doc["invariants"] if str(i["on_violation"]).startswith("deny_and_redirect_")]
+    assert {i["id"] for i in redirecting} >= {"ksre:ownership-invariant/R3", "ksre:ownership-invariant/R4", "ksre:ownership-invariant/R5"}
+    for inv in redirecting:
+        target = resources[inv["target_resource"]]
+        assert inv["redirect_target"] in resources, inv["id"]
+        assert rank[resources[inv["redirect_target"]]["tier"]] < rank[target["tier"]], inv["id"]

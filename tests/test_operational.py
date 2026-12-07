@@ -61,6 +61,35 @@ def test_ownership_dangling_tier_rejected(tmp_path):
     assert any("unknown tier 'ksre:tier/unknown'" in str(p) for p in res.problems)
 
 
+@pytest.mark.parametrize("reconciled_by", [None, "", "  "])
+def test_ownership_requires_reconciler_evidence_needs_reconciled_by(tmp_path, reconciled_by):
+    resource = {
+        "id": "ksre:resource/r1",
+        "group": "apps",
+        "kind": "StatefulSet",
+        "tier": "ksre:tier/alpha",
+        "owned_by_controller": True,
+        "requires_reconciler_evidence": True,
+        "canonical_mutation_path": "operator_cr_patch",
+    }
+    if reconciled_by is not None:
+        resource["reconciled_by"] = reconciled_by
+    bad = {
+        "version": "0.4.0",
+        "namespace": "ksre",
+        "tiers": [{"id": "ksre:tier/alpha", "label": "Alpha", "rank": 0, "authority_description": "d"}],
+        "resources": [resource],
+        "invariants": [],
+    }
+    (tmp_path / "ownership.yaml").write_text(yaml.safe_dump(bad), encoding="utf-8")
+    res = validate.run(DEFINITIONS, None, tmp_path)
+    assert any("requires_reconciler_evidence needs a non-empty reconciled_by" in str(p) for p in res.problems)
+
+    resource["reconciled_by"] = "kafka.strimzi.io/cluster-operator"
+    (tmp_path / "ownership.yaml").write_text(yaml.safe_dump(bad), encoding="utf-8")
+    assert not validate.run(DEFINITIONS, None, tmp_path).problems
+
+
 def test_ownership_parent_cycle_rejected(tmp_path):
     bad = {
         "version": "0.2.0",

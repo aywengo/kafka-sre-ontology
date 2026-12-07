@@ -64,6 +64,17 @@
         "plan_revision": { "type": "string" }
       }
     },
+    "ownership_input": {
+      "description": "A live operation on a workload that fresh ownership evidence shows to be the registered operator-managed resource, looked up in the shipped ownership invariants.",
+      "type": "object",
+      "required": ["verb", "resource_kind"],
+      "additionalProperties": false,
+      "properties": {
+        "verb": { "type": "string" },
+        "resource_kind": { "type": "string" },
+        "api_group": { "type": "string" }
+      }
+    },
     "judge_input": {
       "description": "judge_action is any string or null: a refused action is a case too.",
       "type": "object",
@@ -97,7 +108,7 @@
       "additionalProperties": false,
       "properties": {
         "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*:parity/[a-z0-9]+(-[a-z0-9]+)*$" },
-        "kind": { "type": "string", "enum": ["config", "verifier-reply", "operation", "judge", "action"] },
+        "kind": { "type": "string", "enum": ["config", "verifier-reply", "operation", "judge", "action", "ownership"] },
         "gate_context": { "description": "Any string. A value that is not a member of ksre:gate-context is handled as tool-execution.", "type": "string" },
         "description": { "$ref": "#/$defs/text" },
         "input": { "type": "object" },
@@ -107,10 +118,11 @@
         { "if": { "properties": { "kind": { "const": "config" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/config_input" } } } },
         { "if": { "properties": { "kind": { "const": "verifier-reply" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/reply_input" } } } },
         { "if": { "properties": { "kind": { "const": "operation" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/operation_input" } } } },
+        { "if": { "properties": { "kind": { "const": "ownership" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/ownership_input" } } } },
         { "if": { "properties": { "kind": { "const": "judge" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/judge_input" } } } },
         { "if": { "properties": { "kind": { "const": "action" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/action_input" } } } },
         {
-          "if": { "properties": { "kind": { "enum": ["config", "verifier-reply", "operation", "action"] } } },
+          "if": { "properties": { "kind": { "enum": ["config", "verifier-reply", "operation", "action", "ownership"] } } },
           "then": { "properties": { "expect": { "required": ["verdict", "violation_codes"], "not": { "required": ["rejected"] } } } }
         }
       ]

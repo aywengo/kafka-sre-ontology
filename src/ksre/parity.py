@@ -1,6 +1,6 @@
 """Reference runner for the parity fixtures in conformance/parity.yaml.
 
-A case (kind config, verifier-reply, operation, judge or action) is an input, a gate context and the verdict and violation codes every transport of a
+A case (kind config, verifier-reply, operation, judge, action or ownership) is an input, a gate context and the verdict and violation codes every transport of a
 verifier must return for it. This module runs one case through the helpers of this package and
 reports what it observed. Other transports mirror it.
 """
@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from . import actions, config_invariants, schemas, verdicts
+from . import actions, config_invariants, ownership, schemas, verdicts
 from ._yaml import load_file
 
 
@@ -84,6 +84,26 @@ def run_case(case: Mapping[str, Any], rules: list[dict[str, Any]] | None = None)
             plan_revision=given.get("plan_revision"),
         )
         return _observed(actions.action_verdict(evaluation, gate))
+    if kind == "ownership":
+        rule = ownership.operation_rule(
+            verb=given["verb"], resource_kind=given["resource_kind"], api_group=given.get("api_group", "")
+        )
+        if rule.status == "unregistered":
+            return _observed(
+                verdicts.missing_precondition_verdict("the ownership model does not register this workload", gate)
+            )
+        if rule.status == "prohibited":
+            return _observed(
+                verdicts.operation_verdict(
+                    forbidden_operations=None,
+                    on_violation=rule.on_violation,
+                    redirect_target=rule.redirect_target,
+                    gate_context=gate,
+                )
+            )
+        return _observed(
+            verdicts.operation_verdict(forbidden_operations=None, on_violation=None, redirect_target=None, gate_context=gate)
+        )
     if kind == "judge":
         try:
             final = verdicts.apply_judge(given["deterministic_verdict"], given["judge_action"])

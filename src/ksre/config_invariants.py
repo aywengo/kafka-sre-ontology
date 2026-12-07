@@ -265,16 +265,7 @@ def evaluate_config(
     try:
         config, context, flags = _split_inputs(inputs)
     except ValueError as exc:
-        verdict = verdicts.MISSING_PRECONDITION_VERDICT[gate]
-        return {
-            "contract_version": verdicts.contract_version(),
-            "gate_context": gate,
-            "deterministic_verdict": verdict,
-            "verdict": verdict,
-            "violations": [{"code": MISSING_PRECONDITION, "category": MISSING_PRECONDITION, "message": f"cannot evaluate: {exc}"}],
-            "claim_status": verdicts.UNVERIFIED,
-            "bundle_digest": digest,
-        }
+        return verdicts.missing_precondition_verdict(f"cannot evaluate: {exc}", gate, bundle_digest=digest)
     if rules is None:
         rules = list(_vocabulary.shipped_rules())
     unreadable = verdicts.MISSING_PRECONDITION_VERDICT[gate]

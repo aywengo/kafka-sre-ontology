@@ -51,6 +51,10 @@
         "tier": { "$ref": "#/$defs/id" },
         "owned_by_controller": { "type": "boolean" },
         "reconciled_by": { "type": "string" },
+        "requires_reconciler_evidence": {
+          "description": "When true, the resource is matched only when fresh evidence observes a reconciling controller equal to reconciled_by. It marks a kind that the operator manages only in some cases.",
+          "type": "boolean"
+        },
         "parent_resource": { "$ref": "#/$defs/id" },
         "canonical_mutation_path": {
           "type": "string",
