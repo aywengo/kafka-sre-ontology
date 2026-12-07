@@ -66,7 +66,7 @@ def test_violation_codes_are_sorted_and_distinct():
 def test_the_file_uses_no_forbidden_top_level_key():
     doc = yaml.safe_load(PARITY_FILE.read_text(encoding="utf-8"))
     assert set(doc) == {"version", "namespace", "parity_cases"}
-    assert doc["version"] == "0.3.0"
+    assert doc["version"] == "0.4.0"
     assert not set(doc) & {"cases", "facts", "target", "actions", "collectors", "tiers", "resources"}
 
 
@@ -88,15 +88,70 @@ REQUIRED_CONFIG = [
 ]
 REQUIRED_REPLY = [
     "failure-timeout", "failure-verifier-unreachable", "failure-malformed-reply", "failure-unknown-schema-or-version",
-    "reply-unverified-verdict", "reply-unknown-violation-code", "reply-unknown-contract-version-0-2-0",
+    "reply-unverified-verdict", "reply-unknown-violation-code", "reply-unknown-contract-version-0-2-0", "reply-unknown-contract-version-0-3-0", "reply-unknown-contract-version-0-5-0",
     "reply-judge-downgrades-block-to-pass", "reply-judge-downgrades-repair-to-pass", "reply-judge-pass-to-escalate",
     "reply-missing-contract-version", "reply-gate-context-mismatch",
 ]
+REQUIRED_APPROVAL_AND_PRECONDITION = [
+    "reply-approval-required-escalate", "reply-approval-required-pass", "reply-approval-required-unverified",
+    "reply-approval-required-block",
+    "reply-precondition-failed-observed", "reply-precondition-failed-repair", "reply-precondition-failed-escalate",
+    "reply-precondition-failed-no-claim-status", "reply-precondition-failed-cited",
+    "reply-precondition-failed-and-missing-precondition", "reply-precondition-failed-and-missing-precondition-observed",
+    "reply-precondition-failed-with-redirect",
+    "reply-approval-required-and-missing-precondition", "reply-approval-required-and-precondition-failed",
+    "reply-approval-required-no-claim-status", "reply-approval-required-cited",
+]
+REQUIRED_ACTION = [
+    "action-delete-broker-pvc-approval-required", "action-delete-broker-pvc-approved",
+    "action-delete-broker-pvc-approval-expired", "action-delete-broker-pvc-approval-other-target",
+    "action-delete-broker-pvc-approval-without-approver", "action-delete-broker-pvc-missing-evidence-no-approval",
+    "action-delete-broker-pvc-failed-no-approval", "action-delete-broker-pvc-failed-approved",
+    "action-delete-broker-pvc-ownership-not-cleared", "action-target-kind-mismatch", "action-unknown-action",
+    "action-blocked-by-ownership", "action-overwrite-ca-secret",
+    "action-restart-broker-ready",
+    "action-restart-broker-declared-cluster-match",
+    "action-restart-broker-isr-other-cluster",
+    "action-restart-broker-isr-both-clusters",
+    "action-restart-broker-isr-own-cluster-under-replicated",
+    "action-restart-broker-isr-without-identity",
+    "action-restart-broker-identity-from-owner-chain",
+    "action-restart-broker-identity-from-node-pool-label",
+    "action-restart-broker-owner-chain-isr-other-cluster",
+    "action-restart-broker-identity-unresolved",
+    "action-restart-broker-no-ownership-evidence",
+    "action-restart-broker-identity-stale",
+    "action-restart-broker-identity-conflict",
+    "action-restart-broker-declared-cluster-mismatch",
+    "action-restart-broker-isr-on-other-cluster-pod-claims-own-cluster",
+    "action-restart-broker-isr-identity-from-object-label",
+    "action-restart-broker-health-other-cluster-healthy",
+    "action-restart-broker-health-other-cluster-restarting",
+    "action-restart-broker-health-without-identity",
+    "action-restart-broker-unidentified-peer-degraded",
+    "action-restart-broker-unidentified-isr-under-replicated",
+    "action-restart-broker-conflicting-peer-restarting",
+    "action-restart-broker-contradicting-isr-identity",
+    "action-restart-broker-stated-cluster-contradicts-observed",
+    "action-restart-broker-self-contradicting-evidence",
+    "action-restart-broker-kafkacluster-kind-same-cluster",
+    "action-restart-broker-unidentified-evidence-beside-failed-precondition",
+    "action-restart-broker-malformed-stated-cluster",
+    "action-restart-broker-isr-stated-cluster-contradicts-observed",
+    "action-restart-broker-isr-self-contradicting-evidence",
+    "action-restart-broker-malformed-peer-owner-reference",
+    "action-restart-broker-malformed-target-identity",
+]
+REQUIRED_OWNERSHIP = (
+    [f"ownership-statefulset-{v}" for v in ("patch", "delete", "scale", "rollout", "edit", "apply", "replace", "set", "lower-case-kind", "no-group", "get", "other-group", "other-group-get", "no-reconciler", "other-reconciler", "update", "deletecollection")]
+    + [f"ownership-strimzipodset-{v}" for v in ("patch", "delete", "edit", "scale", "apply", "replace", "set", "rollout", "annotate", "other-group", "update", "deletecollection", "other-reconciler", "label", "other-group-get")]
+    + ["ownership-unregistered-kind", "ownership-pvc-delete", "ownership-kafka-patch"]
+)
 REQUIRED_OPERATION = ["operation-forbidden-only", "operation-redirect-only", "operation-forbidden-and-redirect"]
 JUDGE_TABLE = [f"judge-{d}-{a}" for d in ("pass", "escalate", "repair", "block") for a in ("none", "annotate", "escalate")]
 
 
-@pytest.mark.parametrize("name", REQUIRED_CONFIG + REQUIRED_REPLY + REQUIRED_OPERATION + JUDGE_TABLE)
+@pytest.mark.parametrize("name", REQUIRED_CONFIG + REQUIRED_REPLY + REQUIRED_APPROVAL_AND_PRECONDITION + REQUIRED_OPERATION + REQUIRED_ACTION + REQUIRED_OWNERSHIP + JUDGE_TABLE)
 @pytest.mark.parametrize("gate", CONTEXTS)
 def test_required_coverage_is_present_in_both_gate_contexts(name, gate):
     assert f"ksre:parity/{name}-{gate}" in BY_ID
@@ -167,7 +222,7 @@ def test_refused_judge_actions_are_covered():
 
 
 def test_kinds_present():
-    assert {c["kind"] for c in CASES} == {"config", "verifier-reply", "operation", "judge"}
+    assert {c["kind"] for c in CASES} == {"config", "verifier-reply", "operation", "judge", "action", "ownership"}
 
 
 def test_precedence_cases_expect_block_without_a_redirect():
@@ -243,14 +298,14 @@ def test_unknown_kind_raises():
 
 def write_parity(tmp_path: Path, cases: list[dict[str, Any]]) -> Path:
     path = tmp_path / "parity.yaml"
-    path.write_text(yaml.safe_dump({"version": "0.3.0", "namespace": "ksre", "parity_cases": cases}, sort_keys=False), encoding="utf-8")
+    path.write_text(yaml.safe_dump({"version": "0.4.0", "namespace": "ksre", "parity_cases": cases}, sort_keys=False), encoding="utf-8")
     return path
 
 
 def test_shipped_parity_file_is_clean_under_validate():
     res = validate.run(DEFINITIONS, None, OPERATIONAL, CONFORMANCE)
     assert not res.problems, "\n".join(str(p) for p in res.problems)
-    assert res.parity_cases == len(CASES) == 389
+    assert res.parity_cases == len(CASES) == 583
 
 
 def test_validate_run_without_conformance_still_works():
@@ -262,12 +317,12 @@ def test_validate_run_without_conformance_still_works():
 def test_cli_summary_counts_parity_cases(capsys):
     args = ["validate", "--definitions", str(DEFINITIONS), "--operational", str(OPERATIONAL), "--conformance", str(CONFORMANCE)]
     assert cli.main(args) == 0
-    assert capsys.readouterr().out.strip() == "ok: 12 terms in 2 definitions file(s); 5 operational file(s); 389 parity case(s)"
+    assert capsys.readouterr().out.strip() == "ok: 12 terms in 2 definitions file(s); 5 operational file(s); 583 parity case(s)"
 
 
 def test_cli_conformance_accepts_a_single_file(capsys):
     assert cli.main(["validate", "--definitions", str(DEFINITIONS), "--conformance", str(PARITY_FILE)]) == 0
-    assert "389 parity case(s)" in capsys.readouterr().out
+    assert "583 parity case(s)" in capsys.readouterr().out
 
 
 def test_duplicate_case_id_is_a_problem(tmp_path):
@@ -280,7 +335,7 @@ def test_duplicate_case_id_is_a_problem(tmp_path):
 def test_duplicate_case_id_across_files_is_a_problem(tmp_path):
     for name in ("a.yaml", "b.yaml"):
         (tmp_path / name).write_text(
-            yaml.safe_dump({"version": "0.3.0", "namespace": "ksre", "parity_cases": [copy.deepcopy(CASES[0])]}), encoding="utf-8"
+            yaml.safe_dump({"version": "0.4.0", "namespace": "ksre", "parity_cases": [copy.deepcopy(CASES[0])]}), encoding="utf-8"
         )
     problems = [str(p) for p in validate.run(DEFINITIONS, None, None, tmp_path).problems]
     assert any("duplicate parity case id" in p for p in problems)
@@ -415,7 +470,7 @@ def test_the_claim_cases_cover_the_three_claim_rules():
 
 def test_load_cases_refuses_a_duplicate_key(tmp_path):
     path = tmp_path / "parity.yaml"
-    path.write_text('version: "0.3.0"\nnamespace: ksre\nparity_cases: []\nparity_cases: []\n', encoding="utf-8")
+    path.write_text('version: "0.4.0"\nnamespace: ksre\nparity_cases: []\nparity_cases: []\n', encoding="utf-8")
     with pytest.raises(ValueError, match="duplicate key 'parity_cases'"):
         parity.load_cases(path)
 
@@ -469,7 +524,7 @@ def test_a_parity_file_written_for_the_changed_ruleset_validates_with_it(tmp_pat
         }
         for gate, verdict in (("tool-execution", "escalate"), ("proposal", "repair"))
     ]
-    (conformance / "parity.yaml").write_text(yaml.safe_dump({"version": "0.3.0", "namespace": "ksre", "parity_cases": cases}), encoding="utf-8")
+    (conformance / "parity.yaml").write_text(yaml.safe_dump({"version": "0.4.0", "namespace": "ksre", "parity_cases": cases}), encoding="utf-8")
     assert validate.run(DEFINITIONS, None, ops, conformance).problems == []
     shipped_rules = validate.run(DEFINITIONS, None, OPERATIONAL, conformance)
     assert any("expected 'repair', observed 'escalate'" in str(p) for p in shipped_rules.problems)

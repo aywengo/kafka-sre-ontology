@@ -32,6 +32,30 @@
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]*:ownership-invariant/R[0-9]+$"
     },
+    "target_binding": {
+      "type": "object",
+      "required": ["cluster_identity"],
+      "additionalProperties": false,
+      "properties": {
+        "cluster_identity": {
+          "type": "object",
+          "description": "Binds evidence to the Kafka cluster the target belongs to: the identity is read from the label, else from the owner chain, as observed by identity_collector, and only evidence of bound_collectors for that Kafka cluster binds.",
+          "required": ["label", "fallback", "identity_collector", "bound_collectors"],
+          "additionalProperties": false,
+          "properties": {
+            "label": { "const": "strimzi.io/cluster" },
+            "fallback": { "const": "owner-chain" },
+            "identity_collector": { "$ref": "#/$defs/collector_ref" },
+            "bound_collectors": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/collector_ref" }
+            }
+          }
+        }
+      }
+    },
     "action": {
       "type": "object",
       "required": [
@@ -73,7 +97,8 @@
         "related_ownership_invariants": {
           "type": "array",
           "items": { "$ref": "#/$defs/invariant_ref" }
-        }
+        },
+        "target_binding": { "$ref": "#/$defs/target_binding" }
       }
     }
   }

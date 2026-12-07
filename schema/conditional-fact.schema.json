@@ -26,7 +26,14 @@
         "namespace": { "$ref": "#/$defs/text" },
         "kind": { "$ref": "#/$defs/text" },
         "name": { "$ref": "#/$defs/text" },
-        "api_group": { "type": "string" }
+        "api_group": { "type": "string" },
+        "kafka_cluster": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253,
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+          "description": "The Kafka cluster the collector states the evidence is about: its own observation (the strimzi.io/cluster label of the object, or the Kafka cluster it queried), never a value taken from the request."
+        }
       }
     },
     "applies_when": {
@@ -78,6 +85,13 @@
         "reconciling_controller": { "type": "string" },
         "owned_live_resource": { "type": "string" },
         "parent_reference": { "$ref": "#/$defs/parent_reference" },
+        "kafka_cluster": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253,
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+          "description": "The value of the strimzi.io/cluster label of the observed object, as the collector observed it; omitted when the object does not carry the label. parent_reference is one link of the owner chain."
+        },
         "sync_state": { "type": "string", "enum": ["Synced", "OutOfSync", "Unknown"] }
       }
     },
@@ -105,6 +119,13 @@
         "max_age_seconds": { "type": "integer", "minimum": 1 },
         "evidence_ref": { "$ref": "#/$defs/evidence_ref" },
         "ownership_observation": { "$ref": "#/$defs/ownership_observation" },
+        "kafka_cluster": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253,
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+          "description": "The Kafka cluster the collector states the evidence is about: its own observation (the strimzi.io/cluster label of the object, or the Kafka cluster it queried), never a value taken from the request."
+        },
         "preconditions": {
           "type": "array",
           "items": { "$ref": "#/$defs/text" }

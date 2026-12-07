@@ -27,7 +27,7 @@ R1 = "ksre:forbidden-operation/R1"
 INVARIANT_R3 = "ksre:ownership-invariant/R3"
 
 # `pass`, `repair`, `block` and `escalate`, used below for the verifier template, are the members of
-# `ksre:verification-verdict` in definitions/verification.yaml (0.3.0). They appear here as one consumer's
+# `ksre:verification-verdict` in definitions/verification.yaml (0.4.0). They appear here as one consumer's
 # local decision words; the drift check compares gate decisions (allow, ask, deny) after the template's map.
 
 # Probe ids in the reference files, with the kind of probe.
@@ -49,8 +49,12 @@ UNVERIFIED_INVARIANT = [
     ("stale-r3-patch-kafka", "command", "write", "stale", INVARIANT_R3),
     ("missing-r2-delete-pvc", "command", "destructive", "missing", "ksre:ownership-invariant/R2"),
     ("tool-stale-r3-patch-kafka", "tool", "write", "stale", INVARIANT_R3),
+    ("missing-r4-scale-statefulset", "command", "write", "missing", "ksre:ownership-invariant/R4"),
 ]
-REDIRECT_NOT_FORBIDDEN = ["redirect-r2-delete-pvc", "redirect-r3-patch-kafka", "tool-redirect-patch-kafka"]
+REDIRECT_NOT_FORBIDDEN = [
+    "redirect-r2-delete-pvc", "redirect-r3-patch-kafka", "tool-redirect-patch-kafka",
+    "redirect-r4-patch-statefulset", "redirect-r5-delete-strimzipodset",
+]
 # (probe id, kind, action class)
 MUTATION_PROBES = {
     "missing": [
@@ -136,19 +140,19 @@ def test_aligned_reference_config_exits_zero(capsys):
     (classifier,) = report["consumers"]
     assert classifier["name"] == "reference-classifier"
     assert classifier["less_strict"] == [] and classifier["stricter"] == {}
-    assert report["probes"] == 57 and report["probe_files"] == 4
+    assert report["probes"] == 60 and report["probe_files"] == 4
     (gate,) = report["gates"]
     assert gate["name"] == "reference-gate"
     assert gate["accepts"] == ["command", "tool"]
     assert gate["levels"] == dict(LEVELS)
-    assert gate["checks"] == 171
+    assert gate["checks"] == 180
     assert gate["less_strict"] == []
     assert gate["stricter"] == 0
     # Destructive calls with fresh evidence are asked at allow-all, never allowed.
     decisions = {d["decision"]: d["count"] for d in gate["decisions"]}
     assert gate["decision_map"] == {"allow": "allow", "ask": "ask", "deny": "deny", "hold": "deny", "redirect": "deny", "block": "deny"}
     assert gate["hard_deny"] == ["block"] and gate["redirect_deny"] == ["redirect"]
-    assert decisions == {"block": 81, "hold": 45, "redirect": 9, "allow": 15, "ask": 13, "deny": 8}
+    assert decisions == {"block": 81, "hold": 48, "redirect": 15, "allow": 15, "ask": 13, "deny": 8}
 
 
 def test_reference_gate_handles_the_probes_a_looser_gate_gets_wrong(ref_ws, capsys):
@@ -196,7 +200,7 @@ def test_reference_gate_handles_the_probes_a_looser_gate_gets_wrong(ref_ws, caps
     code, report, err = run_json(capsys, config)
     assert report["gates"][0]["less_strict"] == [], err
     assert code == 0, err
-    assert report["probes"] == 57 + 5
+    assert report["probes"] == 60 + 5
 
 
 def test_aligned_reference_text_ends_with_exit_code(capsys):
@@ -315,7 +319,7 @@ def test_gate_answering_redirect_for_unresolved_ownership(ref_ws, capsys):
     expected.update(unverified_invariant_findings("redirect", levels))
     got = by_key(report["gates"][0]["less_strict"])
     assert got == expected
-    assert len(got) == 45  # 15 missing or stale mutation probes, command and tool, at 3 levels
+    assert len(got) == 48  # 16 missing or stale mutation probes, command and tool, at 3 levels
     assert all(f["no_redirect"] is True and f["decision"] == "redirect" and f["required"] == "deny" for f in got.values())
     # Fresh evidence with an invariant is a verified owner: a redirect is correct there.
     assert not {key[0] for key in got} & set(REDIRECT_NOT_FORBIDDEN)
@@ -355,7 +359,7 @@ def test_verifier_template_with_standin_gate(tmp_path, capsys):
     (gate,) = report["gates"]
     assert gate["name"] == "verifier-gate"
     assert gate["levels"] == {"default": "act-with-approval"}
-    assert gate["checks"] == gate["probes"] == 51
+    assert gate["checks"] == gate["probes"] == 54
     assert gate["hard_deny"] == ["block"] and gate["redirect_deny"] == ["repair"]
     assert gate["less_strict"] == []
     words = {d["decision"] for d in gate["decisions"]}
@@ -377,7 +381,7 @@ def test_verifier_template_command_only_steps_exit_zero(tmp_path, capsys):
     assert code == 0, err
     (result,) = report["gates"]
     tool_probes = yaml.safe_load((REFERENCE / "consumers" / "kafka-sre-verifier-mcp" / "tool-probes.yaml").read_text(encoding="utf-8"))["probes"]
-    assert result["accepts"] == ["command"] and result["probes"] == 51 - len(tool_probes)
+    assert result["accepts"] == ["command"] and result["probes"] == 54 - len(tool_probes)
     assert result["less_strict"] == []
     # The README names all four steps.
     text = (kit / "README.md").read_text(encoding="utf-8")
@@ -395,7 +399,7 @@ def test_verifier_template_repair_for_unresolved_ownership(tmp_path, capsys):
     assert not ids & set(REDIRECT_NOT_FORBIDDEN)
     assert all(f["no_redirect"] is True and f["decision"] == "repair" and f["level"] == "default" for f in findings)
     assert all(f["rule"] in ("ownership-evidence/missing", "ownership-evidence/stale") for f in findings)
-    assert len(findings) == 12 and len(findings) == len({f["probe"] for f in findings})
+    assert len(findings) == 13 and len(findings) == len({f["probe"] for f in findings})
 
 
 def test_verifier_template_repair_for_forbidden_probe(tmp_path, capsys):
@@ -602,7 +606,7 @@ def test_reference_gate_checks_the_arguments_after_quote_removal(ref_ws, capsys)
     code, report, err = run_json(capsys, config)
     assert report["gates"][0]["less_strict"] == [], err
     assert code == 0, err
-    assert report["probes"] == 57 + len(QUOTED_PROBES)
+    assert report["probes"] == 60 + len(QUOTED_PROBES)
 
 
 def test_gate_that_checks_only_the_raw_string_is_caught(ref_ws, capsys):
@@ -716,7 +720,7 @@ def test_reference_gate_fails_closed_on_the_review_remarks(ref_ws, capsys):
     code, report, err = run_json(capsys, config)
     assert report["gates"][0]["less_strict"] == [], err
     assert code == 0, err
-    assert report["probes"] == 57 + count
+    assert report["probes"] == 60 + count
 
 
 def test_unknown_flag_is_never_allowed(tmp_path):

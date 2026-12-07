@@ -40,7 +40,7 @@ def test_committed_manifest_is_fresh():
 def test_manifest_versions_agree():
     committed = json.loads(MANIFEST.read_text(encoding="utf-8"))
     verification = yaml.safe_load((ROOT / "definitions" / "verification.yaml").read_text(encoding="utf-8"))
-    assert committed["contract_version"] == ksre.__version__ == verification["version"] == "0.3.0"
+    assert committed["contract_version"] == ksre.__version__ == verification["version"] == "0.4.0"
     assert committed["algorithm"] == "sha256"
     assert list(committed) == ["contract_version", "algorithm", "digest", "files"]
 
@@ -129,10 +129,10 @@ def test_check_exits_2_on_a_version_mismatch(copy_of_bundle, monkeypatch, capsys
 def test_check_fails_when_the_manifest_and_definitions_versions_differ(copy_of_bundle):
     manifest = json.loads((copy_of_bundle / "contract-manifest.json").read_text(encoding="utf-8"))
     path = copy_of_bundle / "definitions" / "verification.yaml"
-    path.write_text(path.read_text(encoding="utf-8").replace('version: "0.3.0"', 'version: "0.3.1"', 1), encoding="utf-8")
+    path.write_text(path.read_text(encoding="utf-8").replace('version: "0.4.0"', 'version: "0.4.1"', 1), encoding="utf-8")
     problems = bundle.check(copy_of_bundle)
     assert any("verification.yaml" in p and "differs from the version" in p for p in problems)
-    assert manifest["contract_version"] == "0.3.0"
+    assert manifest["contract_version"] == "0.4.0"
 
 
 def test_check_fails_without_a_manifest(copy_of_bundle):
@@ -142,7 +142,7 @@ def test_check_fails_without_a_manifest(copy_of_bundle):
 
 def test_write_refuses_when_versions_differ(copy_of_bundle):
     with pytest.raises(ValueError):
-        bundle.write(copy_of_bundle, version="0.3.1")
+        bundle.write(copy_of_bundle, version="0.4.1")
 
 
 def test_write_regenerates_the_manifest(copy_of_bundle):

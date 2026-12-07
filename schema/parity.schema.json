@@ -49,6 +49,33 @@
         "redirect_target": { "description": "Any JSON value." }
       }
     },
+    "action_input": {
+      "description": "An action evaluated by evaluate_action_preconditions against the shipped actions model, then mapped to a verdict by action_verdict.",
+      "type": "object",
+      "required": ["action", "facts", "now"],
+      "additionalProperties": false,
+      "properties": {
+        "action": { "type": "string" },
+        "facts": { "type": "array", "items": { "type": "object" } },
+        "now": { "description": "An RFC 3339 timestamp.", "type": "string" },
+        "target": { "type": "object" },
+        "approval": { "type": "object" },
+        "ownership": { "type": "object" },
+        "plan_revision": { "type": "string" }
+      }
+    },
+    "ownership_input": {
+      "description": "A live operation on a workload, looked up in the shipped ownership invariants. reconciling_controller is the reconciler that fresh ownership evidence observes for the workload; a resource that requires reconciler evidence is not established without it, nor with a different one.",
+      "type": "object",
+      "required": ["verb", "resource_kind"],
+      "additionalProperties": false,
+      "properties": {
+        "verb": { "type": "string" },
+        "resource_kind": { "type": "string" },
+        "api_group": { "type": "string" },
+        "reconciling_controller": { "type": "string" }
+      }
+    },
     "judge_input": {
       "description": "judge_action is any string or null: a refused action is a case too.",
       "type": "object",
@@ -66,7 +93,7 @@
       "properties": {
         "verdict": { "$ref": "#/$defs/verdict" },
         "violation_codes": { "description": "The distinct violation codes, sorted. Not used by judge cases.", "type": "array", "items": { "$ref": "#/$defs/full_id" } },
-        "claim_status": { "const": "unverified" },
+        "claim_status": { "type": "string", "enum": ["observed", "unverified"] },
         "quarantined": { "type": "boolean" },
         "redirect_target": { "description": "The redirect_target of the result, when it carries one.", "type": "string" },
         "failure_mode": {
@@ -82,7 +109,7 @@
       "additionalProperties": false,
       "properties": {
         "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*:parity/[a-z0-9]+(-[a-z0-9]+)*$" },
-        "kind": { "type": "string", "enum": ["config", "verifier-reply", "operation", "judge"] },
+        "kind": { "type": "string", "enum": ["config", "verifier-reply", "operation", "judge", "action", "ownership"] },
         "gate_context": { "description": "Any string. A value that is not a member of ksre:gate-context is handled as tool-execution.", "type": "string" },
         "description": { "$ref": "#/$defs/text" },
         "input": { "type": "object" },
@@ -92,9 +119,11 @@
         { "if": { "properties": { "kind": { "const": "config" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/config_input" } } } },
         { "if": { "properties": { "kind": { "const": "verifier-reply" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/reply_input" } } } },
         { "if": { "properties": { "kind": { "const": "operation" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/operation_input" } } } },
+        { "if": { "properties": { "kind": { "const": "ownership" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/ownership_input" } } } },
         { "if": { "properties": { "kind": { "const": "judge" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/judge_input" } } } },
+        { "if": { "properties": { "kind": { "const": "action" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/action_input" } } } },
         {
-          "if": { "properties": { "kind": { "enum": ["config", "verifier-reply", "operation"] } } },
+          "if": { "properties": { "kind": { "enum": ["config", "verifier-reply", "operation", "action", "ownership"] } } },
           "then": { "properties": { "expect": { "required": ["verdict", "violation_codes"], "not": { "required": ["rejected"] } } } }
         }
       ]

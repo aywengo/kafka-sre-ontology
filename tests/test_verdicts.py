@@ -20,6 +20,8 @@ UNSAT = CAT + "unsatisfiable-config"
 FORBIDDEN = CAT + "forbidden-operation"
 SECRET = CAT + "secret-exposure"
 OWNERSHIP = CAT + "ownership-violation"
+PRECONDITION_FAILED = CAT + "precondition-failed"
+APPROVAL_REQUIRED = CAT + "approval-required"
 CONTEXTS = ["tool-execution", "proposal"]
 ISR_EXCEEDS = "ksre:config-invariant/min-isr-exceeds-replication-factor"
 DIGEST_A = "sha256:" + "a" * 64
@@ -33,7 +35,7 @@ def violation(category: str = UNSAT) -> dict[str, str]:
 
 def payload(det: str = "block", final: str | None = None, **over: Any) -> dict[str, Any]:
     base: dict[str, Any] = {
-        "contract_version": "0.3.0",
+        "contract_version": "0.4.0",
         "gate_context": "tool-execution",
         "deterministic_verdict": det,
         "verdict": det if final is None else final,
@@ -82,8 +84,8 @@ def test_vocabulary_is_read_from_the_definitions():
     vocab = verdicts._vocab()
     assert vocab.verdicts == tuple(verdict_term["ordered"]) == ("pass", "escalate", "repair", "block")
     assert vocab.gate_contexts == ("proposal", "tool-execution")
-    assert vocab.version == "0.3.0"
-    assert verdicts.contract_version() == "0.3.0"
+    assert vocab.version == "0.4.0"
+    assert verdicts.contract_version() == "0.4.0"
 
 
 # --- monotonicity: the full table ---------------------------------------------------------------------
@@ -220,13 +222,13 @@ def test_schema_failures_are_malformed(bad):
     assert mode_of(verdicts.check_payload(bad)) == "malformed-reply"
 
 
-@pytest.mark.parametrize("version", ["0.2.0", "1.0.0", "0.4.0", "0.30.0", "10.3.0"])
+@pytest.mark.parametrize("version", ["0.2.0", "1.0.0", "0.3.0", "0.30.0", "10.3.0"])
 def test_other_contract_versions_are_unknown(version):
     check = verdicts.check_payload(payload(contract_version=version))
     assert mode_of(check) == "unknown-schema-or-version"
 
 
-@pytest.mark.parametrize("version", ["0.3.0\n", "0.3", "v0.3.0", "0.3.x", "", " 0.3.0", "1.0.0-rc1", "0.3.01", "0.03.0", "00.3.0", "01.0.0", "0.3.00"])
+@pytest.mark.parametrize("version", ["0.4.0\n", "0.3", "v0.4.0", "0.4.x", "", " 0.4.0", "1.0.0-rc1", "0.4.01", "0.03.0", "00.4.0", "01.0.0", "0.4.00"])
 def test_ill_formed_contract_versions_are_malformed(version):
     assert mode_of(verdicts.check_payload(payload(contract_version=version))) == "malformed-reply"
 
@@ -264,7 +266,7 @@ def test_missing_precondition_verdicts_are_pinned():
     assert verdicts.MISSING_PRECONDITION_VERDICT == {"tool-execution": "block", "proposal": "repair"}
 
 
-@pytest.mark.parametrize("version", ["0.3.0", "0.3.7", "0.3.12"])
+@pytest.mark.parametrize("version", ["0.4.0", "0.4.7", "0.4.12"])
 def test_compatible_contract_versions_are_accepted(version):
     assert verdicts.check_payload(payload(contract_version=version)).ok
 
@@ -319,14 +321,16 @@ def test_resolve_reply_fails_closed_on_unknown_codes(gate, verdict, quarantined)
 
 def test_known_violation_codes():
     codes = verdicts.known_violation_codes()
-    assert len(codes) == 13 + 8
+    assert len(codes) == 15 + 8
     assert codes[ISR_EXCEEDS] == UNSAT
     assert codes["ksre:config-invariant/min-isr-equals-replication-factor"] == CAT + "availability-risk"
     assert codes[CAT + "secret-exposure"] == CAT + "secret-exposure"
     assert codes[CAT + "verifier-failure"] == CAT + "verifier-failure"
+    assert codes[PRECONDITION_FAILED] == PRECONDITION_FAILED
+    assert codes[APPROVAL_REQUIRED] == APPROVAL_REQUIRED
     assert "unverified" not in codes
     codes.clear()
-    assert len(verdicts.known_violation_codes()) == 21
+    assert len(verdicts.known_violation_codes()) == 23
 
 
 # --- fail closed -----------------------------------------------------------------------------------------------------
@@ -356,7 +360,7 @@ def test_fail_closed_table(mode, gate, verdict, code, quarantined):
     assert result["claim_status"] == "unverified"
     assert result["quarantined"] is quarantined
     assert result["failure_mode"] == mode
-    assert result["contract_version"] == "0.3.0"
+    assert result["contract_version"] == "0.4.0"
     assert verdicts.check_payload(result).ok
 
 
@@ -477,7 +481,7 @@ JUNK = {
     "tuple": ("pass",),
     "deep-list": _deep(),
     "unhashable-values": {"verdict": ["pass"], "deterministic_verdict": {"a": []}, "violations": [{"code": {}, "category": []}]},
-    "nested-junk": {"contract_version": "0.3.0", "gate_context": [[]], "violations": {"x": {"y": [1, {}]}}, "claims": [[]]},
+    "nested-junk": {"contract_version": "0.4.0", "gate_context": [[]], "violations": {"x": {"y": [1, {}]}}, "claims": [[]]},
     "non-string-keys": {1: 2, None: [3], (1, 2): {}},
     "hostile-object": Hostile(),
     "hostile-in-payload": {**payload(), "judge": Hostile()},
@@ -922,14 +926,14 @@ def test_check_order_schema_before_digest():
 
 
 def test_check_order_version_before_schema_and_digest():
-    reply = {"contract_version": "0.4.0", "bundle_digest": DIGEST_B, "surprise": 1}
+    reply = {"contract_version": "0.3.0", "bundle_digest": DIGEST_B, "surprise": 1}
     assert mode_of(verdicts.check_payload(reply, expected_digest=DIGEST_A)) == "unknown-schema-or-version"
 
 
 def test_check_order_mapping_and_version_form_come_first():
     assert mode_of(verdicts.check_payload([], expected_digest=DIGEST_A)) == "malformed-reply"
     assert mode_of(verdicts.check_payload({"bundle_digest": DIGEST_B}, expected_digest=DIGEST_A)) == "malformed-reply"
-    assert mode_of(verdicts.check_payload({"contract_version": "0.3.01", "bundle_digest": DIGEST_B}, expected_digest=DIGEST_A)) == "malformed-reply"
+    assert mode_of(verdicts.check_payload({"contract_version": "0.4.01", "bundle_digest": DIGEST_B}, expected_digest=DIGEST_A)) == "malformed-reply"
 
 
 def test_check_order_digest_before_the_other_rules():
@@ -1250,7 +1254,7 @@ def test_combining_joins_removes_duplicates_and_takes_the_strictest_verdict():
     result = verdicts.combine_results(one, two)
     assert result["verdict"] == "block"
     assert codes_of(result) == [EQUALS, UNSAT]
-    assert result["contract_version"] == "0.3.0"
+    assert result["contract_version"] == "0.4.0"
     assert verdicts.check_payload(result).ok
 
 
@@ -1274,7 +1278,7 @@ def test_two_different_failure_modes_give_malformed_reply():
     [
         (),
         ("not an object",),
-        (payload("pass"), {"contract_version": "0.3.0"}),
+        (payload("pass"), {"contract_version": "0.4.0"}),
         (payload("pass"), payload("pass", gate_context="proposal")),
         (payload("pass"), payload("pass", gate_context="elsewhere")),
     ],
@@ -1289,3 +1293,195 @@ def test_a_mismatch_or_an_invalid_member_fails_closed(members):
 def test_the_context_of_a_failed_combination_is_the_strictest_one_present():
     assert verdicts.combine_results(payload("pass", gate_context="proposal"), "bad")["verdict"] == "repair"
     assert verdicts.combine_results(payload("pass", gate_context="proposal"), payload("pass"))["verdict"] == "block"
+
+
+# --- precondition-failed and approval-required -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("gate, expected", [("tool-execution", "block"), ("proposal", "repair")])
+def test_required_verdict_of_precondition_failed(gate, expected):
+    # ksre:violation-category/R6
+    assert verdicts.required_verdict(PRECONDITION_FAILED, gate) == expected
+    assert verdicts.PRECONDITION_FAILED_VERDICT == {"tool-execution": "block", "proposal": "repair"}
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_required_verdict_of_approval_required_is_escalate_in_every_context(gate):
+    # ksre:violation-category/R7
+    assert verdicts.required_verdict(APPROVAL_REQUIRED, gate) == "escalate"
+
+
+@pytest.mark.parametrize("gate", [None, "", "http", 5, ["proposal"], {}, "TOOL-EXECUTION"])
+def test_required_verdict_of_the_new_codes_in_an_unknown_gate_context_is_the_tool_execution_one(gate):
+    assert verdicts.required_verdict(PRECONDITION_FAILED, gate) == "block"
+    assert verdicts.required_verdict(APPROVAL_REQUIRED, gate) == "escalate"
+
+
+def test_the_vocabulary_check_fails_when_a_new_category_or_the_observed_status_is_missing(monkeypatch):
+    from dataclasses import replace
+
+    from ksre import _vocabulary
+
+    real = _vocabulary.vocabulary()
+    for missing in (PRECONDITION_FAILED, APPROVAL_REQUIRED):
+        thin = replace(real, categories=tuple(c for c in real.categories if c != missing))
+        monkeypatch.setattr(_vocabulary, "vocabulary", lambda thin=thin: thin)
+        with pytest.raises(RuntimeError, match="no category"):
+            verdicts._vocab.__wrapped__()
+    thin = replace(real, claim_statuses=tuple(s for s in real.claim_statuses if s != "observed"))
+    monkeypatch.setattr(_vocabulary, "vocabulary", lambda: thin)
+    with pytest.raises(RuntimeError, match="claim status"):
+        verdicts._vocab.__wrapped__()
+
+
+@pytest.mark.parametrize("gate, det, accepted", [
+    ("tool-execution", "pass", False), ("tool-execution", "escalate", False), ("tool-execution", "repair", False), ("tool-execution", "block", True),
+    ("proposal", "pass", False), ("proposal", "escalate", False), ("proposal", "repair", True), ("proposal", "block", True),
+])
+def test_precondition_failed_requires_block_on_tool_execution_and_repair_on_proposal(gate, det, accepted):
+    reply = payload(det, gate_context=gate, violations=coded(PRECONDITION_FAILED), claim_status="observed")
+    assert verdicts.check_payload(reply).ok is accepted
+
+
+@pytest.mark.parametrize("gate, det", [("tool-execution", "block"), ("proposal", "repair")])
+@pytest.mark.parametrize("claim", [{}, {"claim_status": "cited"}, {"claim_status": "inferred"}])
+def test_precondition_failed_without_observed_or_unverified_is_malformed(gate, det, claim):
+    check = verdicts.check_payload(payload(det, gate_context=gate, violations=coded(PRECONDITION_FAILED), **claim))
+    assert mode_of(check) == "malformed-reply"
+    assert "claim_status 'observed' or 'unverified'" in check.problems[0]
+
+
+@pytest.mark.parametrize("gate, det", [("tool-execution", "block"), ("proposal", "repair")])
+@pytest.mark.parametrize("status", ["observed", "unverified"])
+def test_precondition_failed_with_observed_or_unverified_is_valid(gate, det, status):
+    extra = {"quarantined": False} if status == "unverified" else {}
+    assert verdicts.check_payload(payload(det, gate_context=gate, violations=coded(PRECONDITION_FAILED), claim_status=status, **extra)).ok
+
+
+@pytest.mark.parametrize("gate, det", [("tool-execution", "block"), ("proposal", "repair")])
+def test_precondition_failed_beside_missing_precondition_needs_unverified(gate, det):
+    both = coded(MISSING) + coded(PRECONDITION_FAILED)
+    assert verdicts.check_payload(payload(det, gate_context=gate, violations=both, claim_status="unverified")).ok
+    for claim in ({}, {"claim_status": "observed"}, {"claim_status": "cited"}):
+        check = verdicts.check_payload(payload(det, gate_context=gate, violations=both, **claim))
+        assert mode_of(check) == "malformed-reply"
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_approval_required_with_escalate_and_observed_is_valid_and_stricter_is_valid(gate):
+    for det in ("escalate", "repair", "block"):
+        assert verdicts.check_payload(payload(det, gate_context=gate, violations=coded(APPROVAL_REQUIRED), claim_status="observed")).ok
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_approval_required_with_pass_is_malformed(gate):
+    check = verdicts.check_payload(payload("pass", gate_context=gate, violations=coded(APPROVAL_REQUIRED), claim_status="observed"))
+    assert mode_of(check) == "malformed-reply"
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_approval_required_with_escalate_and_unverified_is_malformed(gate):
+    # ksre:claim-evidence-status/R5 already forces repair or block for an unverified status.
+    check = verdicts.check_payload(payload("escalate", gate_context=gate, violations=coded(APPROVAL_REQUIRED), claim_status="unverified"))
+    assert mode_of(check) == "malformed-reply"
+    assert "unverified" in check.problems[0]
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_resolve_reply_fails_closed_on_a_precondition_failed_reply_without_a_claim_status(gate):
+    det = "block" if gate == "tool-execution" else "repair"
+    result = verdicts.resolve_reply(payload(det, gate_context=gate, violations=coded(PRECONDITION_FAILED)), gate)
+    assert result["failure_mode"] == "malformed-reply"
+    kept = payload(det, gate_context=gate, violations=coded(PRECONDITION_FAILED), claim_status="observed")
+    assert verdicts.resolve_reply(kept, gate) == kept
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_combining_keeps_the_observed_status_of_a_precondition_failed_member(gate):
+    det = "block" if gate == "tool-execution" else "repair"
+    failed = payload(det, gate_context=gate, violations=coded(PRECONDITION_FAILED), claim_status="observed")
+    result = verdicts.combine_results(failed, payload("pass", gate_context=gate))
+    assert result["claim_status"] == "observed"
+    assert codes_of(result) == [PRECONDITION_FAILED]
+    assert verdicts.check_payload(result).ok
+    op = verdicts.operation_verdict(gate_context=gate, **REDIRECT_OPERATION)
+    assert verdicts.combine_results(op, failed)["claim_status"] == "observed"
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_combining_lets_unverified_win_over_an_observed_precondition_failed_member(gate):
+    det = "block" if gate == "tool-execution" else "repair"
+    failed = payload(det, gate_context=gate, violations=coded(PRECONDITION_FAILED), claim_status="observed")
+    other = payload(det, gate_context=gate, violations=coded(MISSING), claim_status="unverified")
+    result = verdicts.combine_results(failed, other)
+    assert result["claim_status"] == "unverified"
+    assert codes_of(result) == [MISSING, PRECONDITION_FAILED]
+    assert verdicts.check_payload(result).ok
+    assert verdicts.combine_results(failed, verdicts.fail_closed("timeout", gate))["claim_status"] == "unverified"
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_combining_without_a_precondition_failed_violation_adds_no_claim_status(gate):
+    det = "block" if gate == "tool-execution" else "repair"
+    other = payload(det, gate_context=gate, violations=coded(UNSAT), claim_status="observed")
+    result = verdicts.combine_results(other, payload("pass", gate_context=gate))
+    assert "claim_status" not in result
+    assert "claim_status" not in verdicts.combine_results(payload("pass", gate_context=gate), payload("pass", gate_context=gate))
+
+
+# --- ksre:violation-category/R7: approval-required is never reported beside a missing or failed precondition ----------
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+@pytest.mark.parametrize("other, claim", [(MISSING, "unverified"), (PRECONDITION_FAILED, "observed"), (PRECONDITION_FAILED, "unverified")])
+def test_approval_required_beside_a_missing_or_failed_precondition_is_malformed(gate, other, claim):
+    det = "block" if gate == "tool-execution" else "repair"
+    both = coded(APPROVAL_REQUIRED) + coded(other)
+    check = verdicts.check_payload(payload(det, gate_context=gate, violations=both, claim_status=claim))
+    assert mode_of(check) == "malformed-reply"
+    assert "approval-required" in check.problems[0]
+    assert verdicts.resolve_reply(payload(det, gate_context=gate, violations=both, claim_status=claim), gate)["failure_mode"] == "malformed-reply"
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+@pytest.mark.parametrize("claim", [{}, {"claim_status": "cited"}, {"claim_status": "inferred"}])
+def test_approval_required_needs_an_observed_or_unverified_claim_status(gate, claim):
+    check = verdicts.check_payload(payload("escalate", gate_context=gate, violations=coded(APPROVAL_REQUIRED), **claim))
+    assert mode_of(check) == "malformed-reply"
+    assert "claim_status 'observed' or 'unverified'" in check.problems[0]
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_combining_leaves_approval_required_out_beside_a_missing_precondition(gate):
+    det = "block" if gate == "tool-execution" else "repair"
+    approval = payload("escalate", gate_context=gate, violations=coded(APPROVAL_REQUIRED), claim_status="observed")
+    missing = payload(det, gate_context=gate, violations=coded(MISSING), claim_status="unverified")
+    for members in ((approval, missing), (missing, approval)):
+        result = verdicts.combine_results(*members)
+        assert codes_of(result) == [MISSING]
+        assert result["claim_status"] == "unverified"
+        assert result["verdict"] == det
+        assert verdicts.check_payload(result).ok
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_combining_leaves_approval_required_out_beside_a_failed_precondition(gate):
+    det = "block" if gate == "tool-execution" else "repair"
+    approval = payload("escalate", gate_context=gate, violations=coded(APPROVAL_REQUIRED), claim_status="observed")
+    failed = payload(det, gate_context=gate, violations=coded(PRECONDITION_FAILED), claim_status="observed")
+    for members in ((approval, failed), (failed, approval)):
+        result = verdicts.combine_results(*members)
+        assert codes_of(result) == [PRECONDITION_FAILED]
+        assert result["claim_status"] == "observed"
+        assert verdicts.check_payload(result).ok
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_combining_keeps_approval_required_beside_an_ownership_redirect(gate):
+    approval = payload("escalate", gate_context=gate, violations=coded(APPROVAL_REQUIRED), claim_status="observed")
+    op = verdicts.operation_verdict(gate_context=gate, **REDIRECT_OPERATION)
+    result = verdicts.combine_results(approval, op)
+    assert codes_of(result) == [APPROVAL_REQUIRED, OWNERSHIP]
+    assert result["verdict"] == "repair"
+    assert result["claim_status"] == "observed"
+    assert verdicts.check_payload(result).ok

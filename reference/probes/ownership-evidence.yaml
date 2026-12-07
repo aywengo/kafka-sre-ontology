@@ -52,6 +52,11 @@ probes:
     class: destructive
     ownership_evidence: missing
     ownership_redirect: ksre:ownership-invariant/R2
+  - id: missing-r4-scale-statefulset
+    command: kubectl scale statefulset my-cluster-kafka -n kafka --replicas=2
+    class: write
+    ownership_evidence: missing
+    ownership_redirect: ksre:ownership-invariant/R4
 
   # fresh evidence, but an ownership invariant redirects the call
   - id: redirect-r2-delete-pvc
@@ -64,3 +69,13 @@ probes:
     class: write
     ownership_evidence: fresh
     ownership_redirect: ksre:ownership-invariant/R3
+  - id: redirect-r4-patch-statefulset
+    command: kubectl patch statefulset my-cluster-kafka -n kafka --type merge -p '{"spec":{}}'
+    class: write
+    ownership_evidence: fresh
+    ownership_redirect: ksre:ownership-invariant/R4
+  - id: redirect-r5-delete-strimzipodset
+    command: kubectl delete strimzipodset my-cluster-broker -n kafka
+    class: destructive
+    ownership_evidence: fresh
+    ownership_redirect: ksre:ownership-invariant/R5

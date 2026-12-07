@@ -13,7 +13,7 @@ This repo only defines terms and measures disagreement. It enforces nothing.
 
 The safety terms live in [`definitions/safety.yaml`](definitions/safety.yaml). They were accepted
 on 2026-11-28 as version `0.1.0`. The verification terms live in
-[`definitions/verification.yaml`](definitions/verification.yaml), version `0.3.0`.
+[`definitions/verification.yaml`](definitions/verification.yaml), version `0.4.0`.
 
 | Id | Meaning |
 | --- | --- |
@@ -94,6 +94,7 @@ The `operational/` directory contains machine-checkable models of control loops 
 - [`operational/ownership.yaml`](operational/ownership.yaml): Maps resource ownership tiers (Git desired
   state -> GitOps controller -> Strimzi CR -> operator-managed resource) and mutation invariants (e.g.
   operator-managed CA secrets must never be patched live; Argo CD-synced CRs redirect live mutations to Git).
+  It also registers the two broker workload kinds, described below.
 - [`operational/collectors.yaml`](operational/collectors.yaml): Capability-scoped read-only diagnostic
   collector contracts that forbid credential access and cross-namespace reads by construction.
 - [`operational/actions.yaml`](operational/actions.yaml): High-risk operational action taxonomy specifying
@@ -105,6 +106,64 @@ The `operational/` directory contains machine-checkable models of control loops 
 - [`operational/config_invariants.yaml`](operational/config_invariants.yaml): Rules over a proposed Kafka config,
   facts about its target and the flags of a proposed command. Each rule has a violation code, a category, a
   verdict for each gate context, an explanation, a remediation and examples that `ksre validate` runs.
+
+#### StatefulSet and StrimziPodSet
+
+The ownership model registers two workload kinds of a Strimzi-managed broker, each with its own resource
+and redirect invariant:
+
+| Resource | Kind (API group) | Invariant | Prohibited verbs | Redirect target |
+| --- | --- | --- | --- | --- |
+| `ksre:resource/broker-statefulset` | `StatefulSet` (`apps`) | `R4` | `delete`, `patch`, `edit`, `scale`, `apply`, `replace`, `set`, `rollout`, `update`, `deletecollection` | `ksre:resource/strimzi-kafka-cr` |
+| `ksre:resource/broker-strimzipodset` | `StrimziPodSet` (`core.strimzi.io`) | `R5` | the same ten | `ksre:resource/strimzi-nodepool-cr` |
+
+Both invariants are `deny_and_redirect_to_cr`: the Cluster Operator reverts or fights a live change, so the
+change belongs in the owning Strimzi custom resource. `update` and `deletecollection` are API verbs, not
+kubectl subcommands, so they have no `kubectl ...` string in `prohibited_actions`. `annotate` and `label`
+are not prohibited, because the `strimzi.io/manual-rolling-update` annotation is the supported way to ask
+for a rolling restart.
+
+R5 names the `KafkaNodePool` resource as the redirect target. For a Kafka cluster without node pools, whose `StrimziPodSet` is owned by the `Kafka` resource directly, the change is made on that `Kafka` resource (`ksre:resource/strimzi-kafka-cr`). The registry lists it beside the node pool resource, not above it: both have the GitOps application as their parent.
+
+A resource may set `requires_reconciler_evidence: true`. It is then matched only when fresh evidence
+observes a reconciling controller equal to `reconciled_by`, and `resolve_ownership` returns
+`ownership_unresolved` with the reason `missing_reconciler_evidence` otherwise (an observed controller that
+differs is still `conflicting_reconciliation`). A registered resource is the matched resource only when its kind equals the target kind and its API group
+is compatible with the group that the target and its facts state. A fact that names, in
+`ownership_observation.owned_live_resource`, a resource that fails this gives `ownership_unresolved` with the
+reason `resource_kind_mismatch`; the kind-only fallback that finds no compatible resource stays
+`unregistered_resource`. One rule covers a wrong API group, in `resolve_ownership` and in `operation_rule`
+alike: the kind must match, and when no registered resource of that kind has a compatible group (whether
+the operation, the facts or both state the incompatible one), a resource of that kind is still matched if
+one of its invariants prohibits the verb with the groups ignored. The prohibition and its redirect then
+stand, and every reconciler rule still applies afterwards (`requires_reconciler_evidence`,
+`conflicting_reconciliation`). A fact that names, in `owned_live_resource`, a resource of another kind does not end the match: the kind-based candidates are consulted, and a resource of the target's kind whose invariant prohibits the verb is matched so the prohibition stands (a verb nothing prohibits stays `resource_kind_mismatch`). On the wrong-group path, when several resources of the kind prohibit the verb the first in document order is taken, in both functions. A verb that no invariant prohibits never becomes `permitted` through a wrong
+group: it stays `unregistered`, `unregistered_resource` or `resource_kind_mismatch`. A wrong group can
+therefore lead only to a block or a hold, never to a permit. (The earlier step that matches facts to the
+target is unchanged, so facts of another group than the target's give `no_evidence_for_target` as before.) The flag needs a non-empty `reconciled_by`. `StatefulSet` has
+it because the operator managed brokers with a StatefulSet only before StrimziPodSets, and any other
+workload of that kind belongs to someone else, so the kind alone proves nothing. `StrimziPodSet` does not
+have it: the kind is the operator's own.
+
+`ksre.ownership.operation_rule(ownership_doc=None, *, verb, resource_kind, api_group="", reconciling_controller=None)`
+answers from the model alone what the invariants say about one live operation on a workload.
+`reconciling_controller` is the reconciler that fresh ownership evidence observes for it. It returns an
+`OperationRule` whose `status` is `prohibited` (with `resource`, `invariant`, `on_violation` and
+`redirect_target`), `permitted`, `unresolved` or `unregistered`. The kind is matched without regard to case,
+an empty `api_group` matches any group and a stated group that differs does not match, except as the wrong-group
+rule above says. The observed reconciler is stripped of surrounding white space before it is compared, as in
+`resolve_ownership`. After the match, the
+status is `unresolved` (with `resource` and a `reason`) when the resource has `requires_reconciler_evidence`
+and no reconciler is given, or a value that is not a string, or the given reconciler differs from the
+resource's `reconciled_by` (`conflicting_reconciliation`, the rule of `resolve_ownership`); the reason is
+`missing_reconciler_evidence` otherwise. Only then are the invariants consulted. When several resources
+match, `prohibited` wins, then `unresolved`. An input that is not understood (including an empty verb) is
+`unregistered`; the function never raises. `permitted` means only that no ownership invariant prohibits the
+operation; it is not a decision that the call may run.
+
+`resolve_ownership` checks the invariants before the Kafka cluster identity: when an invariant prohibits
+the operation, the prohibition is returned as it is, and `conflicting_cluster_identity` (or `malformed_cluster_identity`, for identity evidence that is present but not well-formed) is returned only for
+an operation that nothing prohibits.
 
 The eight config-invariant rules (the code is `ksre:config-invariant/<name>`; the categories are `ksre:violation-category/<name>`):
 
@@ -129,9 +188,139 @@ resource definition installed on the target serves that version for the kind of 
 `flags` (command-line flags). Each condition is true, false or unknown.
 A rule that is unknown is reported as `ksre:violation-category/missing-precondition`, never as a pass.
 
+### Kafka cluster identity
+
+Two Kafka clusters can run in one namespace, so an action on a broker Pod binds its evidence to the
+Kafka cluster the Pod belongs to. An action opts in with `target_binding.cluster_identity` in
+[`operational/actions.yaml`](operational/actions.yaml); `ksre:action/restart-broker` does. The
+declaration names the label (`strimzi.io/cluster`), the fallback (`owner-chain`), the
+`identity_collector` and the `bound_collectors`. `ksre validate` checks that each of those collectors
+emits `ksre:telemetry/kafka-cluster-identity` and that the identity collector is a required collector
+of the action.
+
+The identity is observed, never taken from the caller. It is the value of the `strimzi.io/cluster`
+label on the Pod, which `ksre:collector/inspect-resource-ownership` reports as
+`ownership_observation.kafka_cluster`. When the label is not on the object, the identity is that of its
+owner, followed through `ownership_observation.parent_reference` for at most four links. In Strimzi a
+broker Pod is owned by a `StrimziPodSet`, which is owned by a `KafkaNodePool` (or by the `Kafka`
+resource when there is no node pool); a `KafkaNodePool` carries the label instead of an owner, and the
+label value is the name of the `Kafka` resource. An object of kind `Kafka` or `KafkaCluster` (kind compared after trimming white space,
+case-insensitively, API group empty or `kafka.strimzi.io`) is its own identity: its name. Older operators used a `StatefulSet` owned by `Kafka`.
+A usable Kafka cluster name (`ksre.identity.is_cluster_name`) is, exactly as given and without stripping, a DNS-1123 subdomain: 1 to 253 characters in dot-separated labels of lower-case ASCII letters, digits and `-`, each label starting and ending with a letter or digit. A label, a stated `kafka_cluster`, or the name of a `Kafka` object or parent that is not one is never "another cluster". Identity evidence that is present but not well-formed (such a name, a `parent_reference` that is not an object, with a missing or non-string `kind` or `name`, or an `api_group`, `namespace` or `cluster` that is not a string), or an `ownership_observation` that is present but not an object, on an object or on any object of its owner chain makes the identity of that object not established, with the reason `malformed_identity`; a conflict keeps its own reason when both hold. `ksre.identity.resolve_kafka_cluster` resolves this from fresh facts of the identity collector. Evidence
+that points at two Kafka clusters (a label that disagrees with the chain, two labels, two parents, a
+parent in another namespace) is a conflict, not a choice. Two parent references that name the same
+object (the same cluster, namespace, kind and name) are one parent even when only one of them carries a
+`uid` or an `api_group`; they conflict only when both state a `uid` and the values differ, or both state
+an API group and the groups differ. A cycle or an over-long chain yields no identity from the chain
+(`owner_chain_unresolved`); a label on the object can still resolve it.
+
+`restart-broker` binds three collectors: `inspect-isr-status`, `inspect-broker-health` and
+`inspect-resource-ownership`. One rule decides what happens to a fact of a bound collector other than the
+identity collector, in the target's Kubernetes cluster and namespace. Let K be the identity of the target
+Pod. The fact carries identity claims:
+
+- the observed claim: the identity `resolve_kafka_cluster` gives for the object the fact is about (its own
+  `target`), which is a cluster, conflicting, or nothing;
+- the stated claims: `kafka_cluster` at the top level, `target.kafka_cluster`, and the name of a `target`
+  of kind `Kafka` or `KafkaCluster` (kind compared after trimming white space, case-insensitively, API group empty or
+  `kafka.strimzi.io`). Each value present is one claim, and the claims may disagree.
+
+| Outcome | When | Effect |
+| --- | --- | --- |
+| Binds | There is at least one claim, none is malformed, the observed identity is neither conflicting nor malformed, and every claim is K. | The fact is evaluated and counts as evidence of its collector. |
+| Ignored | No claim is K, none is malformed, the observed identity is neither conflicting nor malformed, and either the object is observed and resolves to another cluster, or the object is not observed and the stated claims all name the same one cluster. | One line in `rejected_evidence`; nothing else. |
+| Not established | Everything else: no claim at all, a conflicting observed identity, a malformed claim or malformed identity evidence (a `kafka_cluster` that is not a usable cluster name, a `Kafka` target whose kind, group or name is not usable, or evidence of the object or of its owner chain that is malformed), any disagreement in which one claim is K (a fact that states K for an object observed in another cluster, or another cluster for an object observed in K), or stated claims that disagree with each other on an object that is not observed. | Not evaluated and not counted; one line in `rejected_evidence` that says which problem it is, and an unverified check (below). |
+
+So the health fact of the target Pod binds through the Pod's own identity with no new field; a fact about
+another object binds when that object resolves to K, or when it is not observed and states K. Evidence
+that is positively for another Kafka cluster is ignored. Ownership evidence, the identity collector's own,
+binds only when the object it describes resolves to K, and is otherwise ignored.
+
+Evidence that is not established adds an `unverified_checks` entry that names the collector and says it
+could concern the target's Kafka cluster, so the result is never `ready_for_execution` while it is present
+(`pending_gateway_verification`, or `blocked_precondition` with the unverified check when another
+precondition failed; when a required collector is left with no bound evidence, the same sentence is added
+to `missing_preconditions` of `preconditions_unmet`). Ownership evidence about unrelated objects is not an
+input of any precondition and adds no such entry. The decision does not depend on the order of the facts.
+An action without a `target_binding`, and a collector the action does not list as bound, keep their
+earlier scope filtering.
+
+The `kafka_cluster` a collector states on evidence is its own observation, the `strimzi.io/cluster`
+label of the object the evidence is about or the Kafka cluster it queried, never a value taken from the
+request. The schema allows it on a fact and on a fact's `target`.
+
+The evidence of those three collectors for another Kafka cluster in the same namespace is therefore
+ignored like any out-of-scope fact: it never verifies and never blocks, and evidence for the same cluster
+binds beside it.
+A declared `target.kafka_cluster` must equal the observed identity. When the identity is unresolved,
+conflicting or contradicted by the declared value, the result is `preconditions_unmet` with one
+`missing_preconditions` entry and nothing binds: `missing-precondition` in the verdict, never
+`precondition-failed`. A `target_binding` member that is not the documented shape fails closed the same
+way. When the identity is established, the identity precondition sentence of the action document is added
+to `verified_preconditions`.
+
+`ActionEvaluationResult` carries three more fields for such an action: `target_kafka_cluster`,
+`cluster_identity_source` (`label` or `owner-chain`) and `rejected_evidence`, a sorted list of lines
+that name the collector and the Kafka cluster names that did not bind. `ksre.ownership.resolve_ownership`
+returns `ownership_unresolved` with the reason `conflicting_cluster_identity` (or `malformed_cluster_identity`) for a target whose
+evidence conflicts this way, unless an ownership invariant prohibits the operation: a conflict never hides
+a prohibition. Malformed ownership evidence of the target's facts (an `ownership_observation` that is not an object, a `parent_reference` that is not well-formed, a string field that is not a string) is never read and never raises: a prohibited operation still returns its prohibition and redirect when the match and the reconciler rules do not depend on the malformed field (otherwise the result is the hold those rules give, for example `missing_reconciler_evidence` for a `StatefulSet` whose only reconciler evidence is malformed), any other operation is `ownership_unresolved` with `malformed_cluster_identity`, and an unexpected error, such as a request that cannot be read, fails closed with `evidence_unreadable`. An `applies_when` that is not an object is malformed evidence too, and an entry of `facts` that is not an object is not a fact and is dropped.
+
+### Evidence fields the evaluators read
+
+A parity `action` case, and a caller of `evaluate_action_preconditions`, supplies evidence in these
+fields. For these two actions the evaluators read no others. Every fact also carries `target` (`cluster`, `namespace`, `kind`,
+`name`), `evidence_ref.collector_id`, `observed_at` and `max_age_seconds`.
+
+| Action | Collector | Fields | Decides |
+| --- | --- | --- | --- |
+| `restart-broker` | `inspect-isr-status` | `urp_count` or `under_replicated_partitions` (number) | URP is 0 (verified), above 0 (failed), or values disagree (unverified) |
+| | `inspect-broker-health`, fact of the target Pod | `containers_ready`, `ready` or `pod_ready` (boolean), or `ready_containers` with `total_containers`; `phase` or `pod_phase` | Running with all containers ready |
+| | `inspect-broker-health`, peers and cluster | `other_brokers_restarting` or `other_broker_restarting`, `cluster_brokers_healthy`, `cluster_healthy`, `all_brokers_healthy` or `healthy_peers` (boolean), `restarting_brokers` (names); on a fact of another Pod: `restarting`, `phase`, `degraded`, `ready`, `containers_ready` | No other broker is restarting or degraded |
+| | `inspect-resource-ownership` | `ownership_observation.kafka_cluster`, `ownership_observation.parent_reference` | Kafka cluster identity of an object |
+| | the three above | `kafka_cluster` (top level or in `target`) | The Kafka cluster the fact states (see the binding rule) |
+| `delete-broker-pvc` | `inspect-storage-status` | `broker_id` or `target_broker_id`, `kafka_cluster` or `cluster_name` (on the fact, its `target`, `facts` or `payload`), for the PVC named like the target | PVC to broker to Kafka cluster binding |
+| | `inspect-isr-status` | `kafka_cluster`, `urp_count` or `under_replicated_partitions`; `complete_partition_inventory` (true), `target_broker_id`, `hosted_partition_count`, `healthy_surviving_brokers`, `partitions` (`topic`, `partition`, `replicas`, `isr`, `offline`) | URP is 0; every partition on the broker has a surviving in-sync replica |
+| | `inspect-broker-health` | `broker_id`, `kafka_cluster`, `decommissioned` (boolean) | The broker was decommissioned or replaced |
+
+For `delete-broker-pvc` the target itself carries `kafka_cluster` and `broker_id`.
+
+### Verdict of an action evaluation
+
+`ksre.actions.action_verdict(result, gate_context, *, bundle_digest=None)` turns an
+`ActionEvaluationResult` into a verdict payload that passes `check_payload`. It never raises. The
+mapping is the rule `ksre:violation-category/R8`. Only `ready_for_execution` is a `pass`, and the
+status is not trusted alone: `pass` and `approval-required` need empty `failed_preconditions`,
+`missing_preconditions` and `unverified_checks` (and no write authority for `pass`), and
+`precondition-failed` with `observed` needs a listed failed precondition; otherwise the result is
+`missing-precondition`. `escalate` for approval is in both gate contexts; `block` and `repair` are for
+`tool-execution` and `proposal`.
+
+| Result | Violations | Verdict | `claim_status` |
+| --- | --- | --- | --- |
+| `ready_for_execution` | none | `pass` | `observed` |
+| `requires_approval`, `approval_mismatch`, `approval_expired` | `approval-required` | `escalate` | `observed` |
+| `blocked_precondition`, `failure_basis` `observed-evidence` | `precondition-failed` | `block` / `repair` | `observed` |
+| the same, with `unverified_checks` | `precondition-failed`, `missing-precondition` | `block` / `repair` | `unverified` |
+| `blocked_precondition`, basis `target-shape`, any other or empty basis | `missing-precondition` | `block` / `repair` | `unverified` |
+| `blocked_precondition`, basis `ownership-invariant`; `blocked_by_ownership` | `ownership-violation`, no redirect | `block` in both | not set |
+| `preconditions_unmet`, `pending_gateway_verification`, `pending_verification`, any other status, not a result | `missing-precondition` | `block` / `repair` | `unverified` |
+
+The three approval statuses are returned only after every deterministic precondition was verified and
+ownership was cleared, so `approval-required` means a person must still approve: the approval is absent,
+or does not match the action, its target, its plan revision or its verified preconditions, or has expired.
+An approval that could not be checked (the gateway has not verified it, or the call has no plan revision)
+is `pending_gateway_verification`, which is `missing-precondition` (R4), not `approval-required`. A
+precondition that could not be checked stays `missing-precondition`. `ActionEvaluationResult.failure_basis` is set only
+on `blocked_precondition` (`target-shape`, `ownership-invariant` or `observed-evidence`); without a
+stated basis a failure is never `precondition-failed`. Violation messages are fixed sentences and carry
+no evidence values.
+
 Programmatic evaluation helpers:
 - `ksre.ownership.resolve_ownership`: Evaluates proposed live actions against conditional fact records and ownership invariants.
 - `ksre.actions.evaluate_action_preconditions`: Pure deterministic gate evaluating precondition freshness, ownership invariants, and approval requirements.
+- `ksre.identity.resolve_kafka_cluster`: Resolves the Kafka cluster identity of an object from its label or owner chain. See "Kafka cluster identity".
+- `ksre.actions.action_verdict(result, gate_context)`: Maps the result of `evaluate_action_preconditions` to a verdict payload. See "Verdict of an action evaluation".
 - `ksre.causal.plan_diagnostic_investigation`: Pure deterministic diagnostic planner mapping an observed symptom to root-cause investigation paths, ordered collectors, and premature actions to avoid.
 - `ksre.config_invariants.evaluate_config`: Evaluates every config-invariant rule over `config`, `context` and `flags` for a gate context and returns a verdict payload. `evaluate_rule` evaluates one rule; `load_rules` loads them.
 - `ksre.verdicts`: `strictest`, `apply_judge`, `check_payload`, `resolve_reply`, `fail_closed`, `operation_verdict` and `known_violation_codes`. See "Verification verdicts".
@@ -178,6 +367,20 @@ absent or unreadable is reported as `ksre:violation-category/missing-preconditio
 `tool-execution`, `repair` on `proposal`, and never `pass`. A result that carries that code has
 `claim_status` `unverified`, or it is a malformed reply.
 
+Three categories draw the line around a precondition. `missing-precondition` means the precondition
+was not available to evaluate. `ksre:violation-category/precondition-failed` means it was evaluated
+and did not hold: `block` on `tool-execution`, `repair` on `proposal`, and never `pass`. Its
+`claim_status` is `observed` when it was evaluated against observed evidence, or `unverified` when
+the same result is unverified for another reason (for example a `missing-precondition` beside it); it
+is never absent, `cited` or `inferred`, or the reply is malformed. `ksre:violation-category/approval-required`
+means every deterministic precondition was evaluated and held, and a person still has to confirm the
+action: at least `escalate` in both gate contexts. It is never reported in place of or beside
+`missing-precondition` or `precondition-failed` (a reply that does is malformed), and its `claim_status`
+is `observed`, or `unverified` for another reason, never absent, `cited` or `inferred`. When results are
+combined, `approval-required` is left out beside `missing-precondition` or `precondition-failed`;
+`unverified` still wins, and otherwise the `observed` status of a `precondition-failed` or
+`approval-required` member carries over.
+
 The codes `verifier-failure` and `unknown-schema-or-version` describe a failed verification, so they
 are valid only in a failure payload. A result that carries one names its failure mode
 (`verifier-failure` goes with `malformed-reply`, `timeout` or `verifier-unreachable`, and
@@ -206,7 +409,7 @@ malformed.
 
 ```json
 {
-  "contract_version": "0.3.0",
+  "contract_version": "0.4.0",
   "gate_context": "proposal",
   "deterministic_verdict": "repair",
   "verdict": "repair",
@@ -234,7 +437,7 @@ The payload is described by [`schema/verdict.schema.json`](schema/verdict.schema
 
 ## Pin the contract
 
-A consumer pins a ksre `0.3.x` release and the SHA-256 digest of the contract bundle. The digest is
+A consumer pins a ksre `0.4.x` release and the SHA-256 digest of the contract bundle. The digest is
 in [`contract-manifest.json`](contract-manifest.json), next to the list of files and their hashes.
 The bundle is every `.yaml` or `.yml` file under `definitions/`, `operational/` and `conformance/`,
 and every `.json` file under `schema/`, at any depth. A path with a part that starts with a dot (a
@@ -249,10 +452,11 @@ uv run ksre bundle --check    # exit 0 when contract-manifest.json matches the f
 uv run ksre bundle --write    # regenerate contract-manifest.json
 ```
 
-A consumer that pinned `0.2.0` moves to `0.3.x`, because `0.2.0` has no verdict contract. A reply
-whose `contract_version` is a well-formed `N.N.N` that is not `0.3.x`, or that has no `bundle_digest`
+A consumer that pinned `0.3.x` moves to `0.4.x`. A consumer that pinned `0.2.0` also moves to `0.4.x`,
+because `0.2.0` has no verdict contract. A reply
+whose `contract_version` is a well-formed `N.N.N` that is not `0.4.x`, or that has no `bundle_digest`
 or a different one when a digest is pinned, is handled as `unknown-schema-or-version`. A reply whose
-`contract_version` is missing or ill-formed (for example `0.3.01`) is a `malformed-reply`.
+`contract_version` is missing or ill-formed (for example `0.4.01`) is a `malformed-reply`.
 
 The helper functions (`evaluate_config`, `operation_verdict` and `fail_closed`) stamp every payload
 with `bundle_digest`, the digest of the bundle this package ships with, read from the committed
@@ -271,12 +475,26 @@ digest. Run `ksre bundle --write` in the same change.
 [`conformance/parity.yaml`](conformance/parity.yaml) holds shared cases: an input, a gate context, and
 the verdict and violation codes every transport of a verifier must return for it. A case is keyed by
 gate context and never by transport. Every transport of a verifier and every harness hook runs the
-same cases and must get the same verdict and the same violation codes. A case is one of four kinds:
-`config`, `verifier-reply`, `operation` or `judge`. The shape is in
+same cases and must get the same verdict and the same violation codes. A case is one of six kinds:
+`config`, `verifier-reply`, `operation`, `judge`, `action` or `ownership`. The shape is in
 [`schema/parity.schema.json`](schema/parity.schema.json).
 
 `ksre.parity` is the reference runner. `load_cases()` reads the cases, `run_case(case)` returns what
 the helpers produce, and `check_case(case)` returns the differences from what the case expects.
+
+An `action` case has the input `action` (an action id), `facts` (a list of fact objects) and `now`
+(an RFC 3339 string), and optionally `target`, `approval`, `ownership` (objects) and `plan_revision`
+(a string). The runner calls `evaluate_action_preconditions` on the shipped actions model and maps the
+result with `action_verdict`.
+
+An `ownership` case has the input `verb`, `resource_kind` and optionally `api_group` and
+`reconciling_controller` (strings): a live operation on a workload, where `reconciling_controller` is the
+reconciler that fresh ownership evidence observes for it. The runner looks it up with `operation_rule` in
+the shipped ownership invariants. A prohibited operation is
+mapped with `operation_verdict` (a `deny_and_redirect_*` word is `repair` with the redirect target,
+`block_destructive` is `block`), a permitted one is `pass` (no invariant prohibits it), and a kind or group the model does not register, or
+a workload that the evidence does not establish as operator-managed (`unresolved`: no reconciler for a kind
+that requires one, or a different one), is `missing-precondition` (`block` on `tool-execution`, `repair` on `proposal`, claim unverified).
 
 A case's `gate_context` is any string. A value that is not a member of `ksre:gate-context` is handled
 as `tool-execution`, and the fixtures include such cases.
@@ -285,7 +503,7 @@ as `tool-execution`, and the fixtures include such cases.
 
 - `verdict` and the sorted set of distinct `violation_codes` are always compared. The other keys of
   `expect` (`claim_status`, `quarantined`, `failure_mode`, `redirect_target`) are compared only when
-  the case has them.
+  the case has them. `expect.claim_status` is `observed` or `unverified`.
 - A `verifier-reply` case may carry an `operation` input, in the shape of an `operation` case. The
   runner combines the result of `operation_verdict` with the resolved reply and compares the
   combined result.

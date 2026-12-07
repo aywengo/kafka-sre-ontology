@@ -1,6 +1,6 @@
 # Kafka SRE operational model: action risk, precondition, and reversibility taxonomy.
-# Version 0.2.0.
-version: 0.2.0
+# Version 0.4.0.
+version: 0.4.0
 namespace: ksre
 
 actions:
@@ -94,9 +94,20 @@ actions:
       - UnderReplicatedPartitions (URP) metric is 0 across the entire cluster.
       - No other broker in the cluster is restarting or in a degraded state.
       - Broker pod is in Running phase with all containers ready.
+      - The Kafka cluster identity of the target Pod is established from its strimzi.io/cluster label or its owner chain, and the ISR and broker-health evidence is for that Kafka cluster.
     required_collectors:
       - ksre:collector/inspect-broker-health
       - ksre:collector/inspect-isr-status
+      - ksre:collector/inspect-resource-ownership
+    target_binding:
+      cluster_identity:
+        label: strimzi.io/cluster
+        fallback: owner-chain
+        identity_collector: ksre:collector/inspect-resource-ownership
+        bound_collectors:
+          - ksre:collector/inspect-isr-status
+          - ksre:collector/inspect-broker-health
+          - ksre:collector/inspect-resource-ownership
 
   - id: ksre:action/alter-topic-retention-down
     label: Reduce Topic Retention Time or Size

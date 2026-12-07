@@ -567,7 +567,7 @@ def test_validate_reports_a_wrong_expect(tmp_path):
     bad = rule(ISR_EXCEEDS)
     bad["examples"][0]["expect"] = "no-violation"  # 3 above 2 does fire
     (tmp_path / "config_invariants.yaml").write_text(
-        yaml.safe_dump({"version": "0.3.0", "namespace": "ksre", "config_invariants": [bad]}, sort_keys=False), encoding="utf-8"
+        yaml.safe_dump({"version": "0.4.0", "namespace": "ksre", "config_invariants": [bad]}, sort_keys=False), encoding="utf-8"
     )
     problems = [str(p) for p in validate.run(DEFINITIONS, None, tmp_path).problems]
     assert len(problems) == 1
@@ -581,7 +581,7 @@ def test_validate_reports_an_example_whose_result_changes_with_the_rule(tmp_path
     bad["examples"][0]["given"]["flags"] = []
     bad["when"]["all"][0]["op"] = "gt"
     (tmp_path / "config_invariants.yaml").write_text(
-        yaml.safe_dump({"version": "0.3.0", "namespace": "ksre", "config_invariants": [bad]}, sort_keys=False), encoding="utf-8"
+        yaml.safe_dump({"version": "0.4.0", "namespace": "ksre", "config_invariants": [bad]}, sort_keys=False), encoding="utf-8"
     )
     problems = [str(p) for p in validate.run(DEFINITIONS, None, tmp_path).problems]
     assert any("examples[0].expect" in p and "indeterminate" in p for p in problems)
@@ -670,7 +670,7 @@ def test_domain_is_only_allowed_on_comparisons(op, bad_extra):
     condition = {"source": "config", "key": "k", "op": op, **bad_extra}
     if op == "in":
         condition.update(type="string", values=["x"])
-    doc = {"version": "0.3.0", "namespace": "ksre", "config_invariants": [{**rule(ISR_EXCEEDS), "when": {"all": [condition]}}]}
+    doc = {"version": "0.4.0", "namespace": "ksre", "config_invariants": [{**rule(ISR_EXCEEDS), "when": {"all": [condition]}}]}
     assert list(schemas.validator(schemas.CONFIG_INVARIANTS).iter_errors(doc))
 
 
@@ -678,7 +678,7 @@ def test_an_empty_domain_is_rejected_by_the_schema():
     from ksre import schemas
 
     condition = {"source": "context", "key": "k", "op": "eq", "type": "string", "value": "x", "domain": []}
-    doc = {"version": "0.3.0", "namespace": "ksre", "config_invariants": [{**rule(ISR_EXCEEDS), "when": {"all": [condition]}}]}
+    doc = {"version": "0.4.0", "namespace": "ksre", "config_invariants": [{**rule(ISR_EXCEEDS), "when": {"all": [condition]}}]}
     assert list(schemas.validator(schemas.CONFIG_INVARIANTS).iter_errors(doc))
 
 
@@ -800,7 +800,7 @@ def test_domain_is_ignored_by_the_evaluator_for_op_in():
 def test_domain_entries_must_have_the_declared_type(condition):
     from ksre import schemas
 
-    doc = {"version": "0.3.0", "namespace": "ksre", "config_invariants": [{**rule(ISR_EXCEEDS), "when": {"all": [condition]}}]}
+    doc = {"version": "0.4.0", "namespace": "ksre", "config_invariants": [{**rule(ISR_EXCEEDS), "when": {"all": [condition]}}]}
     assert list(schemas.validator(schemas.CONFIG_INVARIANTS).iter_errors(doc))
 
 
@@ -816,7 +816,7 @@ def test_domain_entries_must_have_the_declared_type(condition):
 def test_domain_entries_of_the_declared_type_are_accepted(condition):
     from ksre import schemas
 
-    doc = {"version": "0.3.0", "namespace": "ksre", "config_invariants": [{**rule(ISR_EXCEEDS), "when": {"all": [condition]}}]}
+    doc = {"version": "0.4.0", "namespace": "ksre", "config_invariants": [{**rule(ISR_EXCEEDS), "when": {"all": [condition]}}]}
     assert list(schemas.validator(schemas.CONFIG_INVARIANTS).iter_errors(doc)) == []
 
 

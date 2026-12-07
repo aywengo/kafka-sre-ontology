@@ -1,11 +1,11 @@
 {
-  "contract_version": "0.3.0",
+  "contract_version": "0.4.0",
   "algorithm": "sha256",
-  "digest": "sha256:5fb38c3104aa19e13382ae2af10bc25f3cc06dfbc8562e3ac277d0a18829242a",
+  "digest": "sha256:dea28e0088f51e1ef2e1bc728664252341431bdf6985ee8331e7f18a90058c54",
   "files": [
     {
       "path": "conformance/parity.yaml",
-      "sha256": "b649ee062394eb564d6482e1002d9050b1072fd121ec0204edf9eafd0c953f5c"
+      "sha256": "db10e1eb57a807e3a2c57ec99624f41bd178e75ad675211ab79189d05fd8000d"
     },
     {
       "path": "definitions/safety.yaml",
@@ -13,11 +13,11 @@
     },
     {
       "path": "definitions/verification.yaml",
-      "sha256": "7357b6b9fdbd22919a872e1469b9f1c72d431d94473f5532d1d0d2701feff695"
+      "sha256": "187bcd274ba2d2825628e9dc9f68ecd5a114f8cc632ad9e9be398aea87b3e0df"
     },
     {
       "path": "operational/actions.yaml",
-      "sha256": "655d974b0cd8a49c3d222ecc4b257bedc35683415d6989d46f330eae68489660"
+      "sha256": "b0c5c72e18ef0d9272465301d8389b7b2cfc0d74f8997645a40de01f61af046b"
     },
     {
       "path": "operational/causal.yaml",
@@ -25,19 +25,19 @@
     },
     {
       "path": "operational/collectors.yaml",
-      "sha256": "122b73217093aabffd101ea38803f79cc44b325f3bfd7b198fba32987f12fa64"
+      "sha256": "0f102d0d14f30b285d28e8a5debfc64a8782798ce882d79b75786020fe9518cc"
     },
     {
       "path": "operational/config_invariants.yaml",
-      "sha256": "55cfdf41aa24b3c24f55ee466a25a5b82b270c68491a7c1535da1c9f0e19f414"
+      "sha256": "da4f509e35f122dac5e5942d7558d30ed57c71a17d0ead9acf3b4e24419b2f18"
     },
     {
       "path": "operational/ownership.yaml",
-      "sha256": "e52319ffd2d641ae4bd20db65ca03777df5fbcf4991ccd5cd1edf71732cf9e10"
+      "sha256": "1335b5afcc7c15db0999597027bec18e4766d3590ed783822d0f06dd5f1a3351"
     },
     {
       "path": "schema/actions.schema.json",
-      "sha256": "d1ec1fd7b30b66a3ef806d6e633ed96aea862fa55b3f09234756c2e3080b6bdc"
+      "sha256": "6b7bcc858293320685207070a9552d76c3e84c23ca9c85b63a0285979c1eb330"
     },
     {
       "path": "schema/causal.schema.json",
@@ -49,7 +49,7 @@
     },
     {
       "path": "schema/conditional-fact.schema.json",
-      "sha256": "168443aa40d06c3cb589e92b60660dcbc312f8d3843fc78d30003ef6e3c55179"
+      "sha256": "9fc7a5f86d91f1c2ed14386df25f4a2f61135ac998bf413033a38c462d18e220"
     },
     {
       "path": "schema/config-invariants.schema.json",
@@ -65,11 +65,11 @@
     },
     {
       "path": "schema/ownership.schema.json",
-      "sha256": "e47752ed8f86659b8fef31457504c911f2c49f5787ecaa70b76606de24b8390d"
+      "sha256": "1027681c26726fe4798c109bd7e9061cd54bed477f00d8298500031add39dca9"
     },
     {
       "path": "schema/parity.schema.json",
-      "sha256": "d087b1322c7b009820c1e05d4a8f5b44a06c11441ba25d60617a8675c72425a8"
+      "sha256": "441f0f567eff984bdfcf8309f4b46d348619ad945deb7868c0020cb0c5de7aec"
     },
     {
       "path": "schema/verdict.schema.json",

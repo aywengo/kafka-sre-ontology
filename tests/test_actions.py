@@ -24,6 +24,18 @@ def actions_doc() -> dict:
         return yaml.safe_load(f)
 
 
+def _pod_identity_fact(pod="broker-0", kafka_cluster="kafka-cluster", cluster="prod", namespace="kafka"):
+    """A fresh ownership observation of the target Pod that states its Kafka cluster (its strimzi.io/cluster label)."""
+    return {
+        "id": "ksre:fact/pod-identity",
+        "target": {"cluster": cluster, "namespace": namespace, "kind": "Pod", "name": pod},
+        "evidence_ref": {"collector_id": "ksre:collector/inspect-resource-ownership"},
+        "observed_at": "2026-11-29T22:25:00Z",
+        "max_age_seconds": 600,
+        "ownership_observation": {"kafka_cluster": kafka_cluster},
+    }
+
+
 def test_action_preconditions_unmet_when_facts_missing(actions_doc):
     result = evaluate_action_preconditions(
         actions_doc=actions_doc,
@@ -106,6 +118,8 @@ def test_cross_cluster_evidence_ignored(actions_doc):
             "max_age_seconds": 600,
             "urp_count": 0,
         },
+        # The target's Kafka cluster identity observed in cluster-b is cross-cluster evidence too and is ignored.
+        _pod_identity_fact(cluster="cluster-b"),
     ]
     result = evaluate_action_preconditions(
         actions_doc=actions_doc,
@@ -118,6 +132,8 @@ def test_cross_cluster_evidence_ignored(actions_doc):
     assert result.status == "preconditions_unmet"
     assert result.verified_preconditions == []
     assert len(result.evidence_present) == 0
+    assert result.rejected_evidence == []
+    assert "not established" in result.missing_preconditions[0]
 
 
 def test_pod_not_ready_must_not_mark_ready(actions_doc):
@@ -151,7 +167,7 @@ def test_pod_not_ready_must_not_mark_ready(actions_doc):
     result = evaluate_action_preconditions(
         actions_doc=actions_doc,
         action_id="ksre:action/restart-broker",
-        observed_facts=facts,
+        observed_facts=facts + [_pod_identity_fact()],
         now="2026-11-29T22:30:00Z",
         target=target,
     )
@@ -198,14 +214,14 @@ def test_order_independent_contradictory_urp(actions_doc):
     res_ab = evaluate_action_preconditions(
         actions_doc=actions_doc,
         action_id="ksre:action/restart-broker",
-        observed_facts=[health_fact, urp_0, urp_3],
+        observed_facts=[health_fact, urp_0, urp_3, _pod_identity_fact()],
         now="2026-11-29T22:30:00Z",
         target=target,
     )
     res_ba = evaluate_action_preconditions(
         actions_doc=actions_doc,
         action_id="ksre:action/restart-broker",
-        observed_facts=[health_fact, urp_3, urp_0],
+        observed_facts=[health_fact, urp_3, urp_0, _pod_identity_fact()],
         now="2026-11-29T22:30:00Z",
         target=target,
     )
@@ -247,7 +263,7 @@ def test_restart_broker_architect_repro_blocked(actions_doc):
     result = evaluate_action_preconditions(
         actions_doc=actions_doc,
         action_id="ksre:action/restart-broker",
-        observed_facts=facts,
+        observed_facts=facts + [_pod_identity_fact()],
         now="2026-11-29T22:30:00Z",
         target=target,
     )
@@ -501,7 +517,7 @@ def test_omitted_ownership_verdict_does_not_default_to_unblocked(actions_doc):
     result = evaluate_action_preconditions(
         actions_doc=actions_doc,
         action_id="ksre:action/restart-broker",
-        observed_facts=facts,
+        observed_facts=facts + [_pod_identity_fact()],
         now="2026-11-29T22:30:00Z",
         target=target,
         plan_revision="rev-1",
@@ -538,7 +554,7 @@ def test_bare_boolean_ownership_clearance_rejected(actions_doc):
     result = evaluate_action_preconditions(
         actions_doc=actions_doc,
         action_id="ksre:action/restart-broker",
-        observed_facts=facts,
+        observed_facts=facts + [_pod_identity_fact()],
         now="2026-11-29T22:30:00Z",
         target=target,
         ownership_cleared=True,  # Bare boolean!
@@ -582,7 +598,7 @@ def test_unattested_ownership_clearance_rejected(actions_doc):
     result = evaluate_action_preconditions(
         actions_doc=actions_doc,
         action_id="ksre:action/restart-broker",
-        observed_facts=facts,
+        observed_facts=facts + [_pod_identity_fact()],
         now="2026-11-29T22:30:00Z",
         target=target,
         ownership=unattested_clearance,
@@ -943,7 +959,7 @@ def test_positive_path_lossless_action_ready_without_approval(actions_doc):
     result = evaluate_action_preconditions(
         actions_doc=actions_doc,
         action_id="ksre:action/restart-broker",
-        observed_facts=facts,
+        observed_facts=facts + [_pod_identity_fact()],
         now="2026-11-29T22:30:00Z",
         target=target,
         ownership=ownership_cleared,
@@ -951,7 +967,9 @@ def test_positive_path_lossless_action_ready_without_approval(actions_doc):
     )
     assert result.status == "ready_for_execution"
     assert result.grants_write_authority is False
-    assert len(result.verified_preconditions) == 3
+    # the three precondition checks and the Kafka cluster identity precondition the model states
+    assert len(result.verified_preconditions) == 4
+    assert any("Kafka cluster identity of the target Pod is established" in p for p in result.verified_preconditions)
 
 
 def test_duplicate_action_id_raises_value_error():
@@ -1267,6 +1285,7 @@ def test_order_independent_conflicting_peer_health_for_broker_restart(actions_do
         "max_age_seconds": 600,
         "cluster_brokers_healthy": True,
         "other_brokers_restarting": False,
+        "kafka_cluster": "kafka-cluster",
     }
     obs_unhealthy = {
         "id": "ksre:fact/health-bad",
@@ -1275,13 +1294,14 @@ def test_order_independent_conflicting_peer_health_for_broker_restart(actions_do
         "observed_at": "2026-11-29T22:27:00Z",
         "max_age_seconds": 600,
         "cluster_brokers_healthy": False,
+        "kafka_cluster": "kafka-cluster",
     }
 
     # Order 1: [obs_healthy, obs_unhealthy]
     res1 = evaluate_action_preconditions(
         actions_doc=actions_doc,
         action_id="ksre:action/restart-broker",
-        observed_facts=base_facts + [obs_healthy, obs_unhealthy],
+        observed_facts=base_facts + [_pod_identity_fact(), obs_healthy, obs_unhealthy],
         now="2026-11-29T22:30:00Z",
         target=target,
     )
@@ -1289,7 +1309,7 @@ def test_order_independent_conflicting_peer_health_for_broker_restart(actions_do
     res2 = evaluate_action_preconditions(
         actions_doc=actions_doc,
         action_id="ksre:action/restart-broker",
-        observed_facts=base_facts + [obs_unhealthy, obs_healthy],
+        observed_facts=base_facts + [_pod_identity_fact(), obs_unhealthy, obs_healthy],
         now="2026-11-29T22:30:00Z",
         target=target,
     )
