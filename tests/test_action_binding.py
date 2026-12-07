@@ -867,3 +867,55 @@ def test_a_malformed_label_on_a_peer_does_not_make_the_peers_evidence_bind(doc, 
     peer = peer_health("example-a-broker-1", degraded=True)
     r = run(doc, own_ready(bad, peer))
     assert_unverified(r, HEALTH)
+
+
+# --- malformed identity evidence of the identity collector (one principle) --------------------------------------
+
+MALFORMED_OBS = f"{HEALTH}: evidence for an object whose Kafka cluster identity evidence is malformed"
+BAD_NAMES = ["example-a​", "﻿example-a", "ехample-a", "ｅｘａｍｐｌｅ-a", "example-a.", "example_a", "EXAMPLE-A", " example-a ", "example-a\n"]
+
+
+@pytest.mark.parametrize("bad", [5, True, ["x"], {"n": 1}])
+def test_a_peer_with_a_non_string_parent_group_is_unverified_not_another_cluster(doc, bad):
+    owner = own("Pod", "example-a-broker-1", parent={"kind": "Kafka", "name": "example-b", "api_group": bad})
+    r = run(doc, own_ready(owner, base(ISR, "Pod", "example-a-broker-1", urp_count=4)))
+    assert_unverified(r, ISR)
+    assert f"{ISR}: evidence for an object whose Kafka cluster identity evidence is malformed" in r.rejected_evidence
+
+
+@pytest.mark.parametrize("bad", [5, True, ["x"]])
+def test_a_target_whose_only_identity_is_a_malformed_parent_is_not_established(doc, bad):
+    owner = own("Pod", POD, parent={"kind": "Kafka", "name": "example-a", "api_group": bad})
+    r = run(doc, [health(), owner, isr("example-a")])
+    assert r.status == "preconditions_unmet" and r.target_kafka_cluster is None
+    assert "malformed" in r.missing_preconditions[0]
+    assert actions.action_verdict(r, "tool-execution")["verdict"] == "block"
+
+
+@pytest.mark.parametrize("bad", [{"kind": "Kafka", "name": 5}, {"kind": None, "name": "example-a"}, ["Kafka", "example-a"]])
+def test_a_usable_parent_beside_an_unusable_one_does_not_resolve_the_target(doc, bad):
+    good = own("Pod", POD, parent={"kind": "Kafka", "name": "example-a", "api_group": "kafka.strimzi.io"})
+    r = run(doc, [health(), good, own("Pod", POD, parent=bad), isr("example-a")])
+    assert r.status == "preconditions_unmet"
+
+
+@pytest.mark.parametrize("name", BAD_NAMES)
+def test_a_name_that_cannot_be_a_cluster_name_never_makes_blocking_evidence_ignorable(doc, name):
+    # as a stated claim
+    stated = base(ISR, "Pod", "example-a-broker-1", kafka_cluster=name, urp_count=4)
+    assert_unverified(run(doc, own_ready(stated)), ISR)
+    # as a peer's label
+    peer = [own("Pod", "example-a-broker-1", label=name), base(ISR, "Pod", "example-a-broker-1", urp_count=4)]
+    assert_unverified(run(doc, own_ready(*peer)), ISR)
+    # as the name of a parent
+    chain = [own("Pod", "example-a-broker-1", parent={"kind": "Kafka", "name": name, "api_group": "kafka.strimzi.io"}),
+             base(ISR, "Pod", "example-a-broker-1", urp_count=4)]
+    assert_unverified(run(doc, own_ready(*chain)), ISR)
+
+
+@pytest.mark.parametrize("kind", [True, 5, ["Kafka"], " Kafka", "kafka ", "\tKAFKA"])
+def test_the_kind_of_a_bound_facts_target_is_normalized_or_malformed(doc, kind):
+    f = base(ISR, "Pod", "example-b", kafka_cluster="example-a", urp_count=4)
+    f["target"]["kind"] = kind
+    r = run(doc, own_ready(f))
+    assert r.status == "pending_gateway_verification" and r.unverified_checks == [unidentified_check(ISR)]

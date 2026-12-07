@@ -162,7 +162,7 @@ match, `prohibited` wins, then `unresolved`. An input that is not understood (in
 operation; it is not a decision that the call may run.
 
 `resolve_ownership` checks the invariants before the Kafka cluster identity: when an invariant prohibits
-the operation, the prohibition is returned as it is, and `conflicting_cluster_identity` is returned only for
+the operation, the prohibition is returned as it is, and `conflicting_cluster_identity` (or `malformed_cluster_identity`, for identity evidence that is present but not well-formed) is returned only for
 an operation that nothing prohibits.
 
 The eight config-invariant rules (the code is `ksre:config-invariant/<name>`; the categories are `ksre:violation-category/<name>`):
@@ -206,7 +206,7 @@ broker Pod is owned by a `StrimziPodSet`, which is owned by a `KafkaNodePool` (o
 resource when there is no node pool); a `KafkaNodePool` carries the label instead of an owner, and the
 label value is the name of the `Kafka` resource. An object of kind `Kafka` or `KafkaCluster` (kind compared
 case-insensitively, API group empty or `kafka.strimzi.io`) is its own identity: its name. Older operators used a `StatefulSet` owned by `Kafka`.
-`ksre.identity.resolve_kafka_cluster` resolves this from fresh facts of the identity collector. Evidence
+A usable Kafka cluster name (`ksre.identity.is_cluster_name`) is, exactly as given and without stripping, a DNS-1123 subdomain: 1 to 253 characters of lower-case ASCII letters, digits, `-` and `.`, starting and ending with a letter or digit. A label, a stated `kafka_cluster`, or the name of a `Kafka` object or parent that is not one is never "another cluster". Identity evidence that is present but not well-formed (such a name, a `parent_reference` that is not an object, with a missing or non-string `kind` or `name`, or a `api_group`, `namespace` or `cluster` that is not a string) on an object or on any object of its owner chain makes the identity of that object not established, with the reason `malformed_identity`; a conflict keeps its own reason when both hold. `ksre.identity.resolve_kafka_cluster` resolves this from fresh facts of the identity collector. Evidence
 that points at two Kafka clusters (a label that disagrees with the chain, two labels, two parents, a
 parent in another namespace) is a conflict, not a choice. Two parent references that name the same
 object (the same cluster, namespace, kind and name) are one parent even when only one of them carries a
@@ -223,13 +223,13 @@ Pod. The fact carries identity claims:
   `target`), which is a cluster, conflicting, or nothing;
 - the stated claims: `kafka_cluster` at the top level, `target.kafka_cluster`, and the name of a `target`
   of kind `Kafka` or `KafkaCluster` (kind compared case-insensitively, API group empty or
-  `kafka.strimzi.io`). Each non-empty value is one claim, and the claims may disagree.
+  `kafka.strimzi.io`). Each value present is one claim, and the claims may disagree.
 
 | Outcome | When | Effect |
 | --- | --- | --- |
-| Binds | There is at least one claim, the observed identity is not conflicting, and every claim is K. | The fact is evaluated and counts as evidence of its collector. |
-| Ignored | No claim is K, the observed identity is not conflicting, and either the object is observed and resolves to another cluster, or the object is not observed and the stated claims all name the same one cluster. | One line in `rejected_evidence`; nothing else. |
-| Not established | Everything else: no claim at all, a conflicting observed identity, a malformed claim (a `kafka_cluster` that is not a non-empty string, a `Kafka` target whose group or name is not usable, or a name that differs from K only by letter case), any disagreement in which one claim is K (a fact that states K for an object observed in another cluster, or another cluster for an object observed in K), or stated claims that disagree with each other on an object that is not observed. | Not evaluated and not counted; one line in `rejected_evidence` that says which problem it is, and an unverified check (below). |
+| Binds | There is at least one claim, none is malformed, the observed identity is neither conflicting nor malformed, and every claim is K. | The fact is evaluated and counts as evidence of its collector. |
+| Ignored | No claim is K, none is malformed, the observed identity is neither conflicting nor malformed, and either the object is observed and resolves to another cluster, or the object is not observed and the stated claims all name the same one cluster. | One line in `rejected_evidence`; nothing else. |
+| Not established | Everything else: no claim at all, a conflicting observed identity, a malformed claim or malformed identity evidence (a `kafka_cluster` that is not a usable cluster name, a `Kafka` target whose kind, group or name is not usable, or evidence of the object or of its owner chain that is malformed), any disagreement in which one claim is K (a fact that states K for an object observed in another cluster, or another cluster for an object observed in K), or stated claims that disagree with each other on an object that is not observed. | Not evaluated and not counted; one line in `rejected_evidence` that says which problem it is, and an unverified check (below). |
 
 So the health fact of the target Pod binds through the Pod's own identity with no new field; a fact about
 another object binds when that object resolves to K, or when it is not observed and states K. Evidence
@@ -262,7 +262,7 @@ to `verified_preconditions`.
 `ActionEvaluationResult` carries three more fields for such an action: `target_kafka_cluster`,
 `cluster_identity_source` (`label` or `owner-chain`) and `rejected_evidence`, a sorted list of lines
 that name the collector and the Kafka cluster names that did not bind. `ksre.ownership.resolve_ownership`
-returns `ownership_unresolved` with the reason `conflicting_cluster_identity` for a target whose
+returns `ownership_unresolved` with the reason `conflicting_cluster_identity` (or `malformed_cluster_identity`) for a target whose
 evidence conflicts this way, unless an ownership invariant prohibits the operation: a conflict never hides
 a prohibition.
 

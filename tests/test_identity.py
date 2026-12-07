@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from ksre.identity import ClusterIdentity, resolve_kafka_cluster
+import pytest
+
+from ksre.identity import ClusterIdentity, is_cluster_name, resolve_kafka_cluster
 
 NOW = "2026-11-29T22:30:00Z"
 OWN = "ksre:collector/inspect-resource-ownership"
@@ -45,15 +47,16 @@ def test_label_resolves():
     assert got == ClusterIdentity(status="resolved", kafka_cluster="example-a", source="label")
 
 
-def test_label_is_stripped_and_blank_ignored():
-    assert resolve([fact("Pod", POD["name"], label="  example-a ")]).kafka_cluster == "example-a"
-    got = resolve([fact("Pod", POD["name"], label="   ")])
-    assert got.status == "unresolved" and got.reason == "no_identity_evidence"
+def test_label_is_compared_exactly_and_a_padded_or_blank_label_is_malformed():
+    assert resolve([fact("Pod", POD["name"], label="example-a")]).kafka_cluster == "example-a"
+    for label in ("  example-a ", "   ", ""):
+        got = resolve([fact("Pod", POD["name"], label=label)])
+        assert got.status == "unresolved" and got.reason == "malformed_identity", label
 
 
-def test_non_string_label_is_ignored():
+def test_non_string_label_is_malformed():
     got = resolve([fact("Pod", POD["name"], label=7)])
-    assert got.status == "unresolved" and got.reason == "no_identity_evidence"
+    assert got.status == "unresolved" and got.reason == "malformed_identity"
 
 
 def test_same_label_in_two_facts_is_one_candidate():
@@ -260,12 +263,14 @@ def test_malformed_facts_never_raise():
         {"target": POD, "evidence_ref": {"collector_id": OWN}, "observed_at": 5, "max_age_seconds": "x"},
         {"target": {**POD, "kind": 3}, "evidence_ref": {"collector_id": OWN}, "observed_at": "2026-11-29T22:29:00Z"},
         fact("Pod", POD["name"], raw_obs="not a dict"),
-        fact("Pod", POD["name"], raw_obs={"parent_reference": "x", "kafka_cluster": ["a"]}),
-        fact("Pod", POD["name"], raw_obs={"parent_reference": {"kind": 1, "name": None}}),
         fact("Pod", POD["name"], max_age="soon"),
     ]
     assert resolve(junk).status == "unresolved"
     assert resolve(junk + [good]).kafka_cluster == "example-a"
+    # Identity statements that are present but not well-formed make the identity malformed, never an error.
+    for raw in ({"parent_reference": "x", "kafka_cluster": ["a"]}, {"parent_reference": {"kind": 1, "name": None}}):
+        got = resolve([*junk, good, fact("Pod", POD["name"], raw_obs=raw)])
+        assert got == ClusterIdentity(status="unresolved", reason="malformed_identity")
     assert resolve(None).status == "unresolved"
     assert resolve("junk").status == "unresolved"
     assert resolve([good], now="garbage").status == "unresolved"
@@ -318,12 +323,77 @@ def test_parent_references_of_different_objects_still_conflict():
     assert resolve(facts).reason == "conflicting_identity"
 
 
-def test_a_malformed_label_alone_gives_no_identity_and_is_never_read_as_a_name():
+def test_a_malformed_label_gives_malformed_identity_and_is_never_read_as_a_name():
     for value in (True, 7, ["example-a"], {"n": "example-a"}):
         got = resolve([fact("Pod", POD["name"], label=value)])
-        assert got == ClusterIdentity(status="unresolved", reason="no_identity_evidence"), value
+        assert got == ClusterIdentity(status="unresolved", reason="malformed_identity"), value
 
 
-def test_a_malformed_label_beside_a_usable_owner_chain_resolves_through_the_chain_only():
+def test_a_malformed_label_beside_a_usable_owner_chain_is_still_malformed():
     got = resolve([fact("Pod", POD["name"], label=True, parent=ref("Kafka", "example-a", "kafka.strimzi.io"))])
-    assert got.status == "resolved" and got.kafka_cluster == "example-a" and got.source == "owner-chain"
+    assert got == ClusterIdentity(status="unresolved", reason="malformed_identity")
+
+
+@pytest.mark.parametrize("value", ["example-a\u200b", "\ufeffexample-a", "ехample-a", "ｅｘａｍｐｌｅ-a", "example-a.", "example_a", "EXAMPLE-A", "-a", "a" * 254, " example-a", "example-a\n"])
+def test_names_that_cannot_be_a_cluster_name_are_malformed(value):
+    assert not is_cluster_name(value)
+    assert resolve([fact("Pod", POD["name"], label=value)]).reason == "malformed_identity"
+    parent = resolve([fact("Pod", POD["name"], parent=ref("Kafka", value, "kafka.strimzi.io"))])
+    assert parent.reason == "malformed_identity"
+    assert resolve([], kind="Kafka", name=value).reason == "malformed_identity"
+
+
+def test_is_cluster_name_table():
+    for ok in ("a", "example-a", "a.b-c", "0", "a" * 253, "a1"):
+        assert is_cluster_name(ok), ok
+    for bad in ("", "-", "a-", "-a", ".a", "a.", "A", "a b", "a/b", None, 5, True, ["a"], b"a", "a" * 254):
+        assert not is_cluster_name(bad), bad
+
+
+@pytest.mark.parametrize("bad_ref", [
+    {"kind": "Kafka", "name": "example-b", "api_group": 5},
+    {"kind": "Kafka", "name": "example-b", "api_group": True},
+    {"kind": "Kafka", "name": "example-b", "api_group": ["x"]},
+    {"kind": "Kafka", "name": "example-b", "namespace": 5},
+    {"kind": "Kafka", "name": "example-b", "cluster": ["x"]},
+    {"kind": "Kafka", "name": 5},
+    {"kind": None, "name": "example-b"},
+    {"kind": " ", "name": "example-b"},
+    ["Kafka", "example-b"],
+    "Kafka/example-b",
+])
+def test_a_malformed_parent_reference_is_not_resolved_alone_or_beside_a_usable_one(bad_ref):
+    assert resolve([fact("Pod", POD["name"], parent=bad_ref)]).reason == "malformed_identity"
+    usable = fact("Pod", POD["name"], parent=ref("Kafka", "example-a", "kafka.strimzi.io"))
+    got = resolve([usable, fact("Pod", POD["name"], parent=bad_ref)])
+    assert got == ClusterIdentity(status="unresolved", reason="malformed_identity")
+
+
+def test_malformed_evidence_on_the_owner_chain_makes_the_identity_malformed():
+    facts = [
+        fact("Pod", POD["name"], parent=ref("StrimziPodSet", "ps", "core.strimzi.io")),
+        fact("StrimziPodSet", "ps", api_group="core.strimzi.io", parent={"kind": "Kafka", "name": "example-a", "api_group": 5}),
+    ]
+    assert resolve(facts).reason == "malformed_identity"
+
+
+def test_conflicting_keeps_its_reason_when_malformed_evidence_is_also_present():
+    facts = [fact("Pod", POD["name"], label="example-a"), fact("Pod", POD["name"], label="example-b"), fact("Pod", POD["name"], label=True)]
+    assert resolve(facts).reason == "conflicting_identity"
+
+
+def test_an_exception_while_resolving_is_malformed_identity_not_no_identity(monkeypatch):
+    from ksre import identity
+
+    def boom(*a, **k):
+        raise RuntimeError("forced")
+
+    monkeypatch.setattr(identity, "_walk", boom)
+    got = resolve([fact("Pod", POD["name"], label="example-a")])
+    assert got == ClusterIdentity(status="unresolved", reason="malformed_identity")
+
+
+def test_input_that_cannot_be_resolved_is_malformed_identity_without_monkeypatching():
+    good = fact("Pod", POD["name"], label="example-a")
+    for over in ({"now": "garbage"}, {"now": None}):
+        assert resolve([good], **over).reason == "malformed_identity", over

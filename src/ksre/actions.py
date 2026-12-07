@@ -216,37 +216,40 @@ def _identity_precondition(action: dict[str, Any], label: str) -> str | None:
 
 
 def _kafka_name_claim(fact_t: dict[str, Any]) -> tuple[str, bool]:
-    """The name of a target of kind Kafka or KafkaCluster (kind compared case-insensitively) in the group ""
+    """The name of a target of kind Kafka or KafkaCluster (kind compared after strip and casefold) in the group ""
     or kafka.strimzi.io: such an object names its own Kafka cluster. Returns (name, malformed): the name is empty
-    for any other target, and the claim is malformed when the group is present but not a string or the name is not
-    a non-empty string."""
+    for any other target, and the claim is malformed when the kind or the group is present but not a string, or the
+    name is not a usable cluster name (identity.is_cluster_name)."""
     kind = fact_t.get("kind")
-    if not (isinstance(kind, str) and kind.casefold() in identity.KAFKA_KINDS):
+    if kind is not None and not isinstance(kind, str):
+        return "", True
+    if not identity._is_kafka_kind(kind):
         return "", False
     raw_group = fact_t.get("api_group")
     if raw_group is not None and not isinstance(raw_group, str):
         return "", True
-    if (raw_group or "").strip().lower() not in identity.KAFKA_API_GROUPS:
+    if not identity._is_kafka_group(raw_group):
         return "", False
     name = fact_t.get("name")
-    if not isinstance(name, str) or not name.strip():
+    if not identity.is_cluster_name(name):
         return "", True
-    return name.strip(), False
+    return name, False
 
 
 def _stated_kafka_claims(fact: dict[str, Any], fact_t: dict[str, Any]) -> tuple[set[str], bool]:
     """Every Kafka cluster a fact states: top-level kafka_cluster, target.kafka_cluster and the name of a Kafka
-    or KafkaCluster target. Each non-empty value is one claim; the claims may disagree. The second value says
-    that a claim is malformed: a kafka_cluster that is present (not None) but is not a non-empty string, or a
-    Kafka target whose group or name is not usable. A malformed value is never turned into a name."""
+    or KafkaCluster target. Each value is one claim; the claims may disagree. The second value says that a claim
+    is malformed: a kafka_cluster that is present (not None) but is not a usable cluster name (identity.is_cluster_name,
+    exactly as given), or a Kafka target whose kind, group or name is not usable. A malformed value is never
+    turned into a name."""
     claims: set[str] = set()
     malformed = False
     for container in (fact, fact_t):
         value = container.get("kafka_cluster")
         if value is None:
             continue
-        if isinstance(value, str) and value.strip():
-            claims.add(value.strip())
+        if identity.is_cluster_name(value):
+            claims.add(value)
         else:
             malformed = True
     name, bad_name = _kafka_name_claim(fact_t)
@@ -269,12 +272,12 @@ def _bind_bound_evidence(
     resolved = observed.status == identity.RESOLVED
     if not resolved and observed.reason == identity.CONFLICTING_IDENTITY:
         return "unestablished", "evidence for an object whose Kafka cluster identity is conflicting"
+    if not resolved and observed.reason == identity.MALFORMED_IDENTITY:
+        return "unestablished", "evidence for an object whose Kafka cluster identity evidence is malformed"
     all_claims = set(claims)
     if resolved:
         all_claims.add(observed.kafka_cluster or "")
-    # A claim that differs from the target's cluster only by letter case names no possible second cluster, so it is
-    # as unusable as a value that is not a name: the fact is neither bound nor ignored.
-    if malformed or any(c != bound_kc and c.casefold() == bound_kc.casefold() for c in all_claims):
+    if malformed:
         return "unestablished", "evidence states a Kafka cluster identity that is not a usable name"
     if not all_claims:
         return "unestablished", "evidence states no Kafka cluster identity"
@@ -607,7 +610,7 @@ def evaluate_action_preconditions(
         if resolved_id.status != identity.RESOLVED:
             binding_failure = (
                 "Kafka cluster identity of the target is not established "
-                f"(reason: {resolved_id.reason}); it comes from the {binding['label']} label or the owner chain "
+                f"(reason: {resolved_id.reason}{'; the identity evidence is malformed' if resolved_id.reason == identity.MALFORMED_IDENTITY else ''}); it comes from the {binding['label']} label or the owner chain "
                 f"observed by {binding['identity_collector']}"
             )
         elif norm_target.kafka_cluster and norm_target.kafka_cluster != resolved_id.kafka_cluster:
@@ -734,7 +737,13 @@ def evaluate_action_preconditions(
                 if observed.status != identity.RESOLVED:
                     rejected.add(
                         f"{col_id}: evidence for an object whose Kafka cluster identity is "
-                        + ("conflicting" if observed.reason == identity.CONFLICTING_IDENTITY else "not established")
+                        + (
+                            "conflicting"
+                            if observed.reason == identity.CONFLICTING_IDENTITY
+                            else "malformed"
+                            if observed.reason == identity.MALFORMED_IDENTITY
+                            else "not established"
+                        )
                     )
                     continue
                 if observed.kafka_cluster != bound_kc:

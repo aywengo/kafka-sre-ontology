@@ -456,7 +456,11 @@ def resolve_ownership(
             candidates = [r for r in candidates if prohibits(r, target)]
         if len(candidates) == 1:
             matched_resource = candidates[0]
-        elif not candidates:
+        elif candidates:
+            # Several resources of the kind fit: the first in document order that prohibits the verb, as
+            # operation_rule does. When none prohibits, nothing is matched.
+            matched_resource = next((r for r in candidates if prohibits(r, target)), None)
+        else:
             # The wrong-group path. When several resources of the kind prohibit the verb the first in document
             # order is taken, as operation_rule does: the choice is deterministic and the same in both functions.
             wrong_group = [r for r in resources if prohibited_without_group(r)]
@@ -805,15 +809,23 @@ def resolve_ownership(
         api_group=target.api_group,
         now=eval_time,
     )
-    if not blocked and kafka_identity.status == identity.UNRESOLVED and kafka_identity.reason == identity.CONFLICTING_IDENTITY:
+    if not blocked and kafka_identity.status == identity.UNRESOLVED and kafka_identity.reason in (
+        identity.CONFLICTING_IDENTITY,
+        identity.MALFORMED_IDENTITY,
+    ):
+        conflicting = kafka_identity.reason == identity.CONFLICTING_IDENTITY
         return ResolutionResult(
             status="ownership_unresolved",
             ownership_status="ownership_unresolved",
             action_verdict="unassessed",
             grants_write_authority=False,
-            reason="conflicting_cluster_identity",
+            reason="conflicting_cluster_identity" if conflicting else "malformed_cluster_identity",
             missing_evidence=["ksre:collector/inspect-resource-ownership"],
-            explanation=f"Conflicting Kafka cluster identity observed for {target.kind}/{target.name}.",
+            explanation=(
+                f"Conflicting Kafka cluster identity observed for {target.kind}/{target.name}."
+                if conflicting
+                else f"Malformed Kafka cluster identity evidence observed for {target.kind}/{target.name}."
+            ),
         )
 
     action_verdict = "prohibited" if blocked else "unassessed"

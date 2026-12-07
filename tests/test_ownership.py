@@ -1427,3 +1427,54 @@ def test_two_resources_of_one_kind_in_a_wrong_group_resolve_to_the_first_in_both
     assert rule.status == "prohibited" and rule.resource == first["id"]
     assert res.status == "resolved" and res.blocked is True
     assert res.invariants_violated == [rule.invariant] and res.immediate_redirect == rule.redirect_target
+
+
+@pytest.mark.parametrize("verb", ["delete", "get"])
+def test_several_resources_of_the_kind_that_all_fit_resolve_to_the_first_prohibiting_in_both_functions(ownership_doc, verb):
+    doc, first, second = _two_statefulset_doc(ownership_doc)
+    second["reconciled_by"] = first["reconciled_by"]
+    facts = _statefulset_facts()
+    facts[0]["target"].pop("api_group")
+    del facts[0]["ownership_observation"]["owned_live_resource"]
+    target = Target(cluster="example-cluster", namespace="kafka", kind="StatefulSet", name="example-cluster-kafka", verb=verb)  # empty group: both fit
+    res = resolve_ownership(doc, target, facts, NOW)
+    rule = operation_rule(doc, verb=verb, resource_kind="StatefulSet", reconciling_controller=OPERATOR)
+    if verb == "delete":
+        assert rule.status == "prohibited" and rule.resource == first["id"]
+        assert res.status == "resolved" and res.blocked is True
+        assert res.invariants_violated == [rule.invariant] and res.immediate_redirect == rule.redirect_target
+    else:
+        assert rule.status == "permitted"
+        assert res.status == "ownership_unresolved" and res.reason == "unregistered_resource"
+
+
+# --- malformed identity evidence holds an operation that nothing prohibits -----------------------------------
+
+
+def _malformed_label(facts):
+    out = [dict(f, ownership_observation=dict(f["ownership_observation"])) for f in facts]
+    out[0]["ownership_observation"]["kafka_cluster"] = True  # present but not a cluster name
+    return out
+
+
+def test_malformed_identity_evidence_holds_an_operation_nothing_prohibits(ownership_doc, known_owner_facts):
+    facts = _malformed_label(known_owner_facts)
+    target = Target(cluster="example-cluster", namespace="kafka", kind="Secret", name="example-cluster-cluster-ca-cert", verb="get")
+    res = resolve_ownership(ownership_doc, target, facts, NOW)
+    assert res.status == "ownership_unresolved" and res.reason == "malformed_cluster_identity"
+    assert res.action_verdict == "unassessed" and res.blocked is False and res.grants_write_authority is False
+    assert res.missing_evidence == ["ksre:collector/inspect-resource-ownership"]
+
+
+def test_malformed_identity_evidence_never_hides_a_prohibition(ownership_doc, known_owner_facts):
+    res = resolve_ownership(ownership_doc, _secret_target(), _malformed_label(known_owner_facts), NOW)
+    assert res.status == "resolved" and res.blocked is True and res.invariants_violated == ["ksre:ownership-invariant/R1"]
+
+
+def test_a_non_string_parent_namespace_is_held_by_the_existing_parent_evidence_check(ownership_doc, known_owner_facts):
+    # The parent is looked up in the namespace first, so this input never reaches the identity hold (as before).
+    facts = [dict(f, ownership_observation=dict(f["ownership_observation"])) for f in known_owner_facts]
+    facts[0]["ownership_observation"]["parent_reference"] = dict(facts[0]["ownership_observation"]["parent_reference"], namespace=5)
+    target = Target(cluster="example-cluster", namespace="kafka", kind="Secret", name="example-cluster-cluster-ca-cert", verb="get")
+    res = resolve_ownership(ownership_doc, target, facts, NOW)
+    assert res.status == "ownership_unresolved" and res.reason == "missing_parent_cr_evidence"

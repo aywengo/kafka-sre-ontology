@@ -9,6 +9,7 @@ links. Evidence that points at two different Kafka clusters is a conflict and re
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -24,6 +25,38 @@ SOURCE_OWNER_CHAIN = "owner-chain"
 NO_IDENTITY_EVIDENCE = "no_identity_evidence"
 CONFLICTING_IDENTITY = "conflicting_identity"
 OWNER_CHAIN_UNRESOLVED = "owner_chain_unresolved"
+MALFORMED_IDENTITY = "malformed_identity"
+
+_CLUSTER_NAME = re.compile(r"[a-z0-9]([-a-z0-9.]*[a-z0-9])?")
+
+
+def is_cluster_name(value: Any) -> bool:
+    """Whether value, exactly as given (no stripping), can be the name of a Kafka cluster: a Kubernetes DNS-1123
+    subdomain of 1 to 253 characters (lower-case ASCII letters, digits, "-" and ".", starting and ending with a
+    letter or digit). Anything else is never a cluster name, so it is never "another cluster" either."""
+    return isinstance(value, str) and len(value) <= 253 and _CLUSTER_NAME.fullmatch(value) is not None
+
+
+def _is_kafka_kind(kind: Any) -> bool:
+    return isinstance(kind, str) and kind.strip().casefold() in KAFKA_KINDS
+
+
+def _is_kafka_group(group: Any) -> bool:
+    return (group if isinstance(group, str) else "").strip().lower() in KAFKA_API_GROUPS
+
+
+def _parent_malformed(pref: Any) -> bool:
+    """Whether a parent_reference that is present (not None) is not well-formed."""
+    if not isinstance(pref, dict):
+        return True
+    kind, name = pref.get("kind"), pref.get("name")
+    if not isinstance(kind, str) or not kind.strip() or not isinstance(name, str) or not name.strip():
+        return True
+    for key in ("api_group", "namespace", "cluster"):
+        if pref.get(key) is not None and not isinstance(pref[key], str):
+            return True
+    return _is_kafka_kind(kind) and _is_kafka_group(pref.get("api_group")) and not is_cluster_name(name)
+
 
 _CORE_KINDS = ("secret", "pod", "configmap", "persistentvolumeclaim")
 
@@ -33,7 +66,7 @@ class ClusterIdentity:
     status: str  # "resolved" | "unresolved"
     kafka_cluster: str | None = None
     source: str | None = None  # "label" | "owner-chain"; only when resolved
-    reason: str | None = None  # "no_identity_evidence" | "conflicting_identity" | "owner_chain_unresolved"; only when unresolved
+    reason: str | None = None  # "no_identity_evidence" | "conflicting_identity" | "malformed_identity" | "owner_chain_unresolved"; only when unresolved
 
 
 def _parse_time(value: Any) -> datetime:
@@ -142,13 +175,14 @@ def _fresh_identity_facts(facts: Any, collector: str, now: datetime) -> list[dic
 class _Walk:
     """Result of resolving one object: candidate names, a conflict flag and whether an owner link failed."""
 
-    __slots__ = ("candidates", "conflict", "label", "chain_failed")
+    __slots__ = ("candidates", "conflict", "label", "chain_failed", "malformed")
 
     def __init__(self) -> None:
         self.candidates: set[str] = set()
         self.conflict = False
         self.label = False
         self.chain_failed = False
+        self.malformed = False
 
 
 def _walk(
@@ -172,17 +206,26 @@ def _walk(
         if not isinstance(obs, dict):
             continue
         value = obs.get("kafka_cluster")
-        if isinstance(value, str) and value.strip():
-            labels.add(value.strip())
+        if is_cluster_name(value):
+            labels.add(value)
+        elif value is not None:
+            out.malformed = True  # present but not a usable name: never read as "no label"
         pref = obs.get("parent_reference")
-        key = parent_key(pref, cluster, namespace)
-        if key is not None:
+        if pref is None:
+            continue
+        key = None if _parent_malformed(pref) else parent_key(pref, cluster, namespace)
+        if key is None:
+            out.malformed = True
+        else:
             _merge_parent(parents, key, pref)
 
     out.candidates |= labels
     out.label = bool(labels)
-    if kind.casefold() in KAFKA_KINDS and (api_group or "").strip().lower() in KAFKA_API_GROUPS and name:
-        out.candidates.add(name)
+    if _is_kafka_kind(kind) and _is_kafka_group(api_group) and name:
+        if is_cluster_name(name):
+            out.candidates.add(name)
+        else:
+            out.malformed = True
 
     if len(parents) > 1:
         out.conflict = True
@@ -199,6 +242,7 @@ def _walk(
                 facts, p_cluster, p_namespace, p_ref["kind"].strip(), p_key[4],
                 raw_g if isinstance(raw_g, str) else "", visited, links + 1,
             )
+            out.malformed = out.malformed or parent.malformed
             if parent.conflict:
                 out.conflict = True
             elif len(parent.candidates) == 1:
@@ -230,9 +274,14 @@ def resolve_kafka_cluster(
         fresh = _fresh_identity_facts(facts, identity_collector, eval_time)
         w = _walk(fresh, cluster, namespace, str(kind), name, api_group or "", set(), 0)
     except Exception:  # noqa: BLE001 - never raise
-        return ClusterIdentity(status=UNRESOLVED, reason=NO_IDENTITY_EVIDENCE)
+        # An exception can only come from input that is not well-formed, which is never "no identity".
+        return ClusterIdentity(status=UNRESOLVED, reason=MALFORMED_IDENTITY)
+    # Precedence: a conflict keeps its own reason when malformed evidence is present too; either way the object is
+    # not resolved. Malformed evidence on the object or on any object of its owner chain wins over a candidate.
     if w.conflict:
         return ClusterIdentity(status=UNRESOLVED, reason=CONFLICTING_IDENTITY)
+    if w.malformed:
+        return ClusterIdentity(status=UNRESOLVED, reason=MALFORMED_IDENTITY)
     if len(w.candidates) == 1:
         return ClusterIdentity(
             status=RESOLVED,
