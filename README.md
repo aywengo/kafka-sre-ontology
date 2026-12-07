@@ -126,14 +126,19 @@ for a rolling restart.
 A resource may set `requires_reconciler_evidence: true`. It is then matched only when fresh evidence
 observes a reconciling controller equal to `reconciled_by`, and `resolve_ownership` returns
 `ownership_unresolved` with the reason `missing_reconciler_evidence` otherwise (an observed controller that
-differs is still `conflicting_reconciliation`). A registered resource is the matched resource only when
-its kind equals the target kind and its API group is compatible with the group that the target and its
-facts state. A fact that names, in `ownership_observation.owned_live_resource`, a resource that fails this
-gives `ownership_unresolved` with the reason `resource_kind_mismatch`; the kind-only fallback that finds no
-compatible resource stays `unregistered_resource`. The exception is a group that is incompatible only
-through the API group of the operation: when an invariant of a resource of the target's kind prohibits
-the operation with that group ignored, that resource is matched and the prohibition stands, so a wrong
-group never hides it (the reconciler rules still apply after the match). The flag needs a non-empty `reconciled_by`. `StatefulSet` has
+differs is still `conflicting_reconciliation`). A registered resource is the matched resource only when its kind equals the target kind and its API group
+is compatible with the group that the target and its facts state. A fact that names, in
+`ownership_observation.owned_live_resource`, a resource that fails this gives `ownership_unresolved` with the
+reason `resource_kind_mismatch`; the kind-only fallback that finds no compatible resource stays
+`unregistered_resource`. One rule covers a wrong API group, in `resolve_ownership` and in `operation_rule`
+alike: the kind must match, and when no registered resource of that kind has a compatible group (whether
+the operation, the facts or both state the incompatible one), a resource of that kind is still matched if
+one of its invariants prohibits the verb with the groups ignored. The prohibition and its redirect then
+stand, and every reconciler rule still applies afterwards (`requires_reconciler_evidence`,
+`conflicting_reconciliation`). A verb that no invariant prohibits never becomes `permitted` through a wrong
+group: it stays `unregistered`, `unregistered_resource` or `resource_kind_mismatch`. A wrong group can
+therefore lead only to a block or a hold, never to a permit. (The earlier step that matches facts to the
+target is unchanged, so facts of another group than the target's give `no_evidence_for_target` as before.) The flag needs a non-empty `reconciled_by`. `StatefulSet` has
 it because the operator managed brokers with a StatefulSet only before StrimziPodSets, and any other
 workload of that kind belongs to someone else, so the kind alone proves nothing. `StrimziPodSet` does not
 have it: the kind is the operator's own.
@@ -143,7 +148,9 @@ answers from the model alone what the invariants say about one live operation on
 `reconciling_controller` is the reconciler that fresh ownership evidence observes for it. It returns an
 `OperationRule` whose `status` is `prohibited` (with `resource`, `invariant`, `on_violation` and
 `redirect_target`), `permitted`, `unresolved` or `unregistered`. The kind is matched without regard to case,
-an empty `api_group` matches any group and a stated group that differs does not match. After the match, the
+an empty `api_group` matches any group and a stated group that differs does not match, except as the wrong-group
+rule above says. The observed reconciler is stripped of surrounding white space before it is compared, as in
+`resolve_ownership`. After the match, the
 status is `unresolved` (with `resource` and a `reason`) when the resource has `requires_reconciler_evidence`
 and no reconciler is given, or a value that is not a string, or the given reconciler differs from the
 resource's `reconciled_by` (`conflicting_reconciliation`, the rule of `resolve_ownership`); the reason is
@@ -195,7 +202,8 @@ label on the Pod, which `ksre:collector/inspect-resource-ownership` reports as
 owner, followed through `ownership_observation.parent_reference` for at most four links. In Strimzi a
 broker Pod is owned by a `StrimziPodSet`, which is owned by a `KafkaNodePool` (or by the `Kafka`
 resource when there is no node pool); a `KafkaNodePool` carries the label instead of an owner, and the
-label value is the name of the `Kafka` resource. Older operators used a `StatefulSet` owned by `Kafka`.
+label value is the name of the `Kafka` resource. An object of kind `Kafka` or `KafkaCluster` (kind compared
+case-insensitively, API group empty or `kafka.strimzi.io`) is its own identity: its name. Older operators used a `StatefulSet` owned by `Kafka`.
 `ksre.identity.resolve_kafka_cluster` resolves this from fresh facts of the identity collector. Evidence
 that points at two Kafka clusters (a label that disagrees with the chain, two labels, two parents, a
 parent in another namespace) is a conflict, not a choice. Two parent references that name the same
@@ -205,38 +213,43 @@ an API group and the groups differ. A cycle or an over-long chain yields no iden
 (`owner_chain_unresolved`); a label on the object can still resolve it.
 
 `restart-broker` binds three collectors: `inspect-isr-status`, `inspect-broker-health` and
-`inspect-resource-ownership`. One rule decides whether a fact of a bound collector binds. Let K be the
-identity of the target Pod. The fact has an observed identity, the one `resolve_kafka_cluster` gives
-for the object the fact is about (its own `target`), and a stated cluster: `kafka_cluster` at the top
-level or in `target`, or the name of a `target` of kind `Kafka` or `KafkaCluster` (kind compared case-insensitively, API
-group empty or `kafka.strimzi.io`). The fact is dropped and one line is added to `rejected_evidence`
-when its observed identity is conflicting, when its observed identity is another cluster than K, when
-it states another cluster than K, or when it states none and its object has no resolved identity.
-Otherwise it binds. So the health fact of the target Pod binds through the Pod's own identity with no
-new field; a fact about another object binds when that object resolves to K, or when it states K and
-the object's identity does not contradict it. A fact about an object of another Kafka cluster never
-binds, whatever it declares, and a fact with no identity at all does not bind. Ownership evidence, the
-identity collector's own, binds only when the object it describes resolves to K.
+`inspect-resource-ownership`. One rule decides what happens to a fact of a bound collector other than the
+identity collector, in the target's Kubernetes cluster and namespace. Let K be the identity of the target
+Pod. The fact carries identity claims:
 
-Evidence that is positively for another Kafka cluster is ignored; evidence of a bound collector other
-than the identity collector whose identity is not established (a conflicting object, no stated cluster
-and no resolved identity, a stated cluster that contradicts the observed identity of its object, or one
-that contradicts itself) is not evaluated either, but it adds an `unverified_checks` entry that names the
-collector and says it could concern the target's Kafka cluster, so the result is never
-`ready_for_execution` while it is present (`pending_gateway_verification`, or `blocked_precondition` with
-the unverified check when another precondition failed; when a required collector is left with no bound
-evidence, the same sentence is added to `missing_preconditions` of `preconditions_unmet`). Ownership
-evidence about unrelated objects is not an input of any precondition and adds no such entry.
+- the observed claim: the identity `resolve_kafka_cluster` gives for the object the fact is about (its own
+  `target`), which is a cluster, conflicting, or nothing;
+- the stated claims: `kafka_cluster` at the top level, `target.kafka_cluster`, and the name of a `target`
+  of kind `Kafka` or `KafkaCluster` (kind compared case-insensitively, API group empty or
+  `kafka.strimzi.io`). Each non-empty value is one claim, and the claims may disagree.
+
+| Outcome | When | Effect |
+| --- | --- | --- |
+| Binds | There is at least one claim, the observed identity is not conflicting, and every claim is K. | The fact is evaluated and counts as evidence of its collector. |
+| Ignored | No claim is K, the observed identity is not conflicting, and either the object is observed and resolves to another cluster, or the object is not observed and the stated claims all name the same one cluster. | One line in `rejected_evidence`; nothing else. |
+| Not established | Everything else: no claim at all, a conflicting observed identity, any disagreement in which one claim is K (a fact that states K for an object observed in another cluster, or another cluster for an object observed in K), or stated claims that disagree with each other on an object that is not observed. | Not evaluated and not counted; one line in `rejected_evidence` that says which problem it is, and an unverified check (below). |
+
+So the health fact of the target Pod binds through the Pod's own identity with no new field; a fact about
+another object binds when that object resolves to K, or when it is not observed and states K. Evidence
+that is positively for another Kafka cluster is ignored. Ownership evidence, the identity collector's own,
+binds only when the object it describes resolves to K, and is otherwise ignored.
+
+Evidence that is not established adds an `unverified_checks` entry that names the collector and says it
+could concern the target's Kafka cluster, so the result is never `ready_for_execution` while it is present
+(`pending_gateway_verification`, or `blocked_precondition` with the unverified check when another
+precondition failed; when a required collector is left with no bound evidence, the same sentence is added
+to `missing_preconditions` of `preconditions_unmet`). Ownership evidence about unrelated objects is not an
+input of any precondition and adds no such entry. The decision does not depend on the order of the facts.
+An action without a `target_binding`, and a collector the action does not list as bound, keep their
+earlier scope filtering.
 
 The `kafka_cluster` a collector states on evidence is its own observation, the `strimzi.io/cluster`
 label of the object the evidence is about or the Kafka cluster it queried, never a value taken from the
-request. A fact that states the target's cluster on an object the identity collector has not observed
-binds; when the identity collector has evidence for the same object, the evaluator cross-checks the two and
-rejects the evidence when they disagree.
+request. The schema allows it on a fact and on a fact's `target`.
 
 The evidence of those three collectors for another Kafka cluster in the same namespace is therefore
-dropped like any out-of-scope fact: it never verifies and never blocks, and evidence for the same cluster
-binds beside it. A collector an action does not list as bound keeps its earlier scope filtering.
+ignored like any out-of-scope fact: it never verifies and never blocks, and evidence for the same cluster
+binds beside it.
 A declared `target.kafka_cluster` must equal the observed identity. When the identity is unresolved,
 conflicting or contradicted by the declared value, the result is `preconditions_unmet` with one
 `missing_preconditions` entry and nothing binds: `missing-precondition` in the verdict, never

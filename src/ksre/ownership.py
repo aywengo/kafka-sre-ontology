@@ -157,7 +157,9 @@ def operation_rule(
     """What the ownership invariants say about a live operation on a registered, operator-managed workload.
 
     A resource matches when its kind equals resource_kind (case-insensitive) and the API groups are compatible
-    (the rule of identity.target_matches). No match is "unregistered".
+    (the rule of identity.target_matches). When no resource of that kind has a compatible group, a resource of the
+    kind still matches if one of its invariants prohibits the verb with the group ignored (a wrong group never hides
+    a prohibition); a verb that nothing prohibits stays "unregistered". No match is "unregistered".
 
     reconciling_controller is the reconciler that fresh ownership evidence observes for the workload. After the
     match, the status is "unresolved" (the invariants are not consulted) when the resource has
@@ -177,18 +179,31 @@ def operation_rule(
         doc = load_ownership_doc() if ownership_doc is None else ownership_doc
         if not isinstance(doc, dict):
             return _UNREGISTERED
-        matching = [
+        by_kind = [
             r
             for r in doc.get("resources", [])
             if isinstance(r, dict)
             and isinstance(r.get("kind"), str)
             and isinstance(r.get("id"), str)
             and r["kind"].casefold() == resource_kind.casefold()
-            and _groups_compatible(resource_kind, r.get("group") if isinstance(r.get("group"), str) else "", api_group)
+        ]
+        invariants = [inv for inv in doc.get("invariants", []) if isinstance(inv, dict)]
+        probe = Target(cluster="", namespace="", kind=resource_kind, name="", api_group=api_group, verb=verb)
+        matching = [
+            r for r in by_kind if _groups_compatible(resource_kind, r.get("group") if isinstance(r.get("group"), str) else "", api_group)
         ]
         if not matching:
+            # No resource of the kind has a compatible group. A wrong group never hides a prohibition: a resource of
+            # the kind is still matched when one of its invariants prohibits the verb with the group ignored. A verb
+            # that nothing prohibits stays unregistered, so a wrong group can only lead to a block or a hold.
+            probe = replace(probe, api_group="")
+            matching = [
+                r
+                for r in by_kind
+                if any(inv.get("target_resource") == r["id"] and is_operation_prohibited(probe, inv) for inv in invariants)
+            ]
+        if not matching:
             return _UNREGISTERED
-        probe = Target(cluster="", namespace="", kind=resource_kind, name="", api_group=api_group, verb=verb)
         unresolved: OperationRule | None = None
         permitted: OperationRule | None = None
         for resource in matching:
@@ -197,8 +212,8 @@ def operation_rule(
                 unresolved = unresolved or OperationRule(status="unresolved", resource=resource["id"], reason=reason)
                 continue
             permitted = permitted or OperationRule(status="permitted", resource=resource["id"])
-            for inv in doc.get("invariants", []):
-                if isinstance(inv, dict) and inv.get("target_resource") == resource["id"] and is_operation_prohibited(probe, inv):
+            for inv in invariants:
+                if inv.get("target_resource") == resource["id"] and is_operation_prohibited(probe, inv):
                     return OperationRule(
                         status="prohibited",
                         resource=resource["id"],
@@ -398,9 +413,10 @@ def resolve_ownership(
         if "owned_live_resource" in f.get("ownership_observation", {})
     }
     # A registered resource is the matched resource only when it is of the target's kind and its API group is
-    # compatible with every group that the target and its matched facts state. The one exception: a resource of the
-    # target's kind whose group is incompatible only through the API group of the operation is still matched when one
-    # of its invariants prohibits the operation with that group ignored, so a wrong group never hides a prohibition.
+    # compatible with every group that the target and its matched facts state. The one exception: when no resource of
+    # the kind has a compatible group, a resource of the kind is still matched if one of its invariants prohibits the
+    # operation with the groups ignored, so a wrong group never hides a prohibition. A verb that nothing prohibits is
+    # never matched this way, so a wrong group can lead to a block or a hold, never to a permit.
     fact_groups = [(f.get("target") or {}).get("api_group", "") for f in target_facts]
     fact_groups = [g for g in fact_groups if isinstance(g, str)]
     stated_groups = ([target.api_group] if isinstance(target.api_group, str) else []) + fact_groups
@@ -414,11 +430,8 @@ def resolve_ownership(
         return kind_matches(r) and all(_groups_compatible(target.kind, group, g) for g in stated_groups)
 
     def prohibited_without_group(r: dict[str, Any]) -> bool:
-        group = r.get("group") if isinstance(r.get("group"), str) else ""
-        return (
-            kind_matches(r)
-            and all(_groups_compatible(target.kind, group, g) for g in fact_groups)
-            and any(is_operation_prohibited(group_free_target, inv) for inv in invariants_by_target.get(r.get("id"), []))
+        return kind_matches(r) and any(
+            is_operation_prohibited(group_free_target, inv) for inv in invariants_by_target.get(r.get("id"), [])
         )
 
     matched_resource = None
@@ -495,7 +508,12 @@ def resolve_ownership(
 
     if matched_resource.get("reconciled_by") and observed_reconcilers:
         actual_reconciler = next(iter(observed_reconcilers))
-        if actual_reconciler != matched_resource["reconciled_by"]:
+        if isinstance(actual_reconciler, str):
+            actual_reconciler = actual_reconciler.strip()
+        expected_reconciler = matched_resource["reconciled_by"]
+        if isinstance(expected_reconciler, str):
+            expected_reconciler = expected_reconciler.strip()
+        if actual_reconciler != expected_reconciler:
             return ResolutionResult(
                 status="ownership_unresolved",
                 ownership_status="ownership_unresolved",

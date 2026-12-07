@@ -378,14 +378,15 @@ terms:
           precondition-failed (R6). A precondition or input that could not be
           evaluated, including a target of the wrong kind, a target whose Kafka cluster
           identity is not established, and evidence that does not bind, is
-          missing-precondition (R4). Evidence of a bound collector for another Kafka
-          cluster than the target's is ignored, but evidence in the target's namespace
-          whose Kafka cluster identity is not established leaves the result unverified.
-          The kafka_cluster that a collector states on evidence is its own observation,
-          the strimzi.io/cluster label of the object the evidence is about or the Kafka
-          cluster it queried, and never a value taken from the request; the evaluator
-          cross-checks it against the identity collector whenever that has evidence for
-          the same object, and rejects the evidence when they disagree. An action
+          missing-precondition (R4). Evidence of a bound collector binds only when every
+          Kafka cluster identity it carries, the observed identity of its object and each
+          cluster it states, is the target's. Evidence that is positively for another
+          Kafka cluster is ignored. Evidence in the target's namespace whose identity is
+          absent, conflicting, or in disagreement with the target's cluster leaves the
+          result unverified. The kafka_cluster that a collector states on evidence is its
+          own observation, the strimzi.io/cluster label of the object the evidence is
+          about or the Kafka cluster it queried, and never a value taken from the
+          request. An action
           blocked by an ownership invariant with no verified redirect target is
           ownership-violation and block. A status is not trusted alone: pass and
           approval-required need no failed, missing or unverified precondition in the

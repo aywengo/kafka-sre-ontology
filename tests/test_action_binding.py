@@ -329,8 +329,11 @@ def test_isr_of_another_clusters_pod_claiming_our_cluster_does_not_bind(doc):
     claim = base(ISR, "Pod", OTHER_POD, kafka_cluster="example-a", urp_count=0)
     r = run(doc, [health(), pod_label(), other_pod_label(), claim])
     assert r.status == "preconditions_unmet"
-    assert r.missing_preconditions == [f"Missing fresh telemetry from required collector {ISR}"]
-    assert r.rejected_evidence == sorted([ISR_REJECT_OTHER, OWN_REJECT_OTHER])  # the other Pod's label does not bind either
+    # The ISR fact states our cluster for an object observed in another one: not ignorable, not established.
+    assert r.missing_preconditions == [f"Missing fresh telemetry from required collector {ISR}", unidentified_check(ISR)]
+    assert r.rejected_evidence == sorted(
+        [f"{ISR}: evidence states Kafka cluster 'example-a' for an object of Kafka cluster 'example-b'", OWN_REJECT_OTHER]
+    )  # the other Pod's label does not bind either
 
 
 def test_isr_kafka_object_of_a_foreign_api_group_does_not_bind_through_its_name(doc):
@@ -704,13 +707,20 @@ def test_a_kafka_object_whose_name_and_stated_cluster_disagree_and_one_is_ours_i
     assert_unverified(r, ISR)
 
 
-def test_a_fact_whose_two_stated_clusters_both_differ_from_ours_stays_silent(doc):
+def test_a_fact_whose_two_stated_clusters_both_differ_from_ours_is_silent_only_when_its_object_is_observed_elsewhere(doc):
     f = base(ISR, "Pod", "example-a-broker-1", kafka_cluster="example-b", urp_count=4)
     f["target"]["kafka_cluster"] = "example-c"
-    r = run(doc, own_ready(f))
+    # The object is observed in another Kafka cluster: positively not ours.
+    r = run(doc, own_ready(own("Pod", "example-a-broker-1", label="example-b"), f))
     assert r.status == "ready_for_execution" and r.unverified_checks == []
-    assert r.rejected_evidence == []
-    k = base(ISR, "Kafka", "example-c", kafka_cluster="example-b", urp_count=4)
+    assert r.rejected_evidence == sorted(
+        [f"{ISR}: evidence for an object of Kafka cluster 'example-b', not 'example-a'", OWN_REJECT_OTHER]
+    )
+    # The object is not observed and the two claims disagree: the evidence could concern our cluster.
+    r = run(doc, own_ready(f))
+    assert_unverified(r, ISR)
+    assert len(r.rejected_evidence) == 1 and "contradicting Kafka clusters, none of them" in r.rejected_evidence[0]
+    k = base(ISR, "Kafka", "example-c", kafka_cluster="example-b", urp_count=4)  # observed through its own name
     assert run(doc, own_ready(k)).unverified_checks == []
 
 
@@ -722,3 +732,58 @@ def test_self_contradiction_is_unchanged_without_a_binding(doc):
     f["target"]["kafka_cluster"] = "example-b"
     r = run(unbound, own_ready(f))
     assert r.status == "ready_for_execution" and r.unverified_checks == [] and r.rejected_evidence == []
+
+
+# --- one rule for the Kafka cluster identity of bound evidence --------------------------------------------------
+
+
+def test_a_health_fact_on_the_target_pod_that_states_two_other_clusters_is_unverified(doc):
+    f = base(HEALTH, "Pod", POD, kafka_cluster="example-b", containers_ready=False)
+    f["target"]["kafka_cluster"] = "example-c"
+    r = run(doc, [health(), pod_label(), isr("example-a"), f])
+    assert_unverified(r, HEALTH)
+    assert len(r.rejected_evidence) == 1 and f"{HEALTH}: evidence states Kafka cluster 'example-b' and 'example-c' for an object of Kafka cluster 'example-a'" in r.rejected_evidence
+
+
+@pytest.mark.parametrize("collector,extra", [(HEALTH, {"degraded": True}), (ISR, {"urp_count": 4})])
+def test_a_fact_on_an_object_observed_in_another_cluster_that_states_ours_is_unverified(doc, collector, extra):
+    f = base(collector, "Pod", OTHER_POD, kafka_cluster="example-a", **extra)
+    r = run(doc, own_ready(other_pod_label(), f))
+    assert_unverified(r, collector)
+    assert f"{collector}: evidence states Kafka cluster 'example-a' for an object of Kafka cluster 'example-b'" in r.rejected_evidence
+
+
+@pytest.mark.parametrize("kind", ["kafkacluster", "KafkaCluster", "kafka", "KAFKA", "Kafka"])
+def test_a_kafka_object_of_another_cluster_that_states_ours_is_unverified_in_every_spelling(doc, kind):
+    f = base(ISR, kind, "example-b", kafka_cluster="example-a", urp_count=0)
+    r = run(doc, [health(), pod_label(), f])
+    assert r.status == "preconditions_unmet"
+    assert r.missing_preconditions == [f"Missing fresh telemetry from required collector {ISR}", unidentified_check(ISR)]
+    assert r.rejected_evidence == [f"{ISR}: evidence states Kafka cluster 'example-a' for an object of Kafka cluster 'example-b'"]
+    t = actions.action_verdict(r, "tool-execution")
+    assert t["verdict"] == "block" and [v["code"] for v in t["violations"]] == [MISSING]
+
+
+@pytest.mark.parametrize("kind", ["kafkacluster", "KafkaCluster", "kafka", "KAFKA", "Kafka"])
+def test_a_kafka_object_of_our_cluster_binds_in_every_spelling(doc, kind):
+    r = run(doc, [health(), pod_label(), base(ISR, kind, "example-a", urp_count=0)])
+    assert r.status == "ready_for_execution" and r.rejected_evidence == []
+
+
+def test_the_decision_does_not_depend_on_the_order_of_the_facts(doc):
+    f = base(HEALTH, "Pod", POD, kafka_cluster="example-b", containers_ready=False)
+    f["target"]["kafka_cluster"] = "example-c"
+    facts = own_ready(f, other_pod_label(), base(HEALTH, "Pod", OTHER_POD, kafka_cluster="example-a", degraded=True))
+    first = run(doc, facts)
+    for facts_ in (list(reversed(facts)), facts[2:] + facts[:2]):
+        again = run(doc, facts_)
+        assert (again.status, again.unverified_checks, again.rejected_evidence) == (first.status, first.unverified_checks, first.rejected_evidence)
+
+
+def test_evidence_of_a_binding_free_action_is_untouched_by_the_identity_claims(doc):
+    unbound = copy.deepcopy(doc)
+    for a in unbound["actions"]:
+        a.pop("target_binding", None)
+    f = base(HEALTH, "Pod", OTHER_POD, kafka_cluster="example-a", degraded=True)
+    r = run(unbound, [health(), pod_label(), isr("example-a"), other_pod_label(), f])
+    assert r.rejected_evidence == [] and r.unverified_checks == []

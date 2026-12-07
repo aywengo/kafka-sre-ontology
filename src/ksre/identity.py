@@ -2,7 +2,7 @@
 
 Pure functions over conditional facts. The identity of an object is the Kafka cluster it belongs to:
 the value of its strimzi.io/cluster label when the evidence carries it, the name of the object when it
-is itself a Kafka custom resource, or the identity of its owner (parent_reference), followed up to four
+is itself a Kafka (or KafkaCluster) custom resource, or the identity of its owner (parent_reference), followed up to four
 links. Evidence that points at two different Kafka clusters is a conflict and resolves to nothing.
 """
 
@@ -15,6 +15,7 @@ from typing import Any
 IDENTITY_COLLECTOR = "ksre:collector/inspect-resource-ownership"
 MAX_CHAIN_LINKS = 4
 KAFKA_API_GROUPS = ("", "kafka.strimzi.io")
+KAFKA_KINDS = ("kafka", "kafkacluster")  # compared with casefold(): both name their own Kafka cluster
 
 RESOLVED = "resolved"
 UNRESOLVED = "unresolved"
@@ -180,7 +181,7 @@ def _walk(
 
     out.candidates |= labels
     out.label = bool(labels)
-    if kind.casefold() == "kafka" and (api_group or "").strip().lower() in KAFKA_API_GROUPS and name:
+    if kind.casefold() in KAFKA_KINDS and (api_group or "").strip().lower() in KAFKA_API_GROUPS and name:
         out.candidates.add(name)
 
     if len(parents) > 1:

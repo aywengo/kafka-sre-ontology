@@ -72,6 +72,15 @@ def test_kafka_object_is_its_own_identity_without_a_fact():
     assert resolve([], kind="kafka", name="example-a", api_group="kafka.strimzi.io").kafka_cluster == "example-a"
 
 
+def test_kafkacluster_object_names_its_own_cluster_exactly_as_kafka_does():
+    for kind in ("KafkaCluster", "kafkacluster", "KAFKACLUSTER"):
+        got = resolve([], kind=kind, name="example-a")
+        assert got.status == "resolved" and got.kafka_cluster == "example-a" and got.source == "owner-chain", kind
+        assert resolve([], kind=kind, name="example-a", api_group="kafka.strimzi.io").kafka_cluster == "example-a"
+        assert resolve([], kind=kind, name="example-a", api_group="example.com").status == "unresolved"
+        assert resolve([fact(kind, "example-a", label="example-b")], kind=kind, name="example-a").reason == "conflicting_identity"
+
+
 def test_kafka_kind_of_another_api_group_is_not_self():
     got = resolve([], kind="Kafka", name="example-a", api_group="example.com")
     assert got.status == "unresolved"

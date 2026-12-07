@@ -215,19 +215,75 @@ def _identity_precondition(action: dict[str, Any], label: str) -> str | None:
     return matches[0] if len(matches) == 1 else None
 
 
-def _stated_kafka_cluster(fact: dict[str, Any], fact_t: dict[str, Any]) -> str:
-    """The Kafka cluster a fact declares: kafka_cluster at its top level or on its target, else the name of a
-    target of kind Kafka or KafkaCluster (kind compared case-insensitively) in the group "" or kafka.strimzi.io."""
-    explicit = str(fact.get("kafka_cluster") or fact_t.get("kafka_cluster") or "").strip()
-    if explicit:
-        return explicit
+def _kafka_name_claim(fact_t: dict[str, Any]) -> str:
+    """The name of a target of kind Kafka or KafkaCluster (kind compared case-insensitively) in the group ""
+    or kafka.strimzi.io: such an object names its own Kafka cluster. Empty for any other target."""
     kind = fact_t.get("kind")
-    if isinstance(kind, str) and kind.casefold() in ("kafka", "kafkacluster"):
+    if isinstance(kind, str) and kind.casefold() in identity.KAFKA_KINDS:
         raw_group = fact_t.get("api_group")
         group = (raw_group if isinstance(raw_group, str) else "").strip().lower()
         if group in identity.KAFKA_API_GROUPS:
             return str(fact_t.get("name") or "").strip()
     return ""
+
+
+def _stated_kafka_cluster(fact: dict[str, Any], fact_t: dict[str, Any]) -> str:
+    """The Kafka cluster a fact declares: kafka_cluster at its top level or on its target, else the name of a
+    target of kind Kafka or KafkaCluster (kind compared case-insensitively) in the group "" or kafka.strimzi.io."""
+    explicit = str(fact.get("kafka_cluster") or fact_t.get("kafka_cluster") or "").strip()
+    return explicit or _kafka_name_claim(fact_t)
+
+
+def _stated_kafka_claims(fact: dict[str, Any], fact_t: dict[str, Any]) -> set[str]:
+    """Every Kafka cluster a fact states: top-level kafka_cluster, target.kafka_cluster and the name of a Kafka
+    or KafkaCluster target. Each non-empty value is one claim; the claims may disagree."""
+    claims = {str(fact.get("kafka_cluster") or "").strip(), str(fact_t.get("kafka_cluster") or "").strip()}
+    claims.add(_kafka_name_claim(fact_t))
+    claims.discard("")
+    return claims
+
+
+def _join_clusters(names: list[str]) -> str:
+    quoted = [repr(n) for n in names]
+    return quoted[0] if len(quoted) == 1 else ", ".join(quoted[:-1]) + " and " + quoted[-1]
+
+
+def _bind_bound_evidence(
+    observed: identity.ClusterIdentity, claims: set[str], bound_kc: str
+) -> tuple[str, str]:
+    """One decision over the Kafka cluster identity claims of a fact of a bound collector (not the identity
+    collector). Returns (outcome, rejection sentence): "binds", "ignored" (positively another Kafka cluster)
+    or "unestablished"."""
+    resolved = observed.status == identity.RESOLVED
+    if not resolved and observed.reason == identity.CONFLICTING_IDENTITY:
+        return "unestablished", "evidence for an object whose Kafka cluster identity is conflicting"
+    all_claims = set(claims)
+    if resolved:
+        all_claims.add(observed.kafka_cluster or "")
+    if not all_claims:
+        return "unestablished", "evidence states no Kafka cluster identity"
+    if all_claims == {bound_kc}:
+        return "binds", ""
+    others = sorted(c for c in claims if c != bound_kc)
+    if bound_kc not in all_claims:
+        if resolved:
+            return "ignored", f"evidence for an object of Kafka cluster {observed.kafka_cluster!r}, not {bound_kc!r}"
+        if len(claims) == 1:
+            return "ignored", f"evidence for Kafka cluster {next(iter(claims))!r}, not {bound_kc!r}"
+        return "unestablished", (
+            f"evidence states contradicting Kafka clusters, none of them {bound_kc!r}, for an object "
+            "whose Kafka cluster is not observed"
+        )
+    # Some claim is the target's Kafka cluster and some claim is not.
+    if resolved and observed.kafka_cluster == bound_kc:
+        return "unestablished", (
+            f"evidence states Kafka cluster {_join_clusters(others)} for an object of Kafka cluster {bound_kc!r}"
+        )
+    if resolved:
+        return "unestablished", (
+            f"evidence states Kafka cluster {bound_kc!r} for an object of Kafka cluster {observed.kafka_cluster!r}"
+        )
+    return "unestablished", f"evidence states contradicting Kafka clusters, one of them {bound_kc!r}"
 
 
 def _validate_bound_approval(
@@ -593,24 +649,46 @@ def evaluate_action_preconditions(
             raw_fact_kc = fact.get("kafka_cluster")
             raw_target_kc = fact_t.get("kafka_cluster")
 
+            fact_ns_kind = str(fact_kind or "")
+            fact_group = fact_t["api_group"] if isinstance(fact_t.get("api_group"), str) else ""
+
+            if (
+                binding is not None
+                and bound_kc
+                and col_id in binding["bound_collectors"]
+                and col_id != binding["identity_collector"]
+            ):
+                # One rule for the evidence of every bound collector but the identity collector: it binds only
+                # when every identity claim it carries (the identity observed for its own object and each Kafka
+                # cluster it states) is the target's. Claims that are all another Kafka cluster's are ignored;
+                # anything else leaves the identity of the evidence not established.
+                observed = identity.resolve_kafka_cluster(
+                    observed_facts,
+                    cluster=fact_cluster,
+                    namespace=fact_ns,
+                    kind=fact_ns_kind,
+                    name=fact_name,
+                    api_group=fact_group,
+                    now=eval_time,
+                    identity_collector=binding["identity_collector"],
+                )
+                outcome, sentence = _bind_bound_evidence(observed, _stated_kafka_claims(fact, fact_t), bound_kc)
+                if outcome == "binds":
+                    observed_collectors.add(col_id)
+                    fresh_facts.append(fact)
+                    continue
+                rejected.add(f"{col_id}: {sentence}")
+                if outcome == "unestablished":
+                    # The evidence could concern the target's Kafka cluster: it is not ignorable.
+                    unidentified.add(col_id)
+                continue
+
             # Check internal consistency between fact top-level and fact.target fields
             # Note: For inspect-storage-status, do NOT drop the record here so that
             # _eval_delete_broker_pvc can evaluate internal contradictions and poison the binding.
-            # A bound non-identity collector under an active binding: evidence that contradicts itself about the
-            # target's own Kafka cluster is not established (it could concern that cluster), not other-cluster.
-            self_contradiction = (
-                binding is not None
-                and bool(bound_kc)
-                and col_id in binding["bound_collectors"]
-                and col_id != binding["identity_collector"]
-            )
             if col_id != "ksre:collector/inspect-storage-status":
                 if raw_fact_kc is not None and raw_target_kc is not None:
-                    a, b = str(raw_fact_kc).strip(), str(raw_target_kc).strip()
-                    if a != b:
-                        if self_contradiction and bound_kc in (a, b):
-                            rejected.add(f"{col_id}: evidence states contradicting Kafka clusters, one of them {bound_kc!r}")
-                            unidentified.add(col_id)
+                    if str(raw_fact_kc).strip() != str(raw_target_kc).strip():
                         continue
 
             # For Kafka CR observations (kind == "Kafka" / "KafkaCluster"):
@@ -619,58 +697,33 @@ def evaluate_action_preconditions(
             if fact_kind in ("Kafka", "KafkaCluster"):
                 if explicit_kc and fact_name and explicit_kc != fact_name:
                     # Internally inconsistent Kafka CR observation (e.g. name="analytics" and kafka_cluster="payments")
-                    if self_contradiction and bound_kc in (explicit_kc, fact_name):
-                        rejected.add(f"{col_id}: evidence states contradicting Kafka clusters, one of them {bound_kc!r}")
-                        unidentified.add(col_id)
                     continue
                 fact_kc = explicit_kc or fact_name
             else:
                 fact_kc = explicit_kc
 
             if binding is not None and bound_kc and col_id in binding["bound_collectors"]:
-                # One rule for every bound collector: the evidence binds through the identity of its own object
-                # and through the Kafka cluster it states, and neither may contradict the identity of the target.
+                # The identity collector: its evidence binds through the identity of its own object.
                 observed = identity.resolve_kafka_cluster(
                     observed_facts,
                     cluster=fact_cluster,
                     namespace=fact_ns,
-                    kind=str(fact_kind or ""),
+                    kind=fact_ns_kind,
                     name=fact_name,
-                    api_group=fact_t["api_group"] if isinstance(fact_t.get("api_group"), str) else "",
+                    api_group=fact_group,
                     now=eval_time,
                     identity_collector=binding["identity_collector"],
                 )
-                is_resolved = observed.status == identity.RESOLVED
-                stated = "" if col_id == binding["identity_collector"] else _stated_kafka_cluster(fact, fact_t)
-                if not is_resolved and observed.reason == identity.CONFLICTING_IDENTITY:
-                    rejected.add(f"{col_id}: evidence for an object whose Kafka cluster identity is conflicting")
-                    if col_id != binding["identity_collector"]:
-                        # The object could belong to the target's Kafka cluster: the evidence is not ignorable.
-                        unidentified.add(col_id)
+                if observed.status != identity.RESOLVED:
+                    rejected.add(
+                        f"{col_id}: evidence for an object whose Kafka cluster identity is "
+                        + ("conflicting" if observed.reason == identity.CONFLICTING_IDENTITY else "not established")
+                    )
                     continue
-                if is_resolved and observed.kafka_cluster != bound_kc:
+                if observed.kafka_cluster != bound_kc:
                     rejected.add(
                         f"{col_id}: evidence for an object of Kafka cluster {observed.kafka_cluster!r}, not {bound_kc!r}"
                     )
-                    continue
-                if col_id == binding["identity_collector"]:
-                    if not is_resolved:
-                        rejected.add(f"{col_id}: evidence for an object whose Kafka cluster identity is not established")
-                        continue
-                elif stated and stated != bound_kc:
-                    if is_resolved:
-                        # The object is observed in the target's cluster but the fact says otherwise: it contradicts
-                        # itself, so it is not positively other-cluster evidence.
-                        rejected.add(
-                            f"{col_id}: evidence states Kafka cluster {stated!r} for an object of Kafka cluster {bound_kc!r}"
-                        )
-                        unidentified.add(col_id)
-                    else:
-                        rejected.add(f"{col_id}: evidence for Kafka cluster {stated!r}, not {bound_kc!r}")
-                    continue
-                elif not stated and not is_resolved:
-                    rejected.add(f"{col_id}: evidence states no Kafka cluster identity")
-                    unidentified.add(col_id)
                     continue
                 observed_collectors.add(col_id)
                 fresh_facts.append(fact)

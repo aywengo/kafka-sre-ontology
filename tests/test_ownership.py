@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 import yaml
 import pytest
@@ -982,9 +983,20 @@ def test_operation_rule_matches_kind_and_verb_case_insensitively_and_group_loose
     assert operation_rule(ownership_doc, verb="delete", resource_kind="StatefulSet", api_group="", **kw).status == "prohibited"
 
 
-def test_operation_rule_other_group_is_unregistered(ownership_doc):
-    assert operation_rule(ownership_doc, verb="patch", resource_kind="StatefulSet", api_group="example.io") == OperationRule("unregistered")
-    assert operation_rule(ownership_doc, verb="delete", resource_kind="StrimziPodSet", api_group="apps") == OperationRule("unregistered")
+def test_operation_rule_other_group_never_hides_a_prohibition_and_never_permits(ownership_doc):
+    # A prohibited verb stands whatever the group; every reconciler rule still applies afterwards.
+    assert operation_rule(ownership_doc, verb="patch", resource_kind="StatefulSet", api_group="example.io") == OperationRule(
+        "unresolved", "ksre:resource/broker-statefulset", reason="missing_reconciler_evidence"
+    )
+    assert operation_rule(ownership_doc, verb="patch", resource_kind="StatefulSet", api_group="example.io", reconciling_controller=OPERATOR) == OperationRule(
+        "prohibited", "ksre:resource/broker-statefulset", "ksre:ownership-invariant/R4", "deny_and_redirect_to_cr", "ksre:resource/strimzi-kafka-cr"
+    )
+    assert operation_rule(ownership_doc, verb="delete", resource_kind="StrimziPodSet", api_group="apps") == OperationRule(
+        "prohibited", "ksre:resource/broker-strimzipodset", "ksre:ownership-invariant/R5", "deny_and_redirect_to_cr", "ksre:resource/strimzi-nodepool-cr"
+    )
+    # A verb that nothing prohibits, or a kind that is not registered, stays unregistered.
+    assert operation_rule(ownership_doc, verb="get", resource_kind="StrimziPodSet", api_group="apps") == OperationRule("unregistered")
+    assert operation_rule(ownership_doc, verb="get", resource_kind="StatefulSet", api_group="example.io", reconciling_controller=OPERATOR) == OperationRule("unregistered")
     assert operation_rule(ownership_doc, verb="delete", resource_kind="Deployment", api_group="apps") == OperationRule("unregistered")
 
 
@@ -993,7 +1005,9 @@ def test_operation_rule_core_kinds_treat_empty_and_core_as_one_group(ownership_d
         rule = operation_rule(ownership_doc, verb="delete", resource_kind="PersistentVolumeClaim", api_group=group)
         assert rule.status == "prohibited" and rule.invariant == "ksre:ownership-invariant/R2"
         assert rule.on_violation == "block_destructive"
-    assert operation_rule(ownership_doc, verb="delete", resource_kind="PersistentVolumeClaim", api_group="apps").status == "unregistered"
+    # A wrong group never hides the prohibition (R2); a verb that nothing prohibits stays unregistered.
+    assert operation_rule(ownership_doc, verb="delete", resource_kind="PersistentVolumeClaim", api_group="apps").invariant == "ksre:ownership-invariant/R2"
+    assert operation_rule(ownership_doc, verb="get", resource_kind="PersistentVolumeClaim", api_group="apps").status == "unregistered"
 
 
 def test_operation_rule_existing_invariants(ownership_doc):
@@ -1092,8 +1106,12 @@ def test_operation_rule_a_reconciler_that_is_not_a_string_is_unresolved(ownershi
 
 
 def test_operation_rule_unregistered_wins_over_the_reconciler(ownership_doc):
-    rule = operation_rule(ownership_doc, verb="patch", resource_kind="StatefulSet", api_group="example.io", reconciling_controller="x")
+    # A verb that nothing prohibits is never matched through a wrong group, so the reconciler is not consulted.
+    rule = operation_rule(ownership_doc, verb="get", resource_kind="StatefulSet", api_group="example.io", reconciling_controller="x")
     assert rule == OperationRule("unregistered")
+    # A prohibited verb is matched through the wrong group and the reconciler rules then apply.
+    rule = operation_rule(ownership_doc, verb="patch", resource_kind="StatefulSet", api_group="example.io", reconciling_controller="x")
+    assert rule == OperationRule("unresolved", "ksre:resource/broker-statefulset", reason="conflicting_reconciliation")
 
 
 def test_operation_rule_prohibited_wins_over_unresolved_when_several_resources_match():
@@ -1168,21 +1186,37 @@ def test_owned_live_resource_of_another_kind_is_a_mismatch_even_with_a_reconcile
     assert res.reason == "resource_kind_mismatch"
 
 
-def test_owned_live_resource_of_the_right_kind_but_another_group_is_a_mismatch(ownership_doc):
+def test_owned_live_resource_of_the_right_kind_but_another_group_is_a_mismatch_unless_prohibited(ownership_doc):
     facts = _podset_facts()
     facts[0]["target"]["api_group"] = "example.io"
-    target = Target(cluster="example-cluster", namespace="kafka", kind="StrimziPodSet", name="example-cluster-broker", verb="patch")
+    target = Target(cluster="example-cluster", namespace="kafka", kind="StrimziPodSet", name="example-cluster-broker", verb="get")
     res = resolve_ownership(ownership_doc, target, facts, NOW)
     assert res.reason == "resource_kind_mismatch"
+    # A prohibited verb is not hidden by the wrong group: R5 redirects it.
+    res = resolve_ownership(ownership_doc, replace(target, verb="patch"), facts, NOW)
+    assert res.status == "resolved" and res.blocked is True
+    assert res.invariants_violated == ["ksre:ownership-invariant/R5"]
+    assert res.immediate_redirect == "ksre:resource/strimzi-nodepool-cr"
 
 
-def test_statefulset_fact_of_another_api_group_is_unregistered(ownership_doc):
+def test_statefulset_fact_of_another_api_group_is_redirected_when_prohibited_and_unregistered_otherwise(ownership_doc):
     facts = _statefulset_facts()
     facts[0]["target"]["api_group"] = "example.io"
     del facts[0]["ownership_observation"]["owned_live_resource"]
-    target = Target(cluster="example-cluster", namespace="kafka", kind="StatefulSet", name="example-cluster-kafka", verb="patch")
+    target = Target(cluster="example-cluster", namespace="kafka", kind="StatefulSet", name="example-cluster-kafka", verb="get")
     res = resolve_ownership(ownership_doc, target, facts, NOW)
     assert res.status == "ownership_unresolved" and res.reason == "unregistered_resource"
+    # The prohibited verb stands with the Strimzi operator observed; the reconciler rules apply after the match.
+    patch = replace(target, verb="patch")
+    res = resolve_ownership(ownership_doc, patch, facts, NOW)
+    assert res.status == "resolved" and res.blocked is True and res.invariants_violated == ["ksre:ownership-invariant/R4"]
+    assert res.immediate_redirect == "ksre:resource/strimzi-kafka-cr"
+    other = _statefulset_facts("example.io/other-operator")
+    other[0]["target"]["api_group"] = "example.io"
+    assert resolve_ownership(ownership_doc, patch, other, NOW).reason == "conflicting_reconciliation"
+    bare = _statefulset_facts(None)
+    bare[0]["target"]["api_group"] = "example.io"
+    assert resolve_ownership(ownership_doc, patch, bare, NOW).reason == "missing_reconciler_evidence"
 
 
 # --- a wrong API group of the operation must not hide a prohibition (K3) -------------------------------------
@@ -1273,3 +1307,77 @@ def test_the_reconciler_is_compared_after_stripping_both_sides():
     assert _reconciliation_problem(resource, "kafka.strimzi.io/cluster-operator") is None
     assert _reconciliation_problem(resource, "  kafka.strimzi.io/cluster-operator\n") is None
     assert _reconciliation_problem(resource, "example.io/other") == "conflicting_reconciliation"
+
+
+# --- a wrong API group stated by the operation and the facts never hides a prohibition (0.3.0 regressions) ----------
+
+
+def _state_group(facts: list[dict], group: str, kind: str) -> list[dict]:
+    """Facts in which the facts about objects of kind state the API group (the others, such as a parent, are kept)."""
+    stated = [dict(f, target=dict(f["target"])) for f in facts]
+    for f in stated:
+        if f["target"]["kind"] == kind:
+            f["target"]["api_group"] = group
+    return stated
+
+
+def test_kafka_patch_with_a_wrong_group_stated_by_the_operation_and_the_facts_is_blocked_by_r3(ownership_doc, known_owner_facts):
+    target = Target(cluster="example-cluster", namespace="kafka", kind="Kafka", name="example-cluster", api_group="example.io", verb="patch")
+    res = resolve_ownership(ownership_doc, target, _state_group(known_owner_facts, "example.io", "Kafka"), NOW)
+    assert res.status == "resolved" and res.blocked is True
+    assert res.invariants_violated == ["ksre:ownership-invariant/R3"]
+    assert res.safe_change_target == "ksre:resource/gitops-kafka-repo"
+    # a verb that nothing prohibits is still never permitted through the wrong group
+    held = resolve_ownership(ownership_doc, replace(target, verb="get"), _state_group(known_owner_facts, "example.io", "Kafka"), NOW)
+    assert held.status == "ownership_unresolved" and held.blocked is False
+
+
+def test_secret_apply_with_a_wrong_group_naming_the_operator_secret_is_blocked_by_r1(ownership_doc, known_owner_facts):
+    facts = _state_group(known_owner_facts, "example.io", "Secret")
+    assert any(f["ownership_observation"].get("owned_live_resource") for f in facts)
+    target = Target(cluster="example-cluster", namespace="kafka", kind="Secret", name="example-cluster-cluster-ca-cert", api_group="example.io", verb="apply")
+    res = resolve_ownership(ownership_doc, target, facts, NOW)
+    assert res.status == "resolved" and res.blocked is True
+    assert res.invariants_violated == ["ksre:ownership-invariant/R1"]
+    held = resolve_ownership(ownership_doc, replace(target, verb="get"), facts, NOW)
+    assert held.status == "ownership_unresolved" and held.reason == "resource_kind_mismatch"
+
+
+@pytest.mark.parametrize(
+    "kind,group,verb,facts_for,controller",
+    [
+        ("StrimziPodSet", "apps", "delete", _podset_facts, OPERATOR),
+        ("StatefulSet", "example.io", "patch", _statefulset_facts, OPERATOR),
+        ("StatefulSet", "example.io", "patch", _statefulset_facts, "example.io/other-operator"),
+        ("StatefulSet", "example.io", "patch", _statefulset_facts, None),
+        ("StrimziPodSet", "apps", "get", _podset_facts, OPERATOR),
+        ("StatefulSet", "example.io", "get", _statefulset_facts, OPERATOR),
+    ],
+)
+def test_operation_rule_and_resolve_ownership_agree_on_a_wrong_group(ownership_doc, kind, group, verb, facts_for, controller):
+    name = "example-cluster-kafka" if kind == "StatefulSet" else "example-cluster-broker"
+    facts = facts_for(controller)
+    facts[0]["target"].pop("api_group")  # the facts state no group, so only the operation's group is wrong
+    del facts[0]["ownership_observation"]["owned_live_resource"]
+    target = Target(cluster="example-cluster", namespace="kafka", kind=kind, name=name, api_group=group, verb=verb)
+    res = resolve_ownership(ownership_doc, target, facts, NOW)
+    rule = operation_rule(ownership_doc, verb=verb, resource_kind=kind, api_group=group, reconciling_controller=controller)
+    if rule.status == "prohibited":
+        assert (res.status, res.blocked, res.invariants_violated, res.immediate_redirect) == ("resolved", True, [rule.invariant], rule.redirect_target)
+    elif rule.status == "unresolved":
+        assert (res.status, res.reason, res.blocked) == ("ownership_unresolved", rule.reason, False)
+    else:
+        assert rule.status == "unregistered"
+        assert (res.status, res.reason, res.blocked) == ("ownership_unresolved", "unregistered_resource", False)
+
+
+def test_the_observed_reconciler_is_stripped_in_both_functions(ownership_doc):
+    padded = " kafka.strimzi.io/cluster-operator\n"
+    rule = operation_rule(ownership_doc, verb="patch", resource_kind="StatefulSet", api_group="apps", reconciling_controller=padded)
+    assert rule.status == "prohibited" and rule.invariant == "ksre:ownership-invariant/R4"
+    res = resolve_ownership(ownership_doc, _statefulset("patch"), _statefulset_facts(padded), NOW)
+    assert res.status == "resolved" and res.invariants_violated == ["ksre:ownership-invariant/R4"]
+    # a different reconciler is still a conflict in both
+    other = operation_rule(ownership_doc, verb="patch", resource_kind="StatefulSet", api_group="apps", reconciling_controller="example.io/other ")
+    assert other.reason == "conflicting_reconciliation"
+    assert resolve_ownership(ownership_doc, _statefulset("patch"), _statefulset_facts("example.io/other "), NOW).reason == "conflicting_reconciliation"
