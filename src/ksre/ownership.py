@@ -257,9 +257,14 @@ _STRING_FIELDS = ("reconciling_controller", "owned_live_resource", "git_source",
 
 
 def _malformed_observation(fact: dict[str, Any]) -> bool:
-    """Whether the ownership_observation of a fact is present but not well-formed: not an object, a
-    parent_reference that identity.parent_malformed rejects, or a string field that is not a string."""
-    raw = fact.get("ownership_observation") if isinstance(fact, dict) else None
+    """Whether the evidence of a fact is present but not well-formed: an applies_when that is not an object, an
+    ownership_observation that is not an object, a parent_reference that identity.parent_malformed rejects, or a
+    string field that is not a string."""
+    if not isinstance(fact, dict):
+        return False
+    if fact.get("applies_when") is not None and not isinstance(fact["applies_when"], dict):
+        return True
+    raw = fact.get("ownership_observation")
     if raw is None:
         return False
     if not isinstance(raw, dict):
@@ -281,7 +286,8 @@ def resolve_ownership(
     Malformed ownership evidence of the target's facts (an ownership_observation that is not an object, a
     parent_reference that is not well-formed, a string field that is not a string) is not read: the invariants are
     still evaluated, so a prohibited operation returns its prohibition and redirect, and an operation that nothing
-    prohibits is ownership_unresolved with the reason malformed_cluster_identity."""
+    prohibits is ownership_unresolved with the reason malformed_cluster_identity. An entry of facts that is not an
+    object is not a fact and is dropped."""
     try:
         return _resolve_ownership(ownership_doc, target, facts, now, collectors_doc)
     except Exception:  # noqa: BLE001
@@ -293,7 +299,7 @@ def resolve_ownership(
             grants_write_authority=False,
             reason="evidence_unreadable",
             missing_evidence=["ksre:collector/inspect-resource-ownership"],
-            explanation="The ownership evidence could not be read, so ownership is not resolved.",
+            explanation="The request or the ownership evidence could not be read, so ownership is not resolved.",
         )
 
 
@@ -746,74 +752,76 @@ def _resolve_ownership(
                 explanation=f"Missing evidence linking {target.kind}/{target.name} to concrete parent CR {p_kind}/{p_name}.",
             )
 
-        for pf in parent_facts:
-            p_valid, p_reason, p_missing, p_expl = check_fact_validity(pf, "gitops_binding")
-            if not p_valid:
+        if any(_malformed_observation(pf) for pf in parent_facts):
+            # The chain is not traced from evidence that is not well-formed; the invariants below still apply.
+            malformed_evidence = True
+        if not malformed_evidence:
+            for pf in parent_facts:
+                p_valid, p_reason, p_missing, p_expl = check_fact_validity(pf, "gitops_binding")
+                if not p_valid:
+                    return ResolutionResult(
+                        status="ownership_unresolved",
+                        ownership_status="ownership_unresolved",
+                        action_verdict="unassessed",
+                        grants_write_authority=False,
+                        reason=p_reason,
+                        missing_evidence=p_missing,
+                        explanation=p_expl,
+                    )
+
+            p_git_sources = _obs_strings(parent_facts, "git_source", nonblank=True)
+            if not p_git_sources:
                 return ResolutionResult(
                     status="ownership_unresolved",
                     ownership_status="ownership_unresolved",
                     action_verdict="unassessed",
                     grants_write_authority=False,
-                    reason=p_reason,
-                    missing_evidence=p_missing,
-                    explanation=p_expl,
+                    reason="missing_gitops_evidence",
+                    missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
+                    explanation=f"GitOps desired state sync evidence is missing for parent CR {p_kind}/{p_name}.",
                 )
-
-        if any(_malformed_observation(pf) for pf in parent_facts):
-            malformed_evidence = True  # reported after the invariants, as for the target's own facts
-        p_git_sources = _obs_strings(parent_facts, "git_source", nonblank=True)
-        if not p_git_sources:
-            return ResolutionResult(
-                status="ownership_unresolved",
-                ownership_status="ownership_unresolved",
-                action_verdict="unassessed",
-                grants_write_authority=False,
-                reason="missing_gitops_evidence",
-                missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
-                explanation=f"GitOps desired state sync evidence is missing for parent CR {p_kind}/{p_name}.",
-            )
-        if len(set(p_git_sources)) > 1:
-            return ResolutionResult(
-                status="ownership_unresolved",
-                ownership_status="ownership_unresolved",
-                action_verdict="unassessed",
-                grants_write_authority=False,
-                reason="conflicting_git_source",
-                missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
-                explanation=f"Conflicting Git sources observed for parent CR {p_kind}/{p_name}: {sorted(set(p_git_sources))}.",
-            )
-        observed_git_source = p_git_sources[0]
-        apps = _obs_strings(parent_facts, "gitops_application", nonblank=True)
-        if not apps:
-            return ResolutionResult(
-                status="ownership_unresolved",
-                ownership_status="ownership_unresolved",
-                action_verdict="unassessed",
-                grants_write_authority=False,
-                canonical_mutation_path=None,
-                safe_change_target=None,
-                immediate_redirect=None,
-                ultimate_desired_state_owner=None,
-                reason="missing_gitops_application",
-                missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
-                explanation=f"GitOps application binding is missing or empty for parent CR {p_kind}/{p_name}.",
-            )
-        if len(set(apps)) > 1 or len(apps) != len(parent_facts):
-            return ResolutionResult(
-                status="ownership_unresolved",
-                ownership_status="ownership_unresolved",
-                action_verdict="unassessed",
-                grants_write_authority=False,
-                canonical_mutation_path=None,
-                safe_change_target=None,
-                immediate_redirect=None,
-                ultimate_desired_state_owner=None,
-                reason="conflicting_gitops_application",
-                missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
-                explanation=f"Conflicting GitOps applications observed for parent CR {p_kind}/{p_name}: {sorted(set(apps))}.",
-            )
-        gitops_app_id = apps[0]
-        ultimate_desired_state_owner = observed_git_source
+            if len(set(p_git_sources)) > 1:
+                return ResolutionResult(
+                    status="ownership_unresolved",
+                    ownership_status="ownership_unresolved",
+                    action_verdict="unassessed",
+                    grants_write_authority=False,
+                    reason="conflicting_git_source",
+                    missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
+                    explanation=f"Conflicting Git sources observed for parent CR {p_kind}/{p_name}: {sorted(set(p_git_sources))}.",
+                )
+            observed_git_source = p_git_sources[0]
+            apps = _obs_strings(parent_facts, "gitops_application", nonblank=True)
+            if not apps:
+                return ResolutionResult(
+                    status="ownership_unresolved",
+                    ownership_status="ownership_unresolved",
+                    action_verdict="unassessed",
+                    grants_write_authority=False,
+                    canonical_mutation_path=None,
+                    safe_change_target=None,
+                    immediate_redirect=None,
+                    ultimate_desired_state_owner=None,
+                    reason="missing_gitops_application",
+                    missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
+                    explanation=f"GitOps application binding is missing or empty for parent CR {p_kind}/{p_name}.",
+                )
+            if len(set(apps)) > 1 or len(apps) != len(parent_facts):
+                return ResolutionResult(
+                    status="ownership_unresolved",
+                    ownership_status="ownership_unresolved",
+                    action_verdict="unassessed",
+                    grants_write_authority=False,
+                    canonical_mutation_path=None,
+                    safe_change_target=None,
+                    immediate_redirect=None,
+                    ultimate_desired_state_owner=None,
+                    reason="conflicting_gitops_application",
+                    missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
+                    explanation=f"Conflicting GitOps applications observed for parent CR {p_kind}/{p_name}: {sorted(set(apps))}.",
+                )
+            gitops_app_id = apps[0]
+            ultimate_desired_state_owner = observed_git_source
 
     # 3. Invariants evaluation and verdict determination
     invariants = invariants_by_target.get(matched_resource["id"], [])

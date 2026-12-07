@@ -1559,3 +1559,59 @@ def test_the_backstop_fails_closed(ownership_doc, monkeypatch):
     monkeypatch.setattr(ownership, "_resolve_ownership", lambda *a, **k: 1 / 0)
     res = resolve_ownership(ownership_doc, _statefulset("get"), _statefulset_facts(), NOW)
     assert res.status == "ownership_unresolved" and res.reason == "evidence_unreadable" and res.blocked is False
+
+
+# --- malformed parent-fact evidence and applies_when hold, but never hide a prohibition ----------------------------
+
+
+def _cases_with_parent_facts(known_owner_facts):
+    secret = [dict(f, ownership_observation=dict(f["ownership_observation"])) for f in known_owner_facts]
+    sts = [dict(f, ownership_observation=dict(f["ownership_observation"])) for f in _statefulset_facts()]
+    return {
+        "Secret": ("example-cluster-cluster-ca-cert", "", secret, "ksre:ownership-invariant/R1"),
+        "StatefulSet": ("example-cluster-kafka", "apps", sts, "ksre:ownership-invariant/R4"),
+    }
+
+
+@pytest.mark.parametrize("field,value", [("gitops_application", True), ("gitops_application", 5), ("git_source", 5)])
+@pytest.mark.parametrize("kind", ["Secret", "StatefulSet"])
+def test_malformed_parent_fact_evidence_never_hides_a_prohibition(ownership_doc, known_owner_facts, kind, field, value):
+    name, group, facts, inv = _cases_with_parent_facts(known_owner_facts)[kind]
+    facts[1]["ownership_observation"][field] = value  # the parent Kafka fact
+    target = Target(cluster="example-cluster", namespace="kafka", kind=kind, name=name, api_group=group, verb="delete")
+    res = resolve_ownership(ownership_doc, target, facts, NOW)
+    assert res.status == "resolved" and res.blocked is True and res.invariants_violated == [inv]
+    assert res.immediate_redirect
+    held = resolve_ownership(ownership_doc, replace(target, verb="get"), facts, NOW)
+    assert held.status == "ownership_unresolved" and held.reason == "malformed_cluster_identity" and held.blocked is False
+
+
+@pytest.mark.parametrize("value", ["OutOfSync", 5, ["sync_state"], True])
+def test_a_non_object_applies_when_is_malformed_evidence(ownership_doc, known_owner_facts, value):
+    facts = [dict(f) for f in known_owner_facts]
+    facts[0]["applies_when"] = value
+    target = Target(cluster="example-cluster", namespace="kafka", kind="Secret", name="example-cluster-cluster-ca-cert", verb="get")
+    res = resolve_ownership(ownership_doc, target, facts, NOW)
+    assert res.status == "ownership_unresolved" and res.reason == "malformed_cluster_identity" and res.blocked is False
+    blocked = resolve_ownership(ownership_doc, _secret_target(), facts, NOW)
+    assert blocked.status == "resolved" and blocked.blocked is True and blocked.invariants_violated == ["ksre:ownership-invariant/R1"]
+
+
+@pytest.mark.parametrize("breakage", ["observation", "reconciler"])
+def test_a_statefulset_delete_whose_only_reconciler_evidence_is_malformed_is_held_by_the_reconciler_rules(ownership_doc, breakage):
+    facts = [dict(f, ownership_observation=dict(f["ownership_observation"])) for f in _statefulset_facts()]
+    if breakage == "observation":
+        facts[0]["ownership_observation"] = "x"
+    else:
+        facts[0]["ownership_observation"]["reconciling_controller"] = ["kafka.strimzi.io/cluster-operator"]
+    res = resolve_ownership(ownership_doc, _statefulset("delete"), facts, NOW)
+    assert res.status == "ownership_unresolved" and res.reason == "missing_reconciler_evidence" and res.blocked is False
+
+
+@pytest.mark.parametrize("target", [{"cluster": "k", "namespace": "n", "kind": 5, "name": "t", "verb": "get"}, {"kind": ["x"]}])
+def test_an_unreadable_request_fails_closed_with_a_matching_explanation(ownership_doc, target):
+    res = resolve_ownership(ownership_doc, target, _statefulset_facts(), NOW)
+    assert res.status == "ownership_unresolved" and res.blocked is False
+    assert res.reason in ("evidence_unreadable", "no_evidence_for_target")
+    if res.reason == "evidence_unreadable":
+        assert "request" in res.explanation

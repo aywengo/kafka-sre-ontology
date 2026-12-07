@@ -264,7 +264,7 @@ to `verified_preconditions`.
 that name the collector and the Kafka cluster names that did not bind. `ksre.ownership.resolve_ownership`
 returns `ownership_unresolved` with the reason `conflicting_cluster_identity` (or `malformed_cluster_identity`) for a target whose
 evidence conflicts this way, unless an ownership invariant prohibits the operation: a conflict never hides
-a prohibition. Malformed ownership evidence of the target's facts (an `ownership_observation` that is not an object, a `parent_reference` that is not well-formed, a string field that is not a string) is never read and never raises: a prohibited operation still returns its prohibition and redirect, any other operation is `ownership_unresolved` with `malformed_cluster_identity`, and an unexpected error fails closed with `evidence_unreadable`.
+a prohibition. Malformed ownership evidence of the target's facts (an `ownership_observation` that is not an object, a `parent_reference` that is not well-formed, a string field that is not a string) is never read and never raises: a prohibited operation still returns its prohibition and redirect when the match and the reconciler rules do not depend on the malformed field (otherwise the result is the hold those rules give, for example `missing_reconciler_evidence` for a `StatefulSet` whose only reconciler evidence is malformed), any other operation is `ownership_unresolved` with `malformed_cluster_identity`, and an unexpected error, such as a request that cannot be read, fails closed with `evidence_unreadable`. An `applies_when` that is not an object is malformed evidence too, and an entry of `facts` that is not an object is not a fact and is dropped.
 
 ### Evidence fields the evaluators read
 
