@@ -6,7 +6,7 @@ or conflicting evidence, and identifies safe GitOps mutation paths.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -219,7 +219,8 @@ def _reconciliation_problem(resource: dict[str, Any], reconciling_controller: An
     if not observed:
         return "missing_reconciler_evidence" if resource.get("requires_reconciler_evidence") is True else None
     expected = resource.get("reconciled_by")
-    if isinstance(expected, str) and expected and reconciling_controller != expected:
+    expected = expected.strip() if isinstance(expected, str) else ""
+    if expected and observed != expected:
         return "conflicting_reconciliation"
     return None
 
@@ -397,24 +398,33 @@ def resolve_ownership(
         if "owned_live_resource" in f.get("ownership_observation", {})
     }
     # A registered resource is the matched resource only when it is of the target's kind and its API group is
-    # compatible with every group that the target and its matched facts state.
-    stated_groups = [target.api_group] + [
-        (f.get("target") or {}).get("api_group", "") for f in target_facts
-    ]
-    stated_groups = [g for g in stated_groups if isinstance(g, str)]
+    # compatible with every group that the target and its matched facts state. The one exception: a resource of the
+    # target's kind whose group is incompatible only through the API group of the operation is still matched when one
+    # of its invariants prohibits the operation with that group ignored, so a wrong group never hides a prohibition.
+    fact_groups = [(f.get("target") or {}).get("api_group", "") for f in target_facts]
+    fact_groups = [g for g in fact_groups if isinstance(g, str)]
+    stated_groups = ([target.api_group] if isinstance(target.api_group, str) else []) + fact_groups
+    group_free_target = replace(target, api_group="")
+
+    def kind_matches(r: dict[str, Any]) -> bool:
+        return isinstance(r.get("kind"), str) and r["kind"].casefold() == target.kind.casefold()
 
     def fits_target(r: dict[str, Any]) -> bool:
         group = r.get("group") if isinstance(r.get("group"), str) else ""
+        return kind_matches(r) and all(_groups_compatible(target.kind, group, g) for g in stated_groups)
+
+    def prohibited_without_group(r: dict[str, Any]) -> bool:
+        group = r.get("group") if isinstance(r.get("group"), str) else ""
         return (
-            isinstance(r.get("kind"), str)
-            and r["kind"].casefold() == target.kind.casefold()
-            and all(_groups_compatible(target.kind, group, g) for g in stated_groups)
+            kind_matches(r)
+            and all(_groups_compatible(target.kind, group, g) for g in fact_groups)
+            and any(is_operation_prohibited(group_free_target, inv) for inv in invariants_by_target.get(r.get("id"), []))
         )
 
     matched_resource = None
     named = [resources_by_id[i] for i in sorted(map(str, observed_resource_ids)) if i in resources_by_id]
     if named:
-        compatible = [r for r in named if fits_target(r)]
+        compatible = [r for r in named if fits_target(r)] or [r for r in named if prohibited_without_group(r)]
         if not compatible:
             return ResolutionResult(
                 status="ownership_unresolved",
@@ -431,8 +441,13 @@ def resolve_ownership(
         matched_resource = compatible[0]
     if not matched_resource:
         candidates = [r for r in ownership_doc.get("resources", []) if fits_target(r)]
+        if not candidates:
+            candidates = [r for r in ownership_doc.get("resources", []) if prohibited_without_group(r)]
         if len(candidates) == 1:
             matched_resource = candidates[0]
+
+    # The operation's API group is ignored for the match, and for the invariants below, only on this path.
+    ignore_operation_group = matched_resource is not None and not fits_target(matched_resource)
 
     if not matched_resource:
         return ResolutionResult(
@@ -737,7 +752,7 @@ def resolve_ownership(
     blocked = False
 
     for inv in invariants:
-        if is_operation_prohibited(target, inv):
+        if is_operation_prohibited(group_free_target if ignore_operation_group else target, inv):
             blocked = True
             violated_invariants.append(inv["id"])
             prohibited_actions.extend(inv.get("prohibited_actions", []))

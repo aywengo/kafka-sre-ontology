@@ -189,9 +189,11 @@ def _cluster_identity_binding(action: dict[str, Any]) -> dict[str, Any] | None |
     ci = tb.get("cluster_identity") if isinstance(tb, dict) else None
     if not isinstance(ci, dict):
         return _UNUSABLE_BINDING
-    collector, bound = ci.get("identity_collector"), ci.get("bound_collectors")
+    collector, bound, label = ci.get("identity_collector"), ci.get("bound_collectors"), ci.get("label")
     if (
-        not isinstance(collector, str)
+        not isinstance(label, str)
+        or not label.strip()
+        or not isinstance(collector, str)
         or not collector
         or not isinstance(bound, list)
         or not bound
@@ -199,7 +201,7 @@ def _cluster_identity_binding(action: dict[str, Any]) -> dict[str, Any] | None |
     ):
         return _UNUSABLE_BINDING
     return {
-        "label": str(ci.get("label") or ""),
+        "label": label,
         "identity_collector": collector,
         "bound_collectors": list(bound),
     }
@@ -215,12 +217,12 @@ def _identity_precondition(action: dict[str, Any], label: str) -> str | None:
 
 def _stated_kafka_cluster(fact: dict[str, Any], fact_t: dict[str, Any]) -> str:
     """The Kafka cluster a fact declares: kafka_cluster at its top level or on its target, else the name of a
-    target of kind Kafka (kind compared case-insensitively) in the group "" or kafka.strimzi.io."""
+    target of kind Kafka or KafkaCluster (kind compared case-insensitively) in the group "" or kafka.strimzi.io."""
     explicit = str(fact.get("kafka_cluster") or fact_t.get("kafka_cluster") or "").strip()
     if explicit:
         return explicit
     kind = fact_t.get("kind")
-    if isinstance(kind, str) and kind.casefold() == "kafka":
+    if isinstance(kind, str) and kind.casefold() in ("kafka", "kafkacluster"):
         raw_group = fact_t.get("api_group")
         group = (raw_group if isinstance(raw_group, str) else "").strip().lower()
         if group in identity.KAFKA_API_GROUPS:
@@ -300,7 +302,8 @@ def _validate_bound_approval(
 
     # 3. Plan revision check: mandatory non-empty string, exact match
     if not expected_plan_revision or not str(expected_plan_revision).strip():
-        return False, "Plan revision was omitted from evaluation call; mandatory for approval binding", "approval_mismatch"
+        # The approval cannot be checked at all without it: a missing input, not an approval that does not match.
+        return False, "Plan revision was omitted from evaluation call; mandatory for approval binding", "pending_gateway_verification"
     if not app_rev or str(app_rev).strip() != str(expected_plan_revision).strip():
         return False, f"Approval plan revision mismatch: expected {expected_plan_revision!r}, got {app_rev!r}", "approval_mismatch"
 
@@ -513,6 +516,7 @@ def evaluate_action_preconditions(
     identity_source: str | None = None
     binding_failure: str | None = None
     rejected: set[str] = set()
+    unidentified: set[str] = set()  # bound collectors with evidence whose Kafka cluster identity is not established
     if raw_binding is _UNUSABLE_BINDING:
         binding_failure = (
             f"The target binding declaration of action {action_id} is unusable (it is not the documented shape), "
@@ -592,9 +596,21 @@ def evaluate_action_preconditions(
             # Check internal consistency between fact top-level and fact.target fields
             # Note: For inspect-storage-status, do NOT drop the record here so that
             # _eval_delete_broker_pvc can evaluate internal contradictions and poison the binding.
+            # A bound non-identity collector under an active binding: evidence that contradicts itself about the
+            # target's own Kafka cluster is not established (it could concern that cluster), not other-cluster.
+            self_contradiction = (
+                binding is not None
+                and bool(bound_kc)
+                and col_id in binding["bound_collectors"]
+                and col_id != binding["identity_collector"]
+            )
             if col_id != "ksre:collector/inspect-storage-status":
                 if raw_fact_kc is not None and raw_target_kc is not None:
-                    if str(raw_fact_kc).strip() != str(raw_target_kc).strip():
+                    a, b = str(raw_fact_kc).strip(), str(raw_target_kc).strip()
+                    if a != b:
+                        if self_contradiction and bound_kc in (a, b):
+                            rejected.add(f"{col_id}: evidence states contradicting Kafka clusters, one of them {bound_kc!r}")
+                            unidentified.add(col_id)
                         continue
 
             # For Kafka CR observations (kind == "Kafka" / "KafkaCluster"):
@@ -603,6 +619,9 @@ def evaluate_action_preconditions(
             if fact_kind in ("Kafka", "KafkaCluster"):
                 if explicit_kc and fact_name and explicit_kc != fact_name:
                     # Internally inconsistent Kafka CR observation (e.g. name="analytics" and kafka_cluster="payments")
+                    if self_contradiction and bound_kc in (explicit_kc, fact_name):
+                        rejected.add(f"{col_id}: evidence states contradicting Kafka clusters, one of them {bound_kc!r}")
+                        unidentified.add(col_id)
                     continue
                 fact_kc = explicit_kc or fact_name
             else:
@@ -625,6 +644,9 @@ def evaluate_action_preconditions(
                 stated = "" if col_id == binding["identity_collector"] else _stated_kafka_cluster(fact, fact_t)
                 if not is_resolved and observed.reason == identity.CONFLICTING_IDENTITY:
                     rejected.add(f"{col_id}: evidence for an object whose Kafka cluster identity is conflicting")
+                    if col_id != binding["identity_collector"]:
+                        # The object could belong to the target's Kafka cluster: the evidence is not ignorable.
+                        unidentified.add(col_id)
                     continue
                 if is_resolved and observed.kafka_cluster != bound_kc:
                     rejected.add(
@@ -636,10 +658,19 @@ def evaluate_action_preconditions(
                         rejected.add(f"{col_id}: evidence for an object whose Kafka cluster identity is not established")
                         continue
                 elif stated and stated != bound_kc:
-                    rejected.add(f"{col_id}: evidence for Kafka cluster {stated!r}, not {bound_kc!r}")
+                    if is_resolved:
+                        # The object is observed in the target's cluster but the fact says otherwise: it contradicts
+                        # itself, so it is not positively other-cluster evidence.
+                        rejected.add(
+                            f"{col_id}: evidence states Kafka cluster {stated!r} for an object of Kafka cluster {bound_kc!r}"
+                        )
+                        unidentified.add(col_id)
+                    else:
+                        rejected.add(f"{col_id}: evidence for Kafka cluster {stated!r}, not {bound_kc!r}")
                     continue
                 elif not stated and not is_resolved:
                     rejected.add(f"{col_id}: evidence states no Kafka cluster identity")
+                    unidentified.add(col_id)
                     continue
                 observed_collectors.add(col_id)
                 fresh_facts.append(fact)
@@ -671,6 +702,11 @@ def evaluate_action_preconditions(
 
     missing_collectors = [c for c in required_collectors if c not in observed_collectors]
     evidence_present = [c for c in required_collectors if c in observed_collectors]
+    unidentified_checks = [
+        f"Evidence of collector {c} in the target's namespace has no established Kafka cluster identity "
+        "and could concern the target's Kafka cluster"
+        for c in sorted(unidentified)
+    ]
     binding_fields: dict[str, Any] = {
         "target_kafka_cluster": bound_kc,
         "cluster_identity_source": identity_source,
@@ -695,6 +731,7 @@ def evaluate_action_preconditions(
 
     if missing_collectors:
         missing_preconditions = [f"Missing fresh telemetry from required collector {c}" for c in missing_collectors]
+        missing_preconditions.extend(unidentified_checks)
         return ActionEvaluationResult(
             action_id=action_id,
             status="preconditions_unmet",
@@ -734,6 +771,10 @@ def evaluate_action_preconditions(
         else:
             for p in action.get("preconditions", []):
                 unverified_checks.append(f"Precondition unverified from facts: {p}")
+
+    for check in unidentified_checks:
+        if check not in unverified_checks:
+            unverified_checks.append(check)
 
     if binding is not None and bound_kc and norm_target is not None:
         # The identity of the target was established and matches: the precondition the model states for it holds.

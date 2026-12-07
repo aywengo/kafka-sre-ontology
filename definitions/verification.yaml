@@ -370,12 +370,23 @@ terms:
         text: >
           The result of evaluating an action is reported as follows. Ready for
           execution is pass with claim status observed. An approval that is absent,
-          invalid or expired, reached only after every deterministic precondition held,
-          is approval-required (R7). A precondition observed to fail is
+          does not match the action, its target, its plan revision or its verified
+          preconditions, or has expired, reached only after every deterministic
+          precondition held, is approval-required (R7). An approval that could not be
+          checked, because the gateway has not verified it or the plan revision is
+          missing, is missing-precondition (R4). A precondition observed to fail is
           precondition-failed (R6). A precondition or input that could not be
           evaluated, including a target of the wrong kind, a target whose Kafka cluster
           identity is not established, and evidence that does not bind, is
-          missing-precondition (R4). An action blocked by an ownership invariant with
-          no verified redirect target is ownership-violation and block. A status is not
-          trusted alone: pass and approval-required need no failed, missing or
-          unverified precondition in the result.
+          missing-precondition (R4). Evidence of a bound collector for another Kafka
+          cluster than the target's is ignored, but evidence in the target's namespace
+          whose Kafka cluster identity is not established leaves the result unverified.
+          The kafka_cluster that a collector states on evidence is its own observation,
+          the strimzi.io/cluster label of the object the evidence is about or the Kafka
+          cluster it queried, and never a value taken from the request; the evaluator
+          cross-checks it against the identity collector whenever that has evidence for
+          the same object, and rejects the evidence when they disagree. An action
+          blocked by an ownership invariant with no verified redirect target is
+          ownership-violation and block. A status is not trusted alone: pass and
+          approval-required need no failed, missing or unverified precondition in the
+          result.

@@ -392,6 +392,17 @@ def test_health_without_any_identity_does_not_bind(doc):
     assert r.rejected_evidence == [f"{HEALTH}: {NO_IDENTITY}"]
 
 
+MISSING = "ksre:violation-category/missing-precondition"
+FAILED = "ksre:violation-category/precondition-failed"
+
+
+def unidentified_check(collector):
+    return (
+        f"Evidence of collector {collector} in the target's namespace has no established Kafka cluster identity "
+        "and could concern the target's Kafka cluster"
+    )
+
+
 def test_evidence_of_an_object_with_a_conflicting_identity_never_binds_even_when_it_states_ours(doc):
     conflicted = [
         own("Pod", "example-a-broker-9", label="example-a", parent={"kind": "StrimziPodSet", "name": "ps9"}),
@@ -399,8 +410,12 @@ def test_evidence_of_an_object_with_a_conflicting_identity_never_binds_even_when
     ]
     peer = peer_health("example-a-broker-9", kafka_cluster="example-a", restarting=True)
     r = run(doc, [health(), pod_label(), isr("example-a"), peer, *conflicted])
-    assert r.status == "ready_for_execution"
+    # Not passed to the evaluators, but not ignorable either: the object could belong to our cluster (K1).
+    assert r.status == "pending_gateway_verification"
+    assert r.failed_preconditions == []
+    assert r.unverified_checks == [unidentified_check(HEALTH)]
     assert f"{HEALTH}: evidence for an object whose Kafka cluster identity is conflicting" in r.rejected_evidence
+    assert [v["code"] for v in actions.action_verdict(r, "tool-execution")["violations"]] == [MISSING]
 
 
 def test_isr_identity_may_come_from_the_label_of_its_object_alone(doc):
@@ -471,3 +486,239 @@ def test_an_unusable_target_binding_declaration_fails_closed(doc, declaration):
 def test_the_shipped_declaration_binds_the_three_collectors():
     entry = next(a for a in actions.load_actions_doc()["actions"] if a["id"] == ACTION)
     assert entry["target_binding"]["cluster_identity"]["bound_collectors"] == [ISR, HEALTH, OWN]
+
+
+# --- evidence whose Kafka cluster identity is not established is not ignorable (K1) ---------------------------
+
+
+def own_ready(*extra):
+    """Everything about the target's own cluster verifies; the extra facts are the only difference."""
+    return [health(), pod_label(), isr("example-a"), *extra]
+
+
+def assert_unverified(r, collector, *, tool="block", proposal="repair"):
+    assert r.status == "pending_gateway_verification"
+    assert r.unverified_checks == [unidentified_check(collector)]
+    assert r.evidence_present == [HEALTH, ISR, OWN] and r.failed_preconditions == []
+    t, p = actions.action_verdict(r, "tool-execution"), actions.action_verdict(r, "proposal")
+    assert (t["verdict"], p["verdict"]) == (tool, proposal)
+    assert [v["code"] for v in t["violations"]] == [MISSING] and t["claim_status"] == "unverified"
+
+
+def test_a_degraded_peer_with_no_identity_leaves_the_result_unverified(doc):
+    peer = peer_health("example-a-broker-1", ready=False, degraded=True)
+    r = run(doc, own_ready(peer))
+    assert_unverified(r, HEALTH)
+    assert r.rejected_evidence == [f"{HEALTH}: {NO_IDENTITY}"]
+
+
+def test_an_unhealthy_strimzipodset_with_no_identity_leaves_the_result_unverified(doc):
+    podset = base(HEALTH, "StrimziPodSet", "example-peer-set", cluster_brokers_healthy=False)
+    r = run(doc, own_ready(podset))
+    assert_unverified(r, HEALTH)
+    assert r.rejected_evidence == [f"{HEALTH}: {NO_IDENTITY}"]
+
+
+def test_an_under_replicated_isr_fact_with_no_identity_leaves_the_result_unverified(doc):
+    r = run(doc, own_ready(base(ISR, "Pod", "example-a-broker-1", urp_count=4)))
+    assert_unverified(r, ISR)
+    assert r.rejected_evidence == [f"{ISR}: {NO_IDENTITY}"]
+
+
+def test_a_conflicting_peer_that_reports_restarting_leaves_the_result_unverified(doc):
+    conflicted = [
+        own("Pod", "example-a-broker-1", label="example-a", parent={"kind": "StrimziPodSet", "name": "example-peer-set"}),
+        own("StrimziPodSet", "example-peer-set", parent={"kind": "Kafka", "name": "example-b"}),
+    ]
+    r = run(doc, own_ready(peer_health("example-a-broker-1", restarting=True), *conflicted))
+    assert_unverified(r, HEALTH)
+    assert f"{HEALTH}: evidence for an object whose Kafka cluster identity is conflicting" in r.rejected_evidence
+
+
+def test_the_unverified_check_is_deduplicated_and_in_a_deterministic_order(doc):
+    facts = own_ready(
+        peer_health("example-a-broker-1", ready=False),
+        peer_health("example-a-broker-2", degraded=True),
+        base(ISR, "Pod", "example-a-broker-1", urp_count=4),
+    )
+    r = run(doc, facts)
+    assert r.unverified_checks == [unidentified_check(HEALTH), unidentified_check(ISR)]
+    assert run(doc, list(reversed(facts))).unverified_checks == r.unverified_checks
+
+
+def test_unidentified_evidence_beside_a_failed_precondition_is_failed_and_missing(doc):
+    r = run(doc, [health(), pod_label(), isr("example-a", 3), peer_health("example-a-broker-1", ready=False)])
+    assert r.status == "blocked_precondition"
+    assert any("found 3" in f for f in r.failed_preconditions)
+    assert r.unverified_checks == [unidentified_check(HEALTH)]
+    t = actions.action_verdict(r, "tool-execution")
+    assert [v["code"] for v in t["violations"]] == [MISSING, FAILED] and t["claim_status"] == "unverified"
+    assert (t["verdict"], actions.action_verdict(r, "proposal")["verdict"]) == ("block", "repair")
+
+
+def test_unidentified_evidence_never_hides_behind_a_missing_required_collector(doc):
+    # The ISR collector has no bound evidence: preconditions_unmet carries the same information.
+    r = run(doc, [health(), pod_label(), base(ISR, "Pod", "example-a-broker-1", urp_count=4)])
+    assert r.status == "preconditions_unmet"
+    assert r.missing_preconditions == [f"Missing fresh telemetry from required collector {ISR}", unidentified_check(ISR)]
+    assert r.unverified_checks == []
+    t = actions.action_verdict(r, "tool-execution")
+    assert [v["code"] for v in t["violations"]] == [MISSING] and t["verdict"] == "block"
+    assert actions.action_verdict(r, "proposal")["verdict"] == "repair"
+
+
+def test_evidence_positively_for_another_cluster_stays_silent(doc):
+    other = [
+        other_pod_label(),
+        peer_health(OTHER_POD, restarting=True, phase="CrashLoopBackOff"),  # resolves to example-b
+        peer_health("example-a-broker-1", kafka_cluster="example-b", degraded=True),  # states example-b
+        isr("example-b", 5),
+    ]
+    r = run(doc, own_ready(*other))
+    assert r.status == "ready_for_execution" and r.unverified_checks == []
+    assert actions.action_verdict(r, "tool-execution")["verdict"] == "pass"
+    assert len(r.rejected_evidence) == 4
+
+
+def test_unrelated_ownership_evidence_without_identity_adds_no_unverified_check(doc):
+    r = run(doc, own_ready(own("ConfigMap", "example-config")))
+    assert r.status == "ready_for_execution" and r.unverified_checks == []
+    assert r.rejected_evidence == [f"{OWN}: evidence for an object whose Kafka cluster identity is not established"]
+
+
+def test_a_conflicting_object_of_the_identity_collector_adds_no_unverified_check(doc):
+    conflicted = [
+        own("Pod", "example-a-broker-9", label="example-a", parent={"kind": "StrimziPodSet", "name": "ps9"}),
+        own("StrimziPodSet", "ps9", parent={"kind": "Kafka", "name": "example-b"}),
+    ]
+    r = run(doc, own_ready(*conflicted))
+    assert r.status == "ready_for_execution" and r.unverified_checks == []
+
+
+# --- K5 -------------------------------------------------------------------------------------------------------
+
+
+def test_the_stated_cluster_of_a_kafkacluster_kind_fact_is_its_name():
+    fact = base(ISR, "KafkaCluster", "example-a", urp_count=0)
+    assert actions._stated_kafka_cluster(fact, fact["target"]) == "example-a"
+    fact["target"]["kind"] = "kafkacluster"
+    assert actions._stated_kafka_cluster(fact, fact["target"]) == "example-a"
+    fact["target"]["api_group"] = "example.com"
+    assert actions._stated_kafka_cluster(fact, fact["target"]) == ""
+
+
+def test_same_cluster_evidence_of_the_kafkacluster_spelling_binds(doc):
+    r = run(doc, [health(), pod_label(), base(ISR, "KafkaCluster", "example-a", urp_count=0)])
+    assert r.status == "ready_for_execution" and r.rejected_evidence == []
+
+
+@pytest.mark.parametrize("label", [None, "", "  ", 7, ["strimzi.io/cluster"]])
+def test_a_declaration_without_a_usable_label_fails_closed(doc, label):
+    broken = copy.deepcopy(doc)
+    decl = next(a for a in broken["actions"] if a["id"] == ACTION)["target_binding"]["cluster_identity"]
+    if label is None:
+        decl.pop("label")
+    else:
+        decl["label"] = label
+    r = run(broken, [health(), pod_label(), isr("example-a")])
+    assert r.status == "preconditions_unmet"
+    assert len(r.missing_preconditions) == 1 and "unusable" in r.missing_preconditions[0]
+    assert actions.action_verdict(r, "tool-execution")["verdict"] == "block"
+
+
+# --- K4: a missing plan_revision makes an approval unverifiable --------------------------------------------------
+
+
+def _approval(**kw):
+    rec = {
+        "action_id": ACTION,
+        "target": {"cluster": K8S, "namespace": NS, "kind": "Pod", "name": POD},
+        "plan_revision": "rev-1",
+        "preconditions": [],
+        "expires_at": "2026-12-01T00:00:00Z",
+        "approver": "example-approver",
+        "verified_by_gateway": True,
+    }
+    return {**rec, **kw}
+
+
+def test_an_approval_without_a_plan_revision_in_the_call_is_pending_gateway_verification():
+    now = actions._parse_time(NOW)
+    for missing in (None, "", "  "):
+        ok, reason, status = actions._validate_bound_approval(_approval(), ACTION, TARGET, missing, [], now)
+        assert (ok, status) == (False, "pending_gateway_verification") and "Plan revision" in reason
+    # The other returns are unchanged.
+    assert actions._validate_bound_approval(_approval(plan_revision="rev-2"), ACTION, TARGET, "rev-1", [], now)[2] == "approval_mismatch"
+    assert actions._validate_bound_approval(_approval(expires_at="2026-11-01T00:00:00Z"), ACTION, TARGET, "rev-1", [], now)[2] == "approval_expired"
+    assert actions._validate_bound_approval(_approval(verified_by_gateway=False), ACTION, TARGET, "rev-1", [], now)[2] == "pending_gateway_verification"
+    assert actions._validate_bound_approval(_approval(), ACTION, TARGET, "rev-1", [], now)[0] is True
+
+
+def test_the_missing_plan_revision_is_not_reachable_through_the_evaluation(doc, monkeypatch):
+    # Ownership clearance also needs the plan revision, so without it the evaluation stops at an unverified check
+    # before the approval is looked at. Force the approval step by clearing ownership, to see how it is reported.
+    needs_approval = copy.deepcopy(doc)
+    next(a for a in needs_approval["actions"] if a["id"] == ACTION)["requires_human_approval"] = True
+    facts = [health(), pod_label(), isr("example-a")]
+    r = run(needs_approval, facts, plan_revision=None, approval=_approval())
+    assert r.status == "pending_gateway_verification" and r.unverified_checks  # the ownership clearance
+
+    monkeypatch.setattr(actions, "_validate_ownership", lambda *a, **k: ("cleared", ""))
+    r = run(needs_approval, facts, plan_revision=None, approval=_approval())
+    assert r.status == "pending_gateway_verification" and r.unverified_checks == []
+    assert "Plan revision" in r.explanation
+    t = actions.action_verdict(r, "tool-execution")
+    assert [v["code"] for v in t["violations"]] == [MISSING] and t["claim_status"] == "unverified"
+    assert (t["verdict"], actions.action_verdict(r, "proposal")["verdict"]) == ("block", "repair")
+
+
+# --- evidence that contradicts itself about the target's cluster is not established (K1 follow-up) -------------
+
+
+def contradicting_isr(**kw):
+    return base(ISR, "Pod", "example-a-broker-1", kafka_cluster="example-b", urp_count=4, **kw)
+
+
+def test_a_fact_that_states_another_cluster_for_an_object_observed_in_ours_is_unverified(doc):
+    r = run(doc, own_ready(own("Pod", "example-a-broker-1", label="example-a"), contradicting_isr()))
+    assert_unverified(r, ISR)
+    assert r.rejected_evidence == [f"{ISR}: evidence states Kafka cluster 'example-b' for an object of Kafka cluster 'example-a'"]
+
+
+def test_the_same_fact_on_an_object_without_ownership_evidence_stays_silent(doc):
+    r = run(doc, own_ready(contradicting_isr()))
+    assert r.status == "ready_for_execution" and r.unverified_checks == []
+    assert r.rejected_evidence == [f"{ISR}: evidence for Kafka cluster 'example-b', not 'example-a'"]
+
+
+def test_a_fact_whose_two_stated_clusters_disagree_and_one_is_ours_is_unverified(doc):
+    f = base(ISR, "Pod", "example-a-broker-1", kafka_cluster="example-a", urp_count=4)
+    f["target"]["kafka_cluster"] = "example-b"
+    r = run(doc, own_ready(f))
+    assert_unverified(r, ISR)
+    assert len(r.rejected_evidence) == 1 and "contradicting Kafka clusters" in r.rejected_evidence[0]
+
+
+def test_a_kafka_object_whose_name_and_stated_cluster_disagree_and_one_is_ours_is_unverified(doc):
+    r = run(doc, own_ready(base(ISR, "Kafka", "example-a", kafka_cluster="example-b", urp_count=4)))
+    assert_unverified(r, ISR)
+
+
+def test_a_fact_whose_two_stated_clusters_both_differ_from_ours_stays_silent(doc):
+    f = base(ISR, "Pod", "example-a-broker-1", kafka_cluster="example-b", urp_count=4)
+    f["target"]["kafka_cluster"] = "example-c"
+    r = run(doc, own_ready(f))
+    assert r.status == "ready_for_execution" and r.unverified_checks == []
+    assert r.rejected_evidence == []
+    k = base(ISR, "Kafka", "example-c", kafka_cluster="example-b", urp_count=4)
+    assert run(doc, own_ready(k)).unverified_checks == []
+
+
+def test_self_contradiction_is_unchanged_without_a_binding(doc):
+    unbound = copy.deepcopy(doc)
+    for a in unbound["actions"]:
+        a.pop("target_binding", None)
+    f = base(ISR, "Pod", "example-a-broker-1", kafka_cluster="example-a", urp_count=4)
+    f["target"]["kafka_cluster"] = "example-b"
+    r = run(unbound, own_ready(f))
+    assert r.status == "ready_for_execution" and r.unverified_checks == [] and r.rejected_evidence == []

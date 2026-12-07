@@ -130,7 +130,10 @@ differs is still `conflicting_reconciliation`). A registered resource is the mat
 its kind equals the target kind and its API group is compatible with the group that the target and its
 facts state. A fact that names, in `ownership_observation.owned_live_resource`, a resource that fails this
 gives `ownership_unresolved` with the reason `resource_kind_mismatch`; the kind-only fallback that finds no
-compatible resource stays `unregistered_resource`. The flag needs a non-empty `reconciled_by`. `StatefulSet` has
+compatible resource stays `unregistered_resource`. The exception is a group that is incompatible only
+through the API group of the operation: when an invariant of a resource of the target's kind prohibits
+the operation with that group ignored, that resource is matched and the prohibition stands, so a wrong
+group never hides it (the reconciler rules still apply after the match). The flag needs a non-empty `reconciled_by`. `StatefulSet` has
 it because the operator managed brokers with a StatefulSet only before StrimziPodSets, and any other
 workload of that kind belongs to someone else, so the kind alone proves nothing. `StrimziPodSet` does not
 have it: the kind is the operator's own.
@@ -205,7 +208,7 @@ an API group and the groups differ. A cycle or an over-long chain yields no iden
 `inspect-resource-ownership`. One rule decides whether a fact of a bound collector binds. Let K be the
 identity of the target Pod. The fact has an observed identity, the one `resolve_kafka_cluster` gives
 for the object the fact is about (its own `target`), and a stated cluster: `kafka_cluster` at the top
-level or in `target`, or the name of a `target` of kind `Kafka` (kind compared case-insensitively, API
+level or in `target`, or the name of a `target` of kind `Kafka` or `KafkaCluster` (kind compared case-insensitively, API
 group empty or `kafka.strimzi.io`). The fact is dropped and one line is added to `rejected_evidence`
 when its observed identity is conflicting, when its observed identity is another cluster than K, when
 it states another cluster than K, or when it states none and its object has no resolved identity.
@@ -214,6 +217,22 @@ new field; a fact about another object binds when that object resolves to K, or 
 the object's identity does not contradict it. A fact about an object of another Kafka cluster never
 binds, whatever it declares, and a fact with no identity at all does not bind. Ownership evidence, the
 identity collector's own, binds only when the object it describes resolves to K.
+
+Evidence that is positively for another Kafka cluster is ignored; evidence of a bound collector other
+than the identity collector whose identity is not established (a conflicting object, no stated cluster
+and no resolved identity, a stated cluster that contradicts the observed identity of its object, or one
+that contradicts itself) is not evaluated either, but it adds an `unverified_checks` entry that names the
+collector and says it could concern the target's Kafka cluster, so the result is never
+`ready_for_execution` while it is present (`pending_gateway_verification`, or `blocked_precondition` with
+the unverified check when another precondition failed; when a required collector is left with no bound
+evidence, the same sentence is added to `missing_preconditions` of `preconditions_unmet`). Ownership
+evidence about unrelated objects is not an input of any precondition and adds no such entry.
+
+The `kafka_cluster` a collector states on evidence is its own observation, the `strimzi.io/cluster`
+label of the object the evidence is about or the Kafka cluster it queried, never a value taken from the
+request. A fact that states the target's cluster on an object the identity collector has not observed
+binds; when the identity collector has evidence for the same object, the evaluator cross-checks the two and
+rejects the evidence when they disagree.
 
 The evidence of those three collectors for another Kafka cluster in the same namespace is therefore
 dropped like any out-of-scope fact: it never verifies and never blocks, and evidence for the same cluster
@@ -273,8 +292,11 @@ status is not trusted alone: `pass` and `approval-required` need empty `failed_p
 | `preconditions_unmet`, `pending_gateway_verification`, `pending_verification`, any other status, not a result | `missing-precondition` | `block` / `repair` | `unverified` |
 
 The three approval statuses are returned only after every deterministic precondition was verified and
-ownership was cleared, so `approval-required` means a person must still approve. A precondition that
-could not be checked stays `missing-precondition`. `ActionEvaluationResult.failure_basis` is set only
+ownership was cleared, so `approval-required` means a person must still approve: the approval is absent,
+or does not match the action, its target, its plan revision or its verified preconditions, or has expired.
+An approval that could not be checked (the gateway has not verified it, or the call has no plan revision)
+is `pending_gateway_verification`, which is `missing-precondition` (R4), not `approval-required`. A
+precondition that could not be checked stays `missing-precondition`. `ActionEvaluationResult.failure_basis` is set only
 on `blocked_precondition` (`target-shape`, `ownership-invariant` or `observed-evidence`); without a
 stated basis a failure is never `precondition-failed`. Violation messages are fixed sentences and carry
 no evidence values.

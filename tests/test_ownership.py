@@ -1183,3 +1183,93 @@ def test_statefulset_fact_of_another_api_group_is_unregistered(ownership_doc):
     target = Target(cluster="example-cluster", namespace="kafka", kind="StatefulSet", name="example-cluster-kafka", verb="patch")
     res = resolve_ownership(ownership_doc, target, facts, NOW)
     assert res.status == "ownership_unresolved" and res.reason == "unregistered_resource"
+
+
+# --- a wrong API group of the operation must not hide a prohibition (K3) -------------------------------------
+
+
+def _kafka_target(group: str, verb: str) -> Target:
+    return Target(cluster="example-cluster", namespace="kafka", kind="Kafka", name="example-cluster", api_group=group, verb=verb)
+
+
+def test_kafka_patch_with_a_wrong_group_is_still_blocked_by_r3(ownership_doc, known_owner_facts):
+    res = resolve_ownership(ownership_doc, _kafka_target("core", "patch"), known_owner_facts, NOW)
+    assert res.status == "resolved" and res.action_verdict == "prohibited" and res.blocked is True
+    assert res.invariants_violated == ["ksre:ownership-invariant/R3"]
+    assert res.safe_change_target == "ksre:resource/gitops-kafka-repo"
+    # the right group gives the same answer
+    right = resolve_ownership(ownership_doc, _kafka_target("kafka.strimzi.io", "patch"), known_owner_facts, NOW)
+    assert (right.status, right.invariants_violated) == (res.status, res.invariants_violated)
+
+
+def test_kafka_with_a_wrong_group_and_nothing_prohibited_is_a_kind_mismatch(ownership_doc, known_owner_facts):
+    res = resolve_ownership(ownership_doc, _kafka_target("core", "get"), known_owner_facts, NOW)
+    assert res.status == "ownership_unresolved" and res.reason == "resource_kind_mismatch"
+    assert res.blocked is False and res.action_verdict == "unassessed"
+
+
+def test_kafka_with_a_wrong_group_and_no_named_resource_is_unregistered_when_nothing_prohibits(ownership_doc, known_owner_facts):
+    facts = [dict(f, ownership_observation={k: v for k, v in f["ownership_observation"].items() if k != "owned_live_resource"}) for f in known_owner_facts]
+    res = resolve_ownership(ownership_doc, _kafka_target("core", "get"), facts, NOW)
+    assert res.status == "ownership_unresolved" and res.reason == "unregistered_resource"
+    # the kind-only fallback also finds the prohibition
+    blocked = resolve_ownership(ownership_doc, _kafka_target("core", "patch"), facts, NOW)
+    assert blocked.status == "resolved" and blocked.invariants_violated == ["ksre:ownership-invariant/R3"]
+
+
+def test_secret_with_a_wrong_group_is_not_matched_to_any_fact_as_in_0_3_0(ownership_doc, known_owner_facts):
+    # For a core kind the facts of the target are matched on the group first (identity.target_matches), so a Secret
+    # whose operation states another group has no evidence at all; this is the result of 0.3.0 too.
+    target = Target(cluster="example-cluster", namespace="kafka", kind="Secret", name="example-cluster-cluster-ca-cert", api_group="apps", verb="patch")
+    res = resolve_ownership(ownership_doc, target, known_owner_facts, NOW)
+    assert res.status == "ownership_unresolved" and res.reason == "no_evidence_for_target"
+    assert res.blocked is False and res.grants_write_authority is False
+
+
+def test_statefulset_operation_in_another_group_with_the_operator_observed_is_redirected(ownership_doc):
+    # The facts state the registered group (apps); only the operation names example.io. With the operation's group
+    # ignored, R4 prohibits patch, so the StatefulSet is matched and the reconciler rules then apply as usual.
+    target = Target(cluster="example-cluster", namespace="kafka", kind="StatefulSet", name="example-cluster-kafka", api_group="example.io", verb="patch")
+    facts = _statefulset_facts()
+    # the facts of the target are matched on the group first, so they must not state a conflicting one
+    for f in facts:
+        f["target"].pop("api_group", None)
+    res = resolve_ownership(ownership_doc, target, facts, NOW)
+    assert res.status == "resolved" and res.blocked is True
+    assert res.invariants_violated == ["ksre:ownership-invariant/R4"]
+    assert res.immediate_redirect == "ksre:resource/strimzi-kafka-cr"
+    # no prohibition for a verb that is not prohibited: the group mismatch stands
+    get = resolve_ownership(ownership_doc, Target(**{**target.__dict__, "verb": "get"}), facts, NOW)
+    assert get.status == "ownership_unresolved" and get.reason == "resource_kind_mismatch"
+    # the reconciler rules still apply after the match
+    held = resolve_ownership(ownership_doc, target, _statefulset_facts(None), NOW)
+    assert held.status == "ownership_unresolved"
+
+
+def test_statefulset_operation_in_another_group_without_the_operator_is_held(ownership_doc):
+    target = Target(cluster="example-cluster", namespace="kafka", kind="StatefulSet", name="example-cluster-kafka", api_group="example.io", verb="patch")
+    facts = _statefulset_facts("example.io/other-operator")
+    for f in facts:
+        f["target"].pop("api_group", None)
+    res = resolve_ownership(ownership_doc, target, facts, NOW)
+    assert res.status == "ownership_unresolved" and res.reason == "conflicting_reconciliation"
+    assert res.blocked is False and res.immediate_redirect is None
+
+
+def test_owned_live_resource_of_another_kind_stays_a_mismatch_whatever_the_group(ownership_doc):
+    facts = _statefulset_facts()
+    facts[0]["ownership_observation"]["owned_live_resource"] = "ksre:resource/broker-strimzipodset"
+    facts[0]["target"].pop("api_group")  # facts that state no group are matched whatever group the operation names
+    for group in ("apps", "example.io"):
+        target = Target(cluster="example-cluster", namespace="kafka", kind="StatefulSet", name="example-cluster-kafka", api_group=group, verb="patch")
+        res = resolve_ownership(ownership_doc, target, facts, NOW)
+        assert res.reason == "resource_kind_mismatch" and res.blocked is False, group
+
+
+def test_the_reconciler_is_compared_after_stripping_both_sides():
+    resource = {"id": "x", "kind": "StatefulSet", "reconciled_by": " kafka.strimzi.io/cluster-operator "}
+    from ksre.ownership import _reconciliation_problem
+
+    assert _reconciliation_problem(resource, "kafka.strimzi.io/cluster-operator") is None
+    assert _reconciliation_problem(resource, "  kafka.strimzi.io/cluster-operator\n") is None
+    assert _reconciliation_problem(resource, "example.io/other") == "conflicting_reconciliation"

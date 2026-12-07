@@ -81,7 +81,7 @@
         "kafka_cluster": {
           "type": "string",
           "minLength": 1,
-          "description": "The Kafka cluster the observed object belongs to, which is the value of its strimzi.io/cluster label; omitted when the object does not carry the label. parent_reference is one link of the owner chain."
+          "description": "The Kafka cluster the observed object belongs to, which is the value of its strimzi.io/cluster label; omitted when the object does not carry the label. This is the collector's own observation (the strimzi.io/cluster label of the object the evidence is about, or the Kafka cluster it queried), never a value taken from the request. parent_reference is one link of the owner chain."
         },
         "sync_state": { "type": "string", "enum": ["Synced", "OutOfSync", "Unknown"] }
       }
