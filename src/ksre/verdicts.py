@@ -26,6 +26,7 @@ BLOCK = "block"
 PROPOSAL = "proposal"
 UNVERIFIED = "unverified"
 INFERRED = "inferred"
+OBSERVED = "observed"
 MALFORMED_REPLY = "malformed-reply"
 UNKNOWN_SCHEMA = "unknown-schema-or-version"
 UNREADABLE_FAILURES = ("malformed-reply", "timeout", "verifier-unreachable")
@@ -42,12 +43,18 @@ BLOCK_DESTRUCTIVE = "block_destructive"
 DENY_AND_REDIRECT = ("deny_and_redirect_to_gitops", "deny_and_redirect_to_cr")
 UNKNOWN_SCHEMA_CATEGORY = CATEGORY_PREFIX + "unknown-schema-or-version"
 MISSING_PRECONDITION_CATEGORY = CATEGORY_PREFIX + "missing-precondition"
+PRECONDITION_FAILED_CATEGORY = CATEGORY_PREFIX + "precondition-failed"
+APPROVAL_REQUIRED_CATEGORY = CATEGORY_PREFIX + "approval-required"
 JUDGE_ANNOTATE = "annotate"
 JUDGE_ESCALATE = "escalate"
 
 # ksre:violation-category/R4: a check that cannot be evaluated is missing-precondition, block on
 # tool-execution and repair on proposal. It is its own rule and does not borrow a failure-mode row.
 MISSING_PRECONDITION_VERDICT = {"tool-execution": "block", "proposal": "repair"}
+
+# ksre:violation-category/R6: a precondition that was evaluated and did not hold is block on
+# tool-execution and repair on proposal. It is its own rule and does not borrow another table.
+PRECONDITION_FAILED_VERDICT = {"tool-execution": "block", "proposal": "repair"}
 
 # ksre:claim-evidence-status/R5: a result with an unverified claim is at least this strict. It is never pass or escalate.
 UNVERIFIED_CLAIM_VERDICT = {"tool-execution": "block", "proposal": "repair"}
@@ -65,13 +72,20 @@ def _vocab() -> _vocabulary.Vocabulary:
             raise RuntimeError(f"verification.yaml has no verdict {word!r}")
     if PROPOSAL not in vocab.gate_contexts:
         raise RuntimeError("verification.yaml has no gate context 'proposal'")
-    for word in (UNVERIFIED, INFERRED):
+    for word in (UNVERIFIED, INFERRED, OBSERVED):
         if word not in vocab.claim_statuses:
             raise RuntimeError(f"verification.yaml has no claim status {word!r}")
     for word in {MALFORMED_REPLY, UNKNOWN_SCHEMA, *UNREADABLE_FAILURES}:
         if word not in vocab.failure_modes:
             raise RuntimeError(f"verification.yaml has no failure mode {word!r}")
-    for cat in (VERIFIER_FAILURE_CATEGORY, OWNERSHIP_CATEGORY, FORBIDDEN_CATEGORY, SECRET_CATEGORY):
+    for cat in (
+        VERIFIER_FAILURE_CATEGORY,
+        OWNERSHIP_CATEGORY,
+        FORBIDDEN_CATEGORY,
+        SECRET_CATEGORY,
+        PRECONDITION_FAILED_CATEGORY,
+        APPROVAL_REQUIRED_CATEGORY,
+    ):
         if cat not in vocab.categories:
             raise RuntimeError(f"verification.yaml has no category {cat!r}")
     return vocab
@@ -261,6 +275,10 @@ def required_verdict(code: str, context: Any) -> str:
         return rules[code][gate]
     if code == MISSING_PRECONDITION_CATEGORY:
         return MISSING_PRECONDITION_VERDICT[gate]  # ksre:violation-category/R4
+    if code == PRECONDITION_FAILED_CATEGORY:
+        return PRECONDITION_FAILED_VERDICT[gate]  # ksre:violation-category/R6
+    if code == APPROVAL_REQUIRED_CATEGORY:
+        return ESCALATE  # ksre:violation-category/R7: at least escalate in every gate context
     if code in (FORBIDDEN_CATEGORY, SECRET_CATEGORY):
         return BLOCK
     if code == OWNERSHIP_CATEGORY:
@@ -348,6 +366,10 @@ def _check_payload(payload: Any, expected_digest: str | None) -> PayloadCheck:
     if any(v["category"] == MISSING_PRECONDITION_CATEGORY for v in violations) and payload.get("claim_status") != UNVERIFIED:
         return _fail(MALFORMED_REPLY, "a missing-precondition violation requires claim_status 'unverified'")
 
+    # R6 of the violation-category term: a failed precondition is observed, or unverified for another reason.
+    if any(v["category"] == PRECONDITION_FAILED_CATEGORY for v in violations) and payload.get("claim_status") not in (OBSERVED, UNVERIFIED):
+        return _fail(MALFORMED_REPLY, "a precondition-failed violation requires claim_status 'observed' or 'unverified'")
+
     # R4 of the failure-mode term: the failure codes belong to a failure payload.
     mode_of_payload = payload.get("failure_mode")
     for i, violation in enumerate(violations):
@@ -434,7 +456,8 @@ def combine_results(*payloads: Any, bundle_digest: str | None = None) -> dict[st
 
     The deterministic and the final verdict are the strictest of the members. The violations are joined,
     de-duplicated by code and rule, and sorted. An unverified claim status and a quarantine carry over
-    (a quarantine only on a proposal). One failure mode is kept; two different modes give malformed-reply,
+    (a quarantine only on a proposal). When no member is unverified and the joined violations include
+    precondition-failed, the claim status is observed (ksre:violation-category/R6). One failure mode is kept; two different modes give malformed-reply,
     and the code unknown-schema-or-version is then dropped, because it belongs only to its own mode. When a
     forbidden-operation or secret-exposure violation is present, no violation carries a redirect_target.
     Claims are not joined. A member that is not a valid payload, no members, or members from different
@@ -488,6 +511,8 @@ def combine_results(*payloads: Any, bundle_digest: str | None = None) -> dict[st
             result["failure_mode"] = mode
         if any(p.get("claim_status") == UNVERIFIED or any(c["status"] == UNVERIFIED for c in p.get("claims", [])) for p in payloads):
             result["claim_status"] = UNVERIFIED
+        elif any(v["category"] == PRECONDITION_FAILED_CATEGORY for v in violations):
+            result["claim_status"] = OBSERVED  # ksre:violation-category/R6
         if any("quarantined" in p for p in payloads):
             result["quarantined"] = context == PROPOSAL and any(p.get("quarantined", False) for p in payloads)
         return result if check_payload(result).ok else failed()

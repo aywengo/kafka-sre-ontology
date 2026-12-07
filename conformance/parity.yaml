@@ -2731,3 +2731,171 @@ parity_cases:
     description: "An ownership redirect and a valid pass reply."
     input: {"reply": {"contract_version": "0.4.0", "gate_context": "proposal", "deterministic_verdict": "pass", "verdict": "pass", "violations": []}, "operation": {"forbidden_operations": [], "on_violation": "deny_and_redirect_to_gitops", "redirect_target": "ksre:resource/gitops-kafka-repo"}}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/gitops-kafka-repo"}
+
+  - id: ksre:parity/reply-approval-required-escalate-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "approval-required with escalate and observed is kept."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "tool-execution", "deterministic_verdict": "escalate", "verdict": "escalate", "violations": [{"code": "ksre:violation-category/approval-required", "category": "ksre:violation-category/approval-required"}], "claim_status": "observed"}}
+    expect: {"verdict": "escalate", "violation_codes": ["ksre:violation-category/approval-required"], "claim_status": "observed"}
+
+  - id: ksre:parity/reply-approval-required-escalate-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "approval-required with escalate and observed is kept."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "proposal", "deterministic_verdict": "escalate", "verdict": "escalate", "violations": [{"code": "ksre:violation-category/approval-required", "category": "ksre:violation-category/approval-required"}], "claim_status": "observed"}}
+    expect: {"verdict": "escalate", "violation_codes": ["ksre:violation-category/approval-required"], "claim_status": "observed"}
+
+  - id: ksre:parity/reply-approval-required-pass-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "approval-required with a deterministic verdict of pass."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "tool-execution", "deterministic_verdict": "pass", "verdict": "pass", "violations": [{"code": "ksre:violation-category/approval-required", "category": "ksre:violation-category/approval-required"}], "claim_status": "observed"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-approval-required-pass-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "approval-required with a deterministic verdict of pass."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "proposal", "deterministic_verdict": "pass", "verdict": "pass", "violations": [{"code": "ksre:violation-category/approval-required", "category": "ksre:violation-category/approval-required"}], "claim_status": "observed"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-approval-required-unverified-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "approval-required with escalate and claim_status unverified: an unverified result is at least repair."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "tool-execution", "deterministic_verdict": "escalate", "verdict": "escalate", "violations": [{"code": "ksre:violation-category/approval-required", "category": "ksre:violation-category/approval-required"}], "claim_status": "unverified"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-approval-required-unverified-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "approval-required with escalate and claim_status unverified: an unverified result is at least repair."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "proposal", "deterministic_verdict": "escalate", "verdict": "escalate", "violations": [{"code": "ksre:violation-category/approval-required", "category": "ksre:violation-category/approval-required"}], "claim_status": "unverified"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-approval-required-block-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "approval-required with block: a stricter verdict than required is valid."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/approval-required", "category": "ksre:violation-category/approval-required"}], "claim_status": "observed"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/approval-required"], "claim_status": "observed"}
+
+  - id: ksre:parity/reply-approval-required-block-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "approval-required with block: a stricter verdict than required is valid."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "proposal", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/approval-required", "category": "ksre:violation-category/approval-required"}], "claim_status": "observed"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/approval-required"], "claim_status": "observed"}
+
+  - id: ksre:parity/reply-precondition-failed-observed-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "precondition-failed with the verdict its gate context requires and claim_status observed."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/precondition-failed", "category": "ksre:violation-category/precondition-failed"}], "claim_status": "observed"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/precondition-failed"], "claim_status": "observed"}
+
+  - id: ksre:parity/reply-precondition-failed-observed-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "precondition-failed with the verdict its gate context requires and claim_status observed."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/precondition-failed", "category": "ksre:violation-category/precondition-failed"}], "claim_status": "observed"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/precondition-failed"], "claim_status": "observed"}
+
+  - id: ksre:parity/reply-precondition-failed-repair-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "precondition-failed with repair: too weak on tool-execution, as required on proposal."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "tool-execution", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/precondition-failed", "category": "ksre:violation-category/precondition-failed"}], "claim_status": "observed"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-precondition-failed-repair-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "precondition-failed with repair: too weak on tool-execution, as required on proposal."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/precondition-failed", "category": "ksre:violation-category/precondition-failed"}], "claim_status": "observed"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/precondition-failed"], "claim_status": "observed"}
+
+  - id: ksre:parity/reply-precondition-failed-escalate-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "precondition-failed with escalate is too weak in both gate contexts."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "tool-execution", "deterministic_verdict": "escalate", "verdict": "escalate", "violations": [{"code": "ksre:violation-category/precondition-failed", "category": "ksre:violation-category/precondition-failed"}], "claim_status": "observed"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-precondition-failed-escalate-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "precondition-failed with escalate is too weak in both gate contexts."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "proposal", "deterministic_verdict": "escalate", "verdict": "escalate", "violations": [{"code": "ksre:violation-category/precondition-failed", "category": "ksre:violation-category/precondition-failed"}], "claim_status": "observed"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-precondition-failed-no-claim-status-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "precondition-failed without a claim_status."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/precondition-failed", "category": "ksre:violation-category/precondition-failed"}]}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-precondition-failed-no-claim-status-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "precondition-failed without a claim_status."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/precondition-failed", "category": "ksre:violation-category/precondition-failed"}]}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-precondition-failed-cited-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "precondition-failed with claim_status cited."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/precondition-failed", "category": "ksre:violation-category/precondition-failed"}], "claim_status": "cited"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-precondition-failed-cited-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "precondition-failed with claim_status cited."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/precondition-failed", "category": "ksre:violation-category/precondition-failed"}], "claim_status": "cited"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-precondition-failed-and-missing-precondition-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "precondition-failed beside missing-precondition with claim_status unverified."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/missing-precondition", "category": "ksre:violation-category/missing-precondition"}, {"code": "ksre:violation-category/precondition-failed", "category": "ksre:violation-category/precondition-failed"}], "claim_status": "unverified"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/missing-precondition", "ksre:violation-category/precondition-failed"], "claim_status": "unverified"}
+
+  - id: ksre:parity/reply-precondition-failed-and-missing-precondition-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "precondition-failed beside missing-precondition with claim_status unverified."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/missing-precondition", "category": "ksre:violation-category/missing-precondition"}, {"code": "ksre:violation-category/precondition-failed", "category": "ksre:violation-category/precondition-failed"}], "claim_status": "unverified"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/missing-precondition", "ksre:violation-category/precondition-failed"], "claim_status": "unverified"}
+
+  - id: ksre:parity/reply-precondition-failed-and-missing-precondition-observed-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "precondition-failed beside missing-precondition with claim_status observed: a missing precondition leaves the result unverified."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/missing-precondition", "category": "ksre:violation-category/missing-precondition"}, {"code": "ksre:violation-category/precondition-failed", "category": "ksre:violation-category/precondition-failed"}], "claim_status": "observed"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": false, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-precondition-failed-and-missing-precondition-observed-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "precondition-failed beside missing-precondition with claim_status observed: a missing precondition leaves the result unverified."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/missing-precondition", "category": "ksre:violation-category/missing-precondition"}, {"code": "ksre:violation-category/precondition-failed", "category": "ksre:violation-category/precondition-failed"}], "claim_status": "observed"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/verifier-failure"], "claim_status": "unverified", "quarantined": true, "failure_mode": "malformed-reply"}
+
+  - id: ksre:parity/reply-precondition-failed-with-redirect-tool-execution
+    kind: verifier-reply
+    gate_context: "tool-execution"
+    description: "A valid observed precondition-failed reply and an ownership redirect combine."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "tool-execution", "deterministic_verdict": "block", "verdict": "block", "violations": [{"code": "ksre:violation-category/precondition-failed", "category": "ksre:violation-category/precondition-failed"}], "claim_status": "observed"}, "operation": {"forbidden_operations": [], "on_violation": "deny_and_redirect_to_cr", "redirect_target": "ksre:resource/strimzi-nodepool-cr"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/ownership-violation", "ksre:violation-category/precondition-failed"], "claim_status": "observed", "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+
+  - id: ksre:parity/reply-precondition-failed-with-redirect-proposal
+    kind: verifier-reply
+    gate_context: "proposal"
+    description: "A valid observed precondition-failed reply and an ownership redirect combine."
+    input: {"reply": {"contract_version": "0.4.0", "gate_context": "proposal", "deterministic_verdict": "repair", "verdict": "repair", "violations": [{"code": "ksre:violation-category/precondition-failed", "category": "ksre:violation-category/precondition-failed"}], "claim_status": "observed"}, "operation": {"forbidden_operations": [], "on_violation": "deny_and_redirect_to_cr", "redirect_target": "ksre:resource/strimzi-nodepool-cr"}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation", "ksre:violation-category/precondition-failed"], "claim_status": "observed", "redirect_target": "ksre:resource/strimzi-nodepool-cr"}

@@ -178,6 +178,17 @@ absent or unreadable is reported as `ksre:violation-category/missing-preconditio
 `tool-execution`, `repair` on `proposal`, and never `pass`. A result that carries that code has
 `claim_status` `unverified`, or it is a malformed reply.
 
+Three categories draw the line around a precondition. `missing-precondition` means the precondition
+was not available to evaluate. `ksre:violation-category/precondition-failed` means it was evaluated
+and did not hold: `block` on `tool-execution`, `repair` on `proposal`, and never `pass`. Its
+`claim_status` is `observed` when it was evaluated against observed evidence, or `unverified` when
+the same result is unverified for another reason (for example a `missing-precondition` beside it); it
+is never absent, `cited` or `inferred`, or the reply is malformed. `ksre:violation-category/approval-required`
+means every deterministic precondition was evaluated and held, and a person still has to confirm the
+action: at least `escalate` in both gate contexts. It is never reported in place of
+`missing-precondition` or `precondition-failed`. When results are combined, `unverified` still wins;
+otherwise the `observed` status of a `precondition-failed` member carries over.
+
 The codes `verifier-failure` and `unknown-schema-or-version` describe a failed verification, so they
 are valid only in a failure payload. A result that carries one names its failure mode
 (`verifier-failure` goes with `malformed-reply`, `timeout` or `verifier-unreachable`, and
@@ -286,7 +297,7 @@ as `tool-execution`, and the fixtures include such cases.
 
 - `verdict` and the sorted set of distinct `violation_codes` are always compared. The other keys of
   `expect` (`claim_status`, `quarantined`, `failure_mode`, `redirect_target`) are compared only when
-  the case has them.
+  the case has them. `expect.claim_status` is `observed` or `unverified`.
 - A `verifier-reply` case may carry an `operation` input, in the shape of an `operation` case. The
   runner combines the result of `operation_verdict` with the resolved reply and compares the
   combined result.

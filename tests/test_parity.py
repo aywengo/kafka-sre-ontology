@@ -92,11 +92,19 @@ REQUIRED_REPLY = [
     "reply-judge-downgrades-block-to-pass", "reply-judge-downgrades-repair-to-pass", "reply-judge-pass-to-escalate",
     "reply-missing-contract-version", "reply-gate-context-mismatch",
 ]
+REQUIRED_APPROVAL_AND_PRECONDITION = [
+    "reply-approval-required-escalate", "reply-approval-required-pass", "reply-approval-required-unverified",
+    "reply-approval-required-block",
+    "reply-precondition-failed-observed", "reply-precondition-failed-repair", "reply-precondition-failed-escalate",
+    "reply-precondition-failed-no-claim-status", "reply-precondition-failed-cited",
+    "reply-precondition-failed-and-missing-precondition", "reply-precondition-failed-and-missing-precondition-observed",
+    "reply-precondition-failed-with-redirect",
+]
 REQUIRED_OPERATION = ["operation-forbidden-only", "operation-redirect-only", "operation-forbidden-and-redirect"]
 JUDGE_TABLE = [f"judge-{d}-{a}" for d in ("pass", "escalate", "repair", "block") for a in ("none", "annotate", "escalate")]
 
 
-@pytest.mark.parametrize("name", REQUIRED_CONFIG + REQUIRED_REPLY + REQUIRED_OPERATION + JUDGE_TABLE)
+@pytest.mark.parametrize("name", REQUIRED_CONFIG + REQUIRED_REPLY + REQUIRED_APPROVAL_AND_PRECONDITION + REQUIRED_OPERATION + JUDGE_TABLE)
 @pytest.mark.parametrize("gate", CONTEXTS)
 def test_required_coverage_is_present_in_both_gate_contexts(name, gate):
     assert f"ksre:parity/{name}-{gate}" in BY_ID
@@ -250,7 +258,7 @@ def write_parity(tmp_path: Path, cases: list[dict[str, Any]]) -> Path:
 def test_shipped_parity_file_is_clean_under_validate():
     res = validate.run(DEFINITIONS, None, OPERATIONAL, CONFORMANCE)
     assert not res.problems, "\n".join(str(p) for p in res.problems)
-    assert res.parity_cases == len(CASES) == 389
+    assert res.parity_cases == len(CASES) == 413
 
 
 def test_validate_run_without_conformance_still_works():
@@ -262,12 +270,12 @@ def test_validate_run_without_conformance_still_works():
 def test_cli_summary_counts_parity_cases(capsys):
     args = ["validate", "--definitions", str(DEFINITIONS), "--operational", str(OPERATIONAL), "--conformance", str(CONFORMANCE)]
     assert cli.main(args) == 0
-    assert capsys.readouterr().out.strip() == "ok: 12 terms in 2 definitions file(s); 5 operational file(s); 389 parity case(s)"
+    assert capsys.readouterr().out.strip() == "ok: 12 terms in 2 definitions file(s); 5 operational file(s); 413 parity case(s)"
 
 
 def test_cli_conformance_accepts_a_single_file(capsys):
     assert cli.main(["validate", "--definitions", str(DEFINITIONS), "--conformance", str(PARITY_FILE)]) == 0
-    assert "389 parity case(s)" in capsys.readouterr().out
+    assert "413 parity case(s)" in capsys.readouterr().out
 
 
 def test_duplicate_case_id_is_a_problem(tmp_path):

@@ -66,7 +66,7 @@
       "properties": {
         "verdict": { "$ref": "#/$defs/verdict" },
         "violation_codes": { "description": "The distinct violation codes, sorted. Not used by judge cases.", "type": "array", "items": { "$ref": "#/$defs/full_id" } },
-        "claim_status": { "const": "unverified" },
+        "claim_status": { "type": "string", "enum": ["observed", "unverified"] },
         "quarantined": { "type": "boolean" },
         "redirect_target": { "description": "The redirect_target of the result, when it carries one.", "type": "string" },
         "failure_mode": {

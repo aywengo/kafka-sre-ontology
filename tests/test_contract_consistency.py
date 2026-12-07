@@ -102,8 +102,8 @@ def test_parity_schema_enums_match_the_definitions():
     assert enum_at(p, "$defs", "gate_context") == members("ksre:gate-context")
     expect = schemas.load(p)["$defs"]["expect"]["properties"]
     assert expect["failure_mode"]["enum"] == members("ksre:verifier-failure-mode")
-    assert expect["claim_status"] == {"const": "unverified"}
-    assert "unverified" in members("ksre:claim-evidence-status")
+    assert expect["claim_status"] == {"type": "string", "enum": ["observed", "unverified"]}
+    assert set(expect["claim_status"]["enum"]) <= set(members("ksre:claim-evidence-status"))
 
 
 def test_config_invariants_schema_verdicts_are_the_non_pass_verdicts():
