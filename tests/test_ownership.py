@@ -1409,7 +1409,7 @@ def _two_statefulset_doc(ownership_doc):
 
     doc = copy.deepcopy(ownership_doc)
     first = next(r for r in doc["resources"] if r["id"] == "ksre:resource/broker-statefulset")
-    second = dict(copy.deepcopy(first), id="ksre:resource/other-statefulset", group="other.io", reconciled_by="example.io/other-operator")
+    second = dict(copy.deepcopy(first), id="ksre:resource/other-statefulset", group="other.example.io", reconciled_by="example.io/other-operator")
     doc["resources"].append(second)
     inv = next(i for i in doc["invariants"] if i["target_resource"] == first["id"])
     doc["invariants"].append(dict(copy.deepcopy(inv), id="ksre:ownership-invariant/R4b", target_resource=second["id"], redirect_target="ksre:resource/strimzi-nodepool-cr"))
@@ -1421,9 +1421,9 @@ def test_two_resources_of_one_kind_in_a_wrong_group_resolve_to_the_first_in_both
     facts = _statefulset_facts()
     facts[0]["target"].pop("api_group")
     del facts[0]["ownership_observation"]["owned_live_resource"]
-    target = Target(cluster="example-cluster", namespace="kafka", kind="StatefulSet", name="example-cluster-kafka", api_group="wrong.io", verb="delete")
+    target = Target(cluster="example-cluster", namespace="kafka", kind="StatefulSet", name="example-cluster-kafka", api_group="wrong.example.io", verb="delete")
     res = resolve_ownership(doc, target, facts, NOW)
-    rule = operation_rule(doc, verb="delete", resource_kind="StatefulSet", api_group="wrong.io", reconciling_controller=OPERATOR)
+    rule = operation_rule(doc, verb="delete", resource_kind="StatefulSet", api_group="wrong.example.io", reconciling_controller=OPERATOR)
     assert rule.status == "prohibited" and rule.resource == first["id"]
     assert res.status == "resolved" and res.blocked is True
     assert res.invariants_violated == [rule.invariant] and res.immediate_redirect == rule.redirect_target
