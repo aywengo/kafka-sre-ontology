@@ -196,6 +196,56 @@ def test_ownership_evidence_of_another_cluster_object_does_not_bind(doc):
     assert r.rejected_evidence == [f"{OWN}: evidence for an object of Kafka cluster 'example-b', not 'example-a'"]
 
 
+def test_a_target_ownership_fact_whose_stated_cluster_disagrees_with_its_label_is_missing_precondition(doc):
+    fact = pod_label()
+    fact["kafka_cluster"] = "example-b"
+    r = run(doc, [health(), fact, isr("example-a")])
+    assert r.status == "preconditions_unmet"
+    assert OWN not in r.evidence_present
+    assert r.rejected_evidence == [f"{OWN}: evidence states Kafka cluster 'example-b' for an object of Kafka cluster 'example-a'"]
+    for gate, verdict in (("tool-execution", "block"), ("proposal", "repair")):
+        payload = actions.action_verdict(r, gate)
+        assert payload["verdict"] == verdict
+        assert [v["code"] for v in payload["violations"]] == ["ksre:violation-category/missing-precondition"]
+        assert payload["claim_status"] == "unverified"
+
+
+def test_an_owner_chain_fact_whose_stated_cluster_disagrees_is_missing_precondition(doc):
+    facts = [
+        health(),
+        own("Pod", POD, parent={"kind": "StrimziPodSet", "name": "example-a-broker", "api_group": "core.strimzi.io"}),
+        own(
+            "StrimziPodSet",
+            "example-a-broker",
+            parent={"kind": "Kafka", "name": "example-a", "api_group": "kafka.strimzi.io"},
+            kafka_cluster="example-b",
+        ),
+        isr("example-a"),
+    ]
+    r = run(doc, facts)
+    assert r.status == "pending_gateway_verification"
+    assert any("example-b" in line for line in r.rejected_evidence)
+    for gate, verdict in (("tool-execution", "block"), ("proposal", "repair")):
+        payload = actions.action_verdict(r, gate)
+        assert payload["verdict"] == verdict
+        assert [v["code"] for v in payload["violations"]] == ["ksre:violation-category/missing-precondition"]
+        assert payload["claim_status"] == "unverified"
+
+
+def test_a_stated_cluster_that_agrees_with_the_label_still_binds(doc):
+    fact = pod_label()
+    fact["kafka_cluster"] = "example-a"
+    r = run(doc, [health(), fact, isr("example-a")])
+    assert r.status == "ready_for_execution" and r.rejected_evidence == []
+
+
+def test_an_unrelated_ownership_fact_that_states_our_cluster_stays_ignored(doc):
+    other = own("Pod", "example-b-broker-0", label="example-b", kafka_cluster="example-a")
+    r = run(doc, [health(), pod_label(), other, isr("example-a")])
+    assert r.status == "ready_for_execution" and r.unverified_checks == []
+    assert r.rejected_evidence == [f"{OWN}: evidence for an object of Kafka cluster 'example-b', not 'example-a'"]
+
+
 def test_ownership_evidence_without_identity_does_not_bind(doc):
     r = run(doc, [health(), pod_label(), own("ConfigMap", "example-config"), isr("example-a")])
     assert r.status == "ready_for_execution"
@@ -654,6 +704,11 @@ def test_an_approval_without_a_plan_revision_in_the_call_is_pending_gateway_veri
     assert actions._validate_bound_approval(_approval(plan_revision="rev-2"), ACTION, TARGET, "rev-1", [], now)[2] == "approval_mismatch"
     assert actions._validate_bound_approval(_approval(expires_at="2026-11-01T00:00:00Z"), ACTION, TARGET, "rev-1", [], now)[2] == "approval_expired"
     assert actions._validate_bound_approval(_approval(verified_by_gateway=False), ACTION, TARGET, "rev-1", [], now)[2] == "pending_gateway_verification"
+    # A supplied record that is both unverified and expired, or both unverified and mismatched, is the gateway gap.
+    expired = _approval(verified_by_gateway=False, expires_at="2026-11-01T00:00:00Z")
+    mismatched = _approval(verified_by_gateway=False, plan_revision="rev-2")
+    assert actions._validate_bound_approval(expired, ACTION, TARGET, "rev-1", [], now)[2] == "pending_gateway_verification"
+    assert actions._validate_bound_approval(mismatched, ACTION, TARGET, "rev-1", [], now)[2] == "pending_gateway_verification"
     assert actions._validate_bound_approval(_approval(), ACTION, TARGET, "rev-1", [], now)[0] is True
 
 

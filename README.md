@@ -115,15 +115,23 @@ and redirect invariant:
 | Resource | Kind (API group) | Invariant | Prohibited verbs | Redirect target |
 | --- | --- | --- | --- | --- |
 | `ksre:resource/broker-statefulset` | `StatefulSet` (`apps`) | `R4` | `delete`, `patch`, `edit`, `scale`, `apply`, `replace`, `set`, `rollout`, `update`, `deletecollection` | `ksre:resource/strimzi-kafka-cr` |
-| `ksre:resource/broker-strimzipodset` | `StrimziPodSet` (`core.strimzi.io`) | `R5` | the same ten | `ksre:resource/strimzi-nodepool-cr` |
+| `ksre:resource/broker-strimzipodset` | `StrimziPodSet` (`core.strimzi.io`) | `R5` | the same ten | the observed parent (`KafkaNodePool` or `Kafka`) |
 
 Both invariants are `deny_and_redirect_to_cr`: the Cluster Operator reverts or fights a live change, so the
 change belongs in the owning Strimzi custom resource. `update` and `deletecollection` are API verbs, not
 kubectl subcommands, so they have no `kubectl ...` string in `prohibited_actions`. `annotate` and `label`
 are not prohibited, because the `strimzi.io/manual-rolling-update` annotation is the supported way to ask
-for a rolling restart.
+for a rolling restart. `rollout status` and `rollout history` are reads. The bare verb `rollout` and
+`rollout restart` are the mutation. A caller of `operation_rule` passes the subcommand in `verb`
+(`rollout status`, `rollout history`, `rollout restart`). `kubectl rollout status` and
+`kubectl rollout history` are not prohibited; `kubectl rollout restart` is.
 
-R5 names the `KafkaNodePool` resource as the redirect target. For a Kafka cluster without node pools, whose `StrimziPodSet` is owned by the `Kafka` resource directly, the change is made on that `Kafka` resource (`ksre:resource/strimzi-kafka-cr`). The registry lists it beside the node pool resource, not above it: both have the GitOps application as their parent.
+R5's catalog names the `KafkaNodePool` resource. `resolve_ownership` uses the observed parent instead:
+a `KafkaNodePool` redirects to `ksre:resource/strimzi-nodepool-cr`, and a `Kafka` or `KafkaCluster`
+(a cluster without node pools, whose `StrimziPodSet` is owned by the `Kafka` resource directly) redirects
+to `ksre:resource/strimzi-kafka-cr`. `operation_rule` takes that parent as `parent_kind`. With no parent
+evidence it withholds the specific redirect rather than naming a node pool that may not exist. The registry
+lists the node pool beside the Kafka resource, not above it: both have the GitOps application as their parent.
 
 A resource may set `requires_reconciler_evidence: true`. It is then matched only when fresh evidence
 observes a reconciling controller equal to `reconciled_by`, and `resolve_ownership` returns
@@ -145,7 +153,7 @@ it because the operator managed brokers with a StatefulSet only before StrimziPo
 workload of that kind belongs to someone else, so the kind alone proves nothing. `StrimziPodSet` does not
 have it: the kind is the operator's own.
 
-`ksre.ownership.operation_rule(ownership_doc=None, *, verb, resource_kind, api_group="", reconciling_controller=None)`
+`ksre.ownership.operation_rule(ownership_doc=None, *, verb, resource_kind, api_group="", reconciling_controller=None, parent_kind=None)`
 answers from the model alone what the invariants say about one live operation on a workload.
 `reconciling_controller` is the reconciler that fresh ownership evidence observes for it. It returns an
 `OperationRule` whose `status` is `prohibited` (with `resource`, `invariant`, `on_violation` and
@@ -233,8 +241,11 @@ Pod. The fact carries identity claims:
 
 So the health fact of the target Pod binds through the Pod's own identity with no new field; a fact about
 another object binds when that object resolves to K, or when it is not observed and states K. Evidence
-that is positively for another Kafka cluster is ignored. Ownership evidence, the identity collector's own,
-binds only when the object it describes resolves to K, and is otherwise ignored.
+that is positively for another Kafka cluster is ignored. Ownership evidence used for the target or for an
+object on its owner chain follows this same rule: the label or the owner and each cluster the fact states
+must all be K, and a disagreement leaves that evidence unestablished. Other ownership evidence, about an
+object that is not the target and not on its owner chain, binds only when the object it describes resolves
+to K, and is otherwise ignored.
 
 Evidence that is not established adds an `unverified_checks` entry that names the collector and says it
 could concern the target's Kafka cluster, so the result is never `ready_for_execution` while it is present
@@ -310,7 +321,9 @@ The three approval statuses are returned only after every deterministic precondi
 ownership was cleared, so `approval-required` means a person must still approve: the approval is absent,
 or does not match the action, its target, its plan revision or its verified preconditions, or has expired.
 An approval that could not be checked (the gateway has not verified it, or the call has no plan revision)
-is `pending_gateway_verification`, which is `missing-precondition` (R4), not `approval-required`. A
+is `pending_gateway_verification`, which is `missing-precondition` (R4), not `approval-required`. On a
+supplied record, attestation is checked before expiry and before a mismatch, so a record that is both
+unverified and expired, or both unverified and mismatched, is still `missing-precondition`. A
 precondition that could not be checked stays `missing-precondition`. `ActionEvaluationResult.failure_basis` is set only
 on `blocked_precondition` (`target-shape`, `ownership-invariant` or `observed-evidence`); without a
 stated basis a failure is never `precondition-failed`. Violation messages are fixed sentences and carry

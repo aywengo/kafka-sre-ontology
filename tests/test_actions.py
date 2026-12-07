@@ -7,6 +7,7 @@ import pytest
 import yaml
 
 from ksre.actions import (
+    action_verdict,
     evaluate_action_preconditions,
     ActionTarget,
     BoundApproval,
@@ -488,6 +489,47 @@ def test_patch_gitops_managed_cr_blocked_under_r3(actions_doc):
     )
     assert result.status == "blocked_by_ownership"
     assert result.grants_write_authority is False
+    for gate in ("tool-execution", "proposal"):
+        payload = action_verdict(result, gate)
+        assert payload["verdict"] == "block"
+        assert [v["code"] for v in payload["violations"]] == ["ksre:violation-category/ownership-violation"]
+
+
+def test_patch_gitops_managed_cr_telemetry_r3_is_an_ownership_block(actions_doc):
+    """Fresh GitOps telemetry records R3 without a supplied ownership decision, and that is a block."""
+    facts = [
+        {
+            "id": "ksre:fact/drift",
+            "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "my-cluster"},
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-argocd-sync-drift"},
+            "observed_at": "2026-11-29T22:25:00Z",
+            "max_age_seconds": 600,
+            "gitops_managed": True,
+        },
+        {
+            "id": "ksre:fact/ownership",
+            "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "my-cluster"},
+            "evidence_ref": {"collector_id": "ksre:collector/inspect-resource-ownership"},
+            "observed_at": "2026-11-29T22:25:00Z",
+            "max_age_seconds": 600,
+        },
+    ]
+    target = ActionTarget(cluster="prod", namespace="kafka", kind="Kafka", name="my-cluster")
+    result = evaluate_action_preconditions(
+        actions_doc=actions_doc,
+        action_id="ksre:action/patch-gitops-managed-cr",
+        observed_facts=facts,
+        now="2026-11-29T22:30:00Z",
+        target=target,
+    )
+    assert result.status == "blocked_precondition"
+    assert result.failure_basis == "ownership-invariant"
+    assert any("R3" in item for item in result.failed_preconditions)
+    for gate in ("tool-execution", "proposal"):
+        payload = action_verdict(result, gate)
+        assert payload["verdict"] == "block"
+        assert [v["code"] for v in payload["violations"]] == ["ksre:violation-category/ownership-violation"]
+        assert "redirect_target" not in payload["violations"][0]
 
 
 def test_omitted_ownership_verdict_does_not_default_to_unblocked(actions_doc):

@@ -1,11 +1,11 @@
 {
   "contract_version": "0.4.0",
   "algorithm": "sha256",
-  "digest": "sha256:dea28e0088f51e1ef2e1bc728664252341431bdf6985ee8331e7f18a90058c54",
+  "digest": "sha256:7536a6e6e60114d4235b3543233744e253c3a2080d44958ed646fc8130ad2231",
   "files": [
     {
       "path": "conformance/parity.yaml",
-      "sha256": "db10e1eb57a807e3a2c57ec99624f41bd178e75ad675211ab79189d05fd8000d"
+      "sha256": "71edce37d8d9e249b3890a5636ce4ff4b2d655aec87e08a7d4ce6282c30e73b3"
     },
     {
       "path": "definitions/safety.yaml",
@@ -69,7 +69,7 @@
     },
     {
       "path": "schema/parity.schema.json",
-      "sha256": "441f0f567eff984bdfcf8309f4b46d348619ad945deb7868c0020cb0c5de7aec"
+      "sha256": "56a8e3804147e3cfa3a4e83941cc1633a4d698a379aeecbbf8d79c8f6e2611e9"
     },
     {
       "path": "schema/verdict.schema.json",

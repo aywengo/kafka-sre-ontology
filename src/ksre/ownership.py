@@ -87,25 +87,79 @@ def load_ownership_doc() -> dict[str, Any] | None:
     return None
 
 
+# kubectl rollout status and rollout history only read the workload. restart, and any other
+# rollout subcommand, mutates it. The catalog records the mutating form as the bare verb rollout.
+_ROLLOUT_READ_SUBCOMMANDS = frozenset({"status", "history"})
+_R5 = "ksre:ownership-invariant/R5"
+_PARENT_REDIRECT = {
+    "kafka": "ksre:resource/strimzi-kafka-cr",
+    "kafkacluster": "ksre:resource/strimzi-kafka-cr",
+    "kafkanodepool": "ksre:resource/strimzi-nodepool-cr",
+}
+
+
+def _normalized_verb(target: Target) -> str:
+    """The verb of an operation, keeping a rollout subcommand when one was given.
+
+    `verb` may already be `rollout status`, `rollout history` or `rollout restart`. When only an action
+    string is given, `kubectl rollout status statefulset` keeps the subcommand instead of the bare verb."""
+    raw = target.verb.strip().lower() if isinstance(target.verb, str) and target.verb.strip() else ""
+    if not raw and isinstance(target.action, str) and target.action.strip():
+        parts = target.action.strip().lower().split()
+        if len(parts) >= 2 and parts[0] in ("kubectl", "k8s", "oc"):
+            raw = parts[1]
+            if raw == "rollout" and len(parts) >= 3:
+                raw = f"rollout {parts[2]}"
+        elif ":" in target.action:
+            raw = target.action.split(":", 1)[1].strip().lower()
+        elif len(parts) == 1:
+            raw = parts[0]
+        elif parts and parts[0] == "rollout":
+            raw = f"rollout {parts[1]}" if len(parts) >= 2 else "rollout"
+    return " ".join(raw.split())
+
+
+def _verb_matches(given: str, prohibited: str) -> bool:
+    """Whether a requested verb is the prohibited one.
+
+    The bare verb `rollout` is the mutating form. `rollout restart` is that same mutation. `rollout status`
+    and `rollout history` are reads and do not match it. Any other rollout subcommand is mutating."""
+    if not given or not prohibited:
+        return False
+    if given == prohibited:
+        return True
+    if prohibited != "rollout" or not given.startswith("rollout "):
+        return False
+    return given.split(" ", 1)[1] not in _ROLLOUT_READ_SUBCOMMANDS
+
+
+def _specific_redirect(inv: dict[str, Any], parent_kind: str | None) -> str | None:
+    """The redirect of one violated invariant.
+
+    R5's catalog names a KafkaNodePool. A StrimziPodSet may instead be owned by a Kafka resource, and
+    that is the resource the change belongs on. With no observed parent the specific redirect is withheld.
+    Every other invariant keeps the redirect written in the catalog."""
+    catalog = inv.get("redirect_target")
+    catalog = catalog if isinstance(catalog, str) and catalog else None
+    if inv.get("id") != _R5:
+        return catalog
+    kind = parent_kind.strip().casefold() if isinstance(parent_kind, str) else ""
+    if not kind:
+        return None
+    return _PARENT_REDIRECT.get(kind)
+
+
 def is_operation_prohibited(target: Target, invariant: dict[str, Any]) -> bool:
     # 1. Structured prohibited_operations matching
     prohibited_ops = invariant.get("prohibited_operations", [])
-    verb = target.verb.strip().lower() if target.verb else ""
-    if not verb and target.action:
-        parts = target.action.strip().lower().split()
-        if len(parts) >= 2 and parts[0] in ("kubectl", "k8s", "oc"):
-            verb = parts[1]
-        elif ":" in target.action:
-            verb = target.action.split(":", 1)[1].strip().lower()
-        elif len(parts) == 1:
-            verb = parts[0]
+    verb = _normalized_verb(target)
 
     for pop in prohibited_ops:
         if isinstance(pop, dict):
             p_verb = pop.get("verb", "").strip().lower()
             p_kind = pop.get("resource_kind", "").strip().lower()
             p_group = pop.get("api_group", "").strip().lower()
-            if verb and p_verb == verb:
+            if _verb_matches(verb, p_verb):
                 kind_match = (not p_kind) or (p_kind == target.kind.strip().lower())
                 group_match = (not p_group) or (not target.api_group) or (p_group == target.api_group.strip().lower())
                 if kind_match and group_match:
@@ -153,6 +207,7 @@ def operation_rule(
     resource_kind: str,
     api_group: str = "",
     reconciling_controller: str | None = None,
+    parent_kind: str | None = None,
 ) -> OperationRule:
     """What the ownership invariants say about a live operation on a registered, operator-managed workload.
 
@@ -172,6 +227,13 @@ def operation_rule(
     means only that no ownership invariant prohibits the operation; it is not a decision that the call may run.
     When several resources match, "prohibited" wins, then "unresolved". Any input that is not understood is
     "unregistered"; it never raises.
+
+    verb may name a rollout subcommand (`rollout status`, `rollout history`, `rollout restart`). status and
+    history are reads. The bare verb rollout and rollout restart are the mutation R4 and R5 prohibit.
+
+    parent_kind is the kind of the owning custom resource when the caller has observed one (`Kafka`,
+    `KafkaCluster` or `KafkaNodePool`). R5's redirect follows that kind. With no parent evidence the
+    specific redirect is withheld (redirect_target is None) rather than naming a node pool that may not exist.
     """
     try:
         if not all(isinstance(v, str) for v in (verb, resource_kind, api_group)) or not verb.strip():
@@ -219,7 +281,7 @@ def operation_rule(
                         resource=resource["id"],
                         invariant=inv.get("id"),
                         on_violation=inv.get("on_violation"),
-                        redirect_target=inv.get("redirect_target"),
+                        redirect_target=_specific_redirect(inv, parent_kind),
                     )
         return unresolved or permitted or _UNREGISTERED
     except Exception:  # noqa: BLE001 - never raise on odd input
@@ -555,6 +617,7 @@ def _resolve_ownership(
 
     target_tier = matched_resource.get("tier", "")
     is_operator_cr = target_tier == "ksre:tier/operator-cr"
+    observed_parent_kind: str | None = None
     target_role = "gitops_binding" if is_operator_cr else "controller_ownership"
 
     for tf in target_facts:
@@ -731,6 +794,8 @@ def _resolve_ownership(
             )
 
         parent_ref = next(iter(distinct_parents.values()))
+        if isinstance(parent_ref.get("kind"), str):
+            observed_parent_kind = parent_ref["kind"]
         p_cluster = parent_ref.get("cluster") or target.cluster
         p_namespace = parent_ref.get("namespace") or target.namespace
         p_group = parent_ref.get("api_group", "")
@@ -879,7 +944,7 @@ def _resolve_ownership(
         else None
     )
     immediate_redirect = (
-        violated_inv.get("redirect_target")
+        _specific_redirect(violated_inv, observed_parent_kind)
         if violated_inv and violated_inv.get("redirect_target")
         else matched_resource.get("parent_resource")
     )

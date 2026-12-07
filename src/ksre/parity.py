@@ -90,6 +90,7 @@ def run_case(case: Mapping[str, Any], rules: list[dict[str, Any]] | None = None)
             resource_kind=given["resource_kind"],
             api_group=given.get("api_group", ""),
             reconciling_controller=given.get("reconciling_controller"),
+            parent_kind=given.get("parent_kind"),
         )
         if rule.status in ("unregistered", "unresolved"):
             why = (
