@@ -31,7 +31,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 253,
-          "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$",
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
           "description": "The Kafka cluster the collector states the evidence is about: its own observation (the strimzi.io/cluster label of the object, or the Kafka cluster it queried), never a value taken from the request."
         }
       }
@@ -89,7 +89,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 253,
-          "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$",
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
           "description": "The value of the strimzi.io/cluster label of the observed object, as the collector observed it; omitted when the object does not carry the label. parent_reference is one link of the owner chain."
         },
         "sync_state": { "type": "string", "enum": ["Synced", "OutOfSync", "Unknown"] }
@@ -123,7 +123,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 253,
-          "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$",
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
           "description": "The Kafka cluster the collector states the evidence is about: its own observation (the strimzi.io/cluster label of the object, or the Kafka cluster it queried), never a value taken from the request."
         },
         "preconditions": {

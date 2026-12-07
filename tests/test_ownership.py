@@ -1471,10 +1471,91 @@ def test_malformed_identity_evidence_never_hides_a_prohibition(ownership_doc, kn
     assert res.status == "resolved" and res.blocked is True and res.invariants_violated == ["ksre:ownership-invariant/R1"]
 
 
-def test_a_non_string_parent_namespace_is_held_by_the_existing_parent_evidence_check(ownership_doc, known_owner_facts):
-    # The parent is looked up in the namespace first, so this input never reaches the identity hold (as before).
+def test_a_non_string_parent_namespace_is_held_as_malformed_identity(ownership_doc, known_owner_facts):
+    # Slice 7: malformed target evidence is no longer keyed (it used to be looked up and fail the parent check).
     facts = [dict(f, ownership_observation=dict(f["ownership_observation"])) for f in known_owner_facts]
     facts[0]["ownership_observation"]["parent_reference"] = dict(facts[0]["ownership_observation"]["parent_reference"], namespace=5)
     target = Target(cluster="example-cluster", namespace="kafka", kind="Secret", name="example-cluster-cluster-ca-cert", verb="get")
     res = resolve_ownership(ownership_doc, target, facts, NOW)
-    assert res.status == "ownership_unresolved" and res.reason == "missing_parent_cr_evidence"
+    assert res.status == "ownership_unresolved" and res.reason == "malformed_cluster_identity"
+
+
+# --- resolve_ownership never raises on malformed evidence ------------------------------------------------------
+
+_MALFORMED_PARENTS = [
+    {"kind": "Kafka", "name": "a", "api_group": 5},
+    {"kind": 5, "name": "a"},
+    ["a"],
+]
+
+
+def _malformed_cases(known_owner_facts):
+    pod_facts = [_workload_fact("Pod", "example-cluster-broker-0", "", ("core.strimzi.io", "StrimziPodSet", "ps"), OPERATOR, "ksre:resource/broker-pod")]
+    return {
+        "StatefulSet": ("example-cluster-kafka", "apps", _statefulset_facts()),
+        "StrimziPodSet": ("example-cluster-broker", "core.strimzi.io", _podset_facts()),
+        "Secret": ("example-cluster-cluster-ca-cert", "", [dict(f) for f in known_owner_facts]),
+        "Pod": ("example-cluster-broker-0", "", pod_facts),
+    }
+
+
+@pytest.mark.parametrize("shape", range(len(_MALFORMED_PARENTS)))
+@pytest.mark.parametrize("kind", ["StatefulSet", "StrimziPodSet", "Secret", "Pod"])
+@pytest.mark.parametrize("verb", ["delete", "get"])
+def test_a_malformed_parent_reference_never_raises_and_never_hides_a_prohibition(ownership_doc, known_owner_facts, kind, verb, shape):
+    name, group, facts = _malformed_cases(known_owner_facts)[kind]
+    facts = [dict(f, ownership_observation=dict(f["ownership_observation"])) for f in facts]
+    facts[0]["ownership_observation"]["parent_reference"] = _MALFORMED_PARENTS[shape]
+    target = Target(cluster="example-cluster", namespace="kafka", kind=kind, name=name, api_group=group, verb=verb)
+    res = resolve_ownership(ownership_doc, target, facts, NOW)
+    rule = operation_rule(ownership_doc, verb=verb, resource_kind=kind, api_group=group, reconciling_controller=OPERATOR)
+    if rule.status == "prohibited":
+        assert res.status == "resolved" and res.blocked is True
+        assert res.invariants_violated == [rule.invariant] and res.immediate_redirect == rule.redirect_target
+    else:
+        assert res.status == "ownership_unresolved" and res.blocked is False
+        assert res.reason == "malformed_cluster_identity"
+    if kind in ("StatefulSet", "StrimziPodSet") and verb == "delete":
+        assert res.invariants_violated == ["ksre:ownership-invariant/" + ("R4" if kind == "StatefulSet" else "R5")]
+
+
+def test_a_malformed_secret_fixture_is_blocked_by_r1(ownership_doc, known_owner_facts):
+    facts = [dict(f, ownership_observation=dict(f["ownership_observation"])) for f in known_owner_facts]
+    facts[0]["ownership_observation"]["parent_reference"] = {"kind": "Kafka", "name": "a", "api_group": 5}
+    res = resolve_ownership(ownership_doc, _secret_target(), facts, NOW)
+    assert res.blocked is True and res.invariants_violated == ["ksre:ownership-invariant/R1"]
+
+
+def test_randomized_malformed_facts_never_raise(ownership_doc, known_owner_facts):
+    import random
+
+    rng = random.Random(7)
+    junk = [None, 5, True, "x", "", [], ["a"], {}, {"n": 1}, 1.5, b"x"]
+    fields = ["parent_reference", "reconciling_controller", "owned_live_resource", "git_source", "gitops_application", "sync_state", "kafka_cluster"]
+    cases = _malformed_cases(known_owner_facts)
+    for _ in range(400):
+        kind = rng.choice(list(cases))
+        name, group, facts = cases[kind]
+        facts = [dict(f, ownership_observation=dict(f["ownership_observation"]), target=dict(f["target"])) for f in facts]
+        victim = rng.choice(facts)
+        roll = rng.random()
+        if roll < 0.2:
+            victim["ownership_observation"] = rng.choice(junk)
+        elif roll < 0.3:
+            victim[rng.choice(["applies_when", "evidence_ref", "target", "observed_at"])] = rng.choice(junk)
+        else:
+            victim["ownership_observation"][rng.choice(fields)] = rng.choice(junk)
+        verb = rng.choice(["get", "delete", "patch", ""])
+        target = Target(cluster="example-cluster", namespace="kafka", kind=kind, name=name, api_group=group, verb=verb)
+        res = resolve_ownership(ownership_doc, target, facts, NOW)
+        assert res.status in ("resolved", "ownership_unresolved")
+        for v in (group, "apps", "example.io", 5, None):
+            operation_rule(ownership_doc, verb=verb, resource_kind=kind, api_group=v, reconciling_controller=rng.choice(junk))
+
+
+def test_the_backstop_fails_closed(ownership_doc, monkeypatch):
+    from ksre import ownership
+
+    monkeypatch.setattr(ownership, "_resolve_ownership", lambda *a, **k: 1 / 0)
+    res = resolve_ownership(ownership_doc, _statefulset("get"), _statefulset_facts(), NOW)
+    assert res.status == "ownership_unresolved" and res.reason == "evidence_unreadable" and res.blocked is False

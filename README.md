@@ -204,9 +204,9 @@ label on the Pod, which `ksre:collector/inspect-resource-ownership` reports as
 owner, followed through `ownership_observation.parent_reference` for at most four links. In Strimzi a
 broker Pod is owned by a `StrimziPodSet`, which is owned by a `KafkaNodePool` (or by the `Kafka`
 resource when there is no node pool); a `KafkaNodePool` carries the label instead of an owner, and the
-label value is the name of the `Kafka` resource. An object of kind `Kafka` or `KafkaCluster` (kind compared
+label value is the name of the `Kafka` resource. An object of kind `Kafka` or `KafkaCluster` (kind compared after trimming white space,
 case-insensitively, API group empty or `kafka.strimzi.io`) is its own identity: its name. Older operators used a `StatefulSet` owned by `Kafka`.
-A usable Kafka cluster name (`ksre.identity.is_cluster_name`) is, exactly as given and without stripping, a DNS-1123 subdomain: 1 to 253 characters of lower-case ASCII letters, digits, `-` and `.`, starting and ending with a letter or digit. A label, a stated `kafka_cluster`, or the name of a `Kafka` object or parent that is not one is never "another cluster". Identity evidence that is present but not well-formed (such a name, a `parent_reference` that is not an object, with a missing or non-string `kind` or `name`, or a `api_group`, `namespace` or `cluster` that is not a string) on an object or on any object of its owner chain makes the identity of that object not established, with the reason `malformed_identity`; a conflict keeps its own reason when both hold. `ksre.identity.resolve_kafka_cluster` resolves this from fresh facts of the identity collector. Evidence
+A usable Kafka cluster name (`ksre.identity.is_cluster_name`) is, exactly as given and without stripping, a DNS-1123 subdomain: 1 to 253 characters in dot-separated labels of lower-case ASCII letters, digits and `-`, each label starting and ending with a letter or digit. A label, a stated `kafka_cluster`, or the name of a `Kafka` object or parent that is not one is never "another cluster". Identity evidence that is present but not well-formed (such a name, a `parent_reference` that is not an object, with a missing or non-string `kind` or `name`, or an `api_group`, `namespace` or `cluster` that is not a string), or an `ownership_observation` that is present but not an object, on an object or on any object of its owner chain makes the identity of that object not established, with the reason `malformed_identity`; a conflict keeps its own reason when both hold. `ksre.identity.resolve_kafka_cluster` resolves this from fresh facts of the identity collector. Evidence
 that points at two Kafka clusters (a label that disagrees with the chain, two labels, two parents, a
 parent in another namespace) is a conflict, not a choice. Two parent references that name the same
 object (the same cluster, namespace, kind and name) are one parent even when only one of them carries a
@@ -222,7 +222,7 @@ Pod. The fact carries identity claims:
 - the observed claim: the identity `resolve_kafka_cluster` gives for the object the fact is about (its own
   `target`), which is a cluster, conflicting, or nothing;
 - the stated claims: `kafka_cluster` at the top level, `target.kafka_cluster`, and the name of a `target`
-  of kind `Kafka` or `KafkaCluster` (kind compared case-insensitively, API group empty or
+  of kind `Kafka` or `KafkaCluster` (kind compared after trimming white space, case-insensitively, API group empty or
   `kafka.strimzi.io`). Each value present is one claim, and the claims may disagree.
 
 | Outcome | When | Effect |
@@ -264,7 +264,7 @@ to `verified_preconditions`.
 that name the collector and the Kafka cluster names that did not bind. `ksre.ownership.resolve_ownership`
 returns `ownership_unresolved` with the reason `conflicting_cluster_identity` (or `malformed_cluster_identity`) for a target whose
 evidence conflicts this way, unless an ownership invariant prohibits the operation: a conflict never hides
-a prohibition.
+a prohibition. Malformed ownership evidence of the target's facts (an `ownership_observation` that is not an object, a `parent_reference` that is not well-formed, a string field that is not a string) is never read and never raises: a prohibited operation still returns its prohibition and redirect, any other operation is `ownership_unresolved` with `malformed_cluster_identity`, and an unexpected error fails closed with `evidence_unreadable`.
 
 ### Evidence fields the evaluators read
 

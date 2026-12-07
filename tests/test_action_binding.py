@@ -919,3 +919,18 @@ def test_the_kind_of_a_bound_facts_target_is_normalized_or_malformed(doc, kind):
     f["target"]["kind"] = kind
     r = run(doc, own_ready(f))
     assert r.status == "pending_gateway_verification" and r.unverified_checks == [unidentified_check(ISR)]
+
+
+@pytest.mark.parametrize("name", ["example..b", "example.-b", "example-.b"])
+def test_a_stated_name_that_is_not_a_dns_subdomain_is_unverified(doc, name):
+    assert_unverified(run(doc, own_ready(base(ISR, "Pod", "example-a-broker-1", kafka_cluster=name, urp_count=4))), ISR)
+
+
+@pytest.mark.parametrize("raw", ["example-a", ["example-a"], 5, True])
+def test_a_non_object_ownership_observation_on_a_peer_or_the_target(doc, raw):
+    peer_obs = base(OWN, "Pod", "example-a-broker-1", ownership_observation=raw)
+    r = run(doc, own_ready(own("Pod", "example-a-broker-1", label="example-b"), peer_obs, base(ISR, "Pod", "example-a-broker-1", urp_count=4)))
+    assert_unverified(r, ISR)
+    target_obs = base(OWN, "Pod", POD, ownership_observation=raw)
+    r = run(doc, [health(), pod_label(), target_obs, isr("example-a")])
+    assert r.status == "preconditions_unmet" and r.target_kafka_cluster is None

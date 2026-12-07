@@ -27,13 +27,13 @@ CONFLICTING_IDENTITY = "conflicting_identity"
 OWNER_CHAIN_UNRESOLVED = "owner_chain_unresolved"
 MALFORMED_IDENTITY = "malformed_identity"
 
-_CLUSTER_NAME = re.compile(r"[a-z0-9]([-a-z0-9.]*[a-z0-9])?")
+_CLUSTER_NAME = re.compile(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*")
 
 
 def is_cluster_name(value: Any) -> bool:
     """Whether value, exactly as given (no stripping), can be the name of a Kafka cluster: a Kubernetes DNS-1123
-    subdomain of 1 to 253 characters (lower-case ASCII letters, digits, "-" and ".", starting and ending with a
-    letter or digit). Anything else is never a cluster name, so it is never "another cluster" either."""
+    subdomain of 1 to 253 characters: dot-separated labels of lower-case ASCII letters, digits and "-", each starting
+    and ending with a letter or digit. Anything else is never a cluster name, so it is never "another cluster" either."""
     return isinstance(value, str) and len(value) <= 253 and _CLUSTER_NAME.fullmatch(value) is not None
 
 
@@ -45,7 +45,7 @@ def _is_kafka_group(group: Any) -> bool:
     return (group if isinstance(group, str) else "").strip().lower() in KAFKA_API_GROUPS
 
 
-def _parent_malformed(pref: Any) -> bool:
+def parent_malformed(pref: Any) -> bool:
     """Whether a parent_reference that is present (not None) is not well-formed."""
     if not isinstance(pref, dict):
         return True
@@ -204,6 +204,8 @@ def _walk(
     for f in mine:
         obs = f.get("ownership_observation")
         if not isinstance(obs, dict):
+            if obs is not None:
+                out.malformed = True  # present but not an object: never silently dropped
             continue
         value = obs.get("kafka_cluster")
         if is_cluster_name(value):
@@ -213,7 +215,7 @@ def _walk(
         pref = obs.get("parent_reference")
         if pref is None:
             continue
-        key = None if _parent_malformed(pref) else parent_key(pref, cluster, namespace)
+        key = None if parent_malformed(pref) else parent_key(pref, cluster, namespace)
         if key is None:
             out.malformed = True
         else:

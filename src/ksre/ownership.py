@@ -240,6 +240,35 @@ def _reconciliation_problem(resource: dict[str, Any], reconciling_controller: An
     return None
 
 
+def _obs(fact: dict[str, Any]) -> dict[str, Any]:
+    """The ownership_observation of a fact when it is an object, else an empty one (never raises)."""
+    value = fact.get("ownership_observation") if isinstance(fact, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def _obs_strings(facts: list[dict[str, Any]], key: str, *, nonblank: bool = False) -> list[str]:
+    """The string values of one ownership_observation field over facts; a value that is not a string is skipped
+    (it is reported as malformed evidence by _malformed_observation)."""
+    values = [_obs(f).get(key) for f in facts]
+    return [v for v in values if isinstance(v, str) and (v.strip() if nonblank else True)]
+
+
+_STRING_FIELDS = ("reconciling_controller", "owned_live_resource", "git_source", "gitops_application", "sync_state", "kafka_cluster")
+
+
+def _malformed_observation(fact: dict[str, Any]) -> bool:
+    """Whether the ownership_observation of a fact is present but not well-formed: not an object, a
+    parent_reference that identity.parent_malformed rejects, or a string field that is not a string."""
+    raw = fact.get("ownership_observation") if isinstance(fact, dict) else None
+    if raw is None:
+        return False
+    if not isinstance(raw, dict):
+        return True
+    if raw.get("parent_reference") is not None and identity.parent_malformed(raw["parent_reference"]):
+        return True
+    return any(raw.get(k) is not None and not isinstance(raw[k], str) for k in _STRING_FIELDS)
+
+
 def resolve_ownership(
     ownership_doc: dict[str, Any] | None = None,
     target: Target | dict[str, Any] | None = None,
@@ -247,7 +276,34 @@ def resolve_ownership(
     now: str | datetime | None = None,
     collectors_doc: dict[str, Any] | None = None,
 ) -> ResolutionResult:
-    """Resolve resource ownership against conditional facts and invariants."""
+    """Resolve resource ownership against conditional facts and invariants. Never raises.
+
+    Malformed ownership evidence of the target's facts (an ownership_observation that is not an object, a
+    parent_reference that is not well-formed, a string field that is not a string) is not read: the invariants are
+    still evaluated, so a prohibited operation returns its prohibition and redirect, and an operation that nothing
+    prohibits is ownership_unresolved with the reason malformed_cluster_identity."""
+    try:
+        return _resolve_ownership(ownership_doc, target, facts, now, collectors_doc)
+    except Exception:  # noqa: BLE001
+        # A backstop, not the handling path: malformed evidence is handled above. Anything unexpected fails closed.
+        return ResolutionResult(
+            status="ownership_unresolved",
+            ownership_status="ownership_unresolved",
+            action_verdict="unassessed",
+            grants_write_authority=False,
+            reason="evidence_unreadable",
+            missing_evidence=["ksre:collector/inspect-resource-ownership"],
+            explanation="The ownership evidence could not be read, so ownership is not resolved.",
+        )
+
+
+def _resolve_ownership(
+    ownership_doc: dict[str, Any] | None,
+    target: Target | dict[str, Any] | None,
+    facts: list[dict[str, Any]] | None,
+    now: str | datetime | None,
+    collectors_doc: dict[str, Any] | None,
+) -> ResolutionResult:
     if ownership_doc is None:
         ownership_doc = load_ownership_doc()
     if ownership_doc is None:
@@ -263,6 +319,7 @@ def resolve_ownership(
 
     if facts is None:
         facts = []
+    facts = [f for f in facts if isinstance(f, dict)]
 
     if now is None:
         eval_time = datetime.now(timezone.utc)
@@ -357,8 +414,8 @@ def resolve_ownership(
                 )
 
         # Sync state: ONLY read observed state from ownership_observation.sync_state
-        obs = fact.get("ownership_observation", {})
-        applies_when = fact.get("applies_when", {})
+        obs = _obs(fact)
+        applies_when = fact.get("applies_when") if isinstance(fact.get("applies_when"), dict) else {}
         observed_sync = obs.get("sync_state")
 
         if required_role == "gitops_binding":
@@ -407,11 +464,8 @@ def resolve_ownership(
         )
 
     # 1. Identify Target Resource in Model & Determine Role
-    observed_resource_ids = {
-        f["ownership_observation"]["owned_live_resource"]
-        for f in target_facts
-        if "owned_live_resource" in f.get("ownership_observation", {})
-    }
+    malformed_evidence = any(_malformed_observation(f) for f in target_facts)
+    observed_resource_ids = set(_obs_strings(target_facts, "owned_live_resource"))
     # A registered resource is the matched resource only when it is of the target's kind and its API group is
     # compatible with every group that the target and its matched facts state. The one exception: when no resource of
     # the kind has a compatible group, a resource of the kind is still matched if one of its invariants prohibits the
@@ -510,11 +564,7 @@ def resolve_ownership(
                 explanation=r_expl,
             )
 
-    observed_reconcilers = {
-        f["ownership_observation"]["reconciling_controller"]
-        for f in target_facts
-        if "reconciling_controller" in f.get("ownership_observation", {})
-    }
+    observed_reconcilers = set(_obs_strings(target_facts, "reconciling_controller"))
     if len(observed_reconcilers) > 1 or len(observed_resource_ids) > 1:
         return ResolutionResult(
             status="ownership_unresolved",
@@ -565,13 +615,12 @@ def resolve_ownership(
     gitops_app_id: str | None = None
     observed_git_source: str | None = None
 
-    if is_operator_cr:
+    if malformed_evidence:
+        # The chain is not traced from evidence that is not well-formed; the invariants below still apply.
+        pass
+    elif is_operator_cr:
         # Direct query on CR: must have git_source
-        git_sources = [
-            f["ownership_observation"]["git_source"]
-            for f in target_facts
-            if f.get("ownership_observation", {}).get("git_source")
-        ]
+        git_sources = _obs_strings(target_facts, "git_source", nonblank=True)
         if not git_sources:
             return ResolutionResult(
                 status="ownership_unresolved",
@@ -593,12 +642,7 @@ def resolve_ownership(
                 explanation=f"Conflicting Git sources observed for {target.kind}/{target.name}: {sorted(set(git_sources))}.",
             )
         observed_git_source = git_sources[0]
-        apps = [
-            f["ownership_observation"]["gitops_application"]
-            for f in target_facts
-            if f.get("ownership_observation", {}).get("gitops_application")
-            and str(f["ownership_observation"]["gitops_application"]).strip()
-        ]
+        apps = _obs_strings(target_facts, "gitops_application", nonblank=True)
         if not apps:
             return ResolutionResult(
                 status="ownership_unresolved",
@@ -631,11 +675,7 @@ def resolve_ownership(
         ultimate_desired_state_owner = observed_git_source
     else:
         # Child resource: requires fresh ownership observation with concrete parent_reference
-        parents = [
-            f["ownership_observation"]["parent_reference"]
-            for f in target_facts
-            if f.get("ownership_observation", {}).get("parent_reference")
-        ]
+        parents = [_obs(f)["parent_reference"] for f in target_facts if _obs(f).get("parent_reference")]
         if not parents:
             return ResolutionResult(
                 status="ownership_unresolved",
@@ -719,11 +759,9 @@ def resolve_ownership(
                     explanation=p_expl,
                 )
 
-        p_git_sources = [
-            f["ownership_observation"]["git_source"]
-            for f in parent_facts
-            if f.get("ownership_observation", {}).get("git_source")
-        ]
+        if any(_malformed_observation(pf) for pf in parent_facts):
+            malformed_evidence = True  # reported after the invariants, as for the target's own facts
+        p_git_sources = _obs_strings(parent_facts, "git_source", nonblank=True)
         if not p_git_sources:
             return ResolutionResult(
                 status="ownership_unresolved",
@@ -745,12 +783,7 @@ def resolve_ownership(
                 explanation=f"Conflicting Git sources observed for parent CR {p_kind}/{p_name}: {sorted(set(p_git_sources))}.",
             )
         observed_git_source = p_git_sources[0]
-        apps = [
-            f["ownership_observation"]["gitops_application"]
-            for f in parent_facts
-            if f.get("ownership_observation", {}).get("gitops_application")
-            and str(f["ownership_observation"]["gitops_application"]).strip()
-        ]
+        apps = _obs_strings(parent_facts, "gitops_application", nonblank=True)
         if not apps:
             return ResolutionResult(
                 status="ownership_unresolved",
@@ -809,11 +842,14 @@ def resolve_ownership(
         api_group=target.api_group,
         now=eval_time,
     )
-    if not blocked and kafka_identity.status == identity.UNRESOLVED and kafka_identity.reason in (
-        identity.CONFLICTING_IDENTITY,
-        identity.MALFORMED_IDENTITY,
+    if not blocked and (
+        malformed_evidence
+        or (
+            kafka_identity.status == identity.UNRESOLVED
+            and kafka_identity.reason in (identity.CONFLICTING_IDENTITY, identity.MALFORMED_IDENTITY)
+        )
     ):
-        conflicting = kafka_identity.reason == identity.CONFLICTING_IDENTITY
+        conflicting = not malformed_evidence and kafka_identity.reason == identity.CONFLICTING_IDENTITY
         return ResolutionResult(
             status="ownership_unresolved",
             ownership_status="ownership_unresolved",

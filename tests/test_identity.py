@@ -262,13 +262,12 @@ def test_malformed_facts_never_raise():
         {"target": POD, "evidence_ref": {"collector_id": OWN}},
         {"target": POD, "evidence_ref": {"collector_id": OWN}, "observed_at": 5, "max_age_seconds": "x"},
         {"target": {**POD, "kind": 3}, "evidence_ref": {"collector_id": OWN}, "observed_at": "2026-11-29T22:29:00Z"},
-        fact("Pod", POD["name"], raw_obs="not a dict"),
         fact("Pod", POD["name"], max_age="soon"),
     ]
     assert resolve(junk).status == "unresolved"
     assert resolve(junk + [good]).kafka_cluster == "example-a"
     # Identity statements that are present but not well-formed make the identity malformed, never an error.
-    for raw in ({"parent_reference": "x", "kafka_cluster": ["a"]}, {"parent_reference": {"kind": 1, "name": None}}):
+    for raw in ({"parent_reference": "x", "kafka_cluster": ["a"]}, {"parent_reference": {"kind": 1, "name": None}}, "not a dict"):
         got = resolve([*junk, good, fact("Pod", POD["name"], raw_obs=raw)])
         assert got == ClusterIdentity(status="unresolved", reason="malformed_identity")
     assert resolve(None).status == "unresolved"
@@ -344,9 +343,9 @@ def test_names_that_cannot_be_a_cluster_name_are_malformed(value):
 
 
 def test_is_cluster_name_table():
-    for ok in ("a", "example-a", "a.b-c", "0", "a" * 253, "a1"):
+    for ok in ("a", "example-a", "a.b-c", "a.b", "a-b.c-d", "0", "a" * 253, "a1"):
         assert is_cluster_name(ok), ok
-    for bad in ("", "-", "a-", "-a", ".a", "a.", "A", "a b", "a/b", None, 5, True, ["a"], b"a", "a" * 254):
+    for bad in ("example..b", "example.-b", "example-.b", "example-a\n", "", "-", "a-", "-a", ".a", "a.", "A", "a b", "a/b", None, 5, True, ["a"], b"a", "a" * 254):
         assert not is_cluster_name(bad), bad
 
 
@@ -397,3 +396,11 @@ def test_input_that_cannot_be_resolved_is_malformed_identity_without_monkeypatch
     good = fact("Pod", POD["name"], label="example-a")
     for over in ({"now": "garbage"}, {"now": None}):
         assert resolve([good], **over).reason == "malformed_identity", over
+
+
+@pytest.mark.parametrize("raw", ["example-a", ["example-a"], 5, True])
+def test_an_ownership_observation_that_is_not_an_object_is_malformed_not_dropped(raw):
+    assert resolve([fact("Pod", POD["name"], label="example-a"), fact("Pod", POD["name"], raw_obs=raw)]).reason == "malformed_identity"
+    # for a fact of another object it is irrelevant
+    other = fact("Pod", "other-pod", raw_obs=raw)
+    assert resolve([fact("Pod", POD["name"], label="example-a"), other]).kafka_cluster == "example-a"

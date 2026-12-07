@@ -1,7 +1,7 @@
 {
   "contract_version": "0.4.0",
   "algorithm": "sha256",
-  "digest": "sha256:66967332ae80c9d2645d9683df8259a5e1c4773fb54c1661724a2d5a73ce3894",
+  "digest": "sha256:dea28e0088f51e1ef2e1bc728664252341431bdf6985ee8331e7f18a90058c54",
   "files": [
     {
       "path": "conformance/parity.yaml",
@@ -49,7 +49,7 @@
     },
     {
       "path": "schema/conditional-fact.schema.json",
-      "sha256": "4e99eb2cb2ad2f38063a43c9589c1ea7bc08301b31ead91a8a04d14f26f67ba0"
+      "sha256": "9fc7a5f86d91f1c2ed14386df25f4a2f61135ac998bf413033a38c462d18e220"
     },
     {
       "path": "schema/config-invariants.schema.json",
