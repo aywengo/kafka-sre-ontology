@@ -1,0 +1,218 @@
+"""Kafka cluster identity of a Kubernetes object, resolved from ownership evidence.
+
+Pure functions over conditional facts. The identity of an object is the Kafka cluster it belongs to:
+the value of its strimzi.io/cluster label when the evidence carries it, the name of the object when it
+is itself a Kafka custom resource, or the identity of its owner (parent_reference), followed up to four
+links. Evidence that points at two different Kafka clusters is a conflict and resolves to nothing.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any
+
+IDENTITY_COLLECTOR = "ksre:collector/inspect-resource-ownership"
+MAX_CHAIN_LINKS = 4
+KAFKA_API_GROUPS = ("", "kafka.strimzi.io")
+
+RESOLVED = "resolved"
+UNRESOLVED = "unresolved"
+SOURCE_LABEL = "label"
+SOURCE_OWNER_CHAIN = "owner-chain"
+NO_IDENTITY_EVIDENCE = "no_identity_evidence"
+CONFLICTING_IDENTITY = "conflicting_identity"
+OWNER_CHAIN_UNRESOLVED = "owner_chain_unresolved"
+
+_CORE_KINDS = ("secret", "pod", "configmap", "persistentvolumeclaim")
+
+
+@dataclass(frozen=True)
+class ClusterIdentity:
+    status: str  # "resolved" | "unresolved"
+    kafka_cluster: str | None = None
+    source: str | None = None  # "label" | "owner-chain"; only when resolved
+    reason: str | None = None  # "no_identity_evidence" | "conflicting_identity" | "owner_chain_unresolved"; only when unresolved
+
+
+def _parse_time(value: Any) -> datetime:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    parsed = datetime.fromisoformat(text)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def target_matches(ft: Any, t_cluster: str, t_namespace: str, t_kind: str, t_name: str, t_group: str) -> bool:
+    """Whether a fact target is the object (cluster, namespace, kind, name, api group).
+
+    Kind is compared case-insensitively. For core kinds an empty API group and "core" are the same group;
+    for other kinds an API group that either side leaves empty matches any group."""
+    if not isinstance(ft, dict):
+        return False
+    if ft.get("cluster") != t_cluster:
+        return False
+    if ft.get("namespace") != t_namespace:
+        return False
+    f_kind = ft.get("kind", "")
+    if not isinstance(f_kind, str) or f_kind.casefold() != t_kind.casefold():
+        return False
+    if ft.get("name") != t_name:
+        return False
+    tg = (t_group or "").strip().lower()
+    raw_fg = ft.get("api_group")
+    fg = (raw_fg if isinstance(raw_fg, str) else "").strip().lower()
+    if t_kind.casefold() in _CORE_KINDS:
+        if tg in ("", "core"):
+            tg = "core"
+        if fg in ("", "core"):
+            fg = "core"
+    if tg and fg and tg != fg:
+        return False
+    return True
+
+
+def parent_key(pref: Any, default_cluster: str, default_namespace: str) -> tuple[str, str, str, str, str, str | None] | None:
+    """The canonical key of one parent_reference, or None when it is not a usable reference."""
+    if not isinstance(pref, dict):
+        return None
+    kind, name = pref.get("kind"), pref.get("name")
+    if not isinstance(kind, str) or not isinstance(name, str) or not kind.strip() or not name.strip():
+        return None
+    c = pref.get("cluster") or default_cluster
+    ns = pref.get("namespace") or default_namespace
+    raw_g = pref.get("api_group")
+    g = (raw_g if isinstance(raw_g, str) else "").strip().lower()
+    if kind.casefold() in _CORE_KINDS and g in ("", "core"):
+        g = "core"
+    uid = pref.get("uid")
+    if uid is not None:
+        uid = str(uid).strip()
+    return (c, ns, g, kind.strip().casefold(), name.strip(), uid)
+
+
+def _fresh_identity_facts(facts: Any, collector: str, now: datetime) -> list[dict[str, Any]]:
+    fresh: list[dict[str, Any]] = []
+    if not isinstance(facts, (list, tuple)):
+        return fresh
+    for fact in facts:
+        try:
+            if not isinstance(fact, dict):
+                continue
+            ref = fact.get("evidence_ref")
+            if not isinstance(ref, dict) or ref.get("collector_id") != collector:
+                continue
+            age = (now - _parse_time(fact["observed_at"])).total_seconds()
+            if not (0 <= age <= fact.get("max_age_seconds", 300)):
+                continue
+            fresh.append(fact)
+        except Exception:  # noqa: BLE001 - malformed facts are ignored
+            continue
+    return fresh
+
+
+class _Walk:
+    """Result of resolving one object: candidate names, a conflict flag and whether an owner link failed."""
+
+    __slots__ = ("candidates", "conflict", "label", "chain_failed")
+
+    def __init__(self) -> None:
+        self.candidates: set[str] = set()
+        self.conflict = False
+        self.label = False
+        self.chain_failed = False
+
+
+def _walk(
+    facts: list[dict[str, Any]],
+    cluster: str,
+    namespace: str,
+    kind: str,
+    name: str,
+    api_group: str,
+    visited: set[tuple[str, str, str, str]],
+    links: int,
+) -> _Walk:
+    out = _Walk()
+    visited = visited | {(cluster, namespace, kind.casefold(), name)}
+    mine = [f for f in facts if target_matches(f.get("target"), cluster, namespace, kind, name, api_group)]
+
+    labels: set[str] = set()
+    parents: dict[tuple[str, str, str, str, str, str | None], dict[str, Any]] = {}
+    for f in mine:
+        obs = f.get("ownership_observation")
+        if not isinstance(obs, dict):
+            continue
+        value = obs.get("kafka_cluster")
+        if isinstance(value, str) and value.strip():
+            labels.add(value.strip())
+        pref = obs.get("parent_reference")
+        key = parent_key(pref, cluster, namespace)
+        if key is not None:
+            parents.setdefault(key, pref)
+
+    out.candidates |= labels
+    out.label = bool(labels)
+    if kind.casefold() == "kafka" and (api_group or "").strip().lower() in KAFKA_API_GROUPS and name:
+        out.candidates.add(name)
+
+    if len(parents) > 1:
+        out.conflict = True
+    elif parents:
+        (p_key, p_ref), = parents.items()
+        p_cluster, p_namespace = p_key[0], p_key[1]
+        if p_cluster != cluster or p_namespace != namespace:
+            out.conflict = True
+        elif links >= MAX_CHAIN_LINKS or (p_cluster, p_namespace, p_key[3], p_key[4]) in visited:
+            out.chain_failed = True
+        else:
+            raw_g = p_ref.get("api_group")
+            parent = _walk(
+                facts, p_cluster, p_namespace, p_ref["kind"].strip(), p_key[4],
+                raw_g if isinstance(raw_g, str) else "", visited, links + 1,
+            )
+            if parent.conflict:
+                out.conflict = True
+            elif len(parent.candidates) == 1:
+                out.candidates |= parent.candidates
+            else:
+                out.chain_failed = True
+
+    if len(out.candidates) > 1:
+        out.conflict = True
+    return out
+
+
+def resolve_kafka_cluster(
+    facts: Any,
+    *,
+    cluster: str,
+    namespace: str,
+    kind: str,
+    name: str,
+    api_group: str = "",
+    now: Any,
+    identity_collector: str = IDENTITY_COLLECTOR,
+) -> ClusterIdentity:
+    """The Kafka cluster identity of one object, resolved from fresh facts of identity_collector.
+
+    Never raises: malformed facts or arguments are ignored and leave the identity unresolved."""
+    try:
+        eval_time = _parse_time(now)
+        fresh = _fresh_identity_facts(facts, identity_collector, eval_time)
+        w = _walk(fresh, cluster, namespace, str(kind), name, api_group or "", set(), 0)
+    except Exception:  # noqa: BLE001 - never raise
+        return ClusterIdentity(status=UNRESOLVED, reason=NO_IDENTITY_EVIDENCE)
+    if w.conflict:
+        return ClusterIdentity(status=UNRESOLVED, reason=CONFLICTING_IDENTITY)
+    if len(w.candidates) == 1:
+        return ClusterIdentity(
+            status=RESOLVED,
+            kafka_cluster=next(iter(w.candidates)),
+            source=SOURCE_LABEL if w.label else SOURCE_OWNER_CHAIN,
+        )
+    return ClusterIdentity(
+        status=UNRESOLVED, reason=OWNER_CHAIN_UNRESOLVED if w.chain_failed else NO_IDENTITY_EVIDENCE
+    )

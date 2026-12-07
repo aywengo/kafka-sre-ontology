@@ -733,3 +733,48 @@ def test_missing_or_conflicting_gitops_application(ownership_doc, known_owner_fa
     assert res_dup_chain.ultimate_desired_state_owner == "https://github.com/example/kafka-gitops"
 
 
+
+
+def _secret_target() -> Target:
+    return Target(
+        cluster="example-cluster",
+        namespace="kafka",
+        kind="Secret",
+        name="example-cluster-cluster-ca-cert",
+        action="kubectl patch secret",
+    )
+
+
+def _with_kafka_cluster(facts: list[dict], kafka_cluster: str) -> list[dict]:
+    labelled = [dict(f) for f in facts]
+    labelled[0]["ownership_observation"] = dict(labelled[0]["ownership_observation"], kafka_cluster=kafka_cluster)
+    return labelled
+
+
+def test_label_that_disagrees_with_the_owner_chain_is_unresolved(ownership_doc, known_owner_facts):
+    facts = _with_kafka_cluster(known_owner_facts, "other-cluster")
+    result = resolve_ownership(ownership_doc, _secret_target(), facts, "2026-11-29T22:30:00Z")
+    assert result.status == "ownership_unresolved"
+    assert result.ownership_status == "ownership_unresolved"
+    assert result.action_verdict == "unassessed"
+    assert result.grants_write_authority is False
+    assert result.canonical_mutation_path is None
+    assert result.reason == "conflicting_cluster_identity"
+    assert result.missing_evidence == ["ksre:collector/inspect-resource-ownership"]
+
+
+def test_label_that_agrees_with_the_owner_chain_changes_nothing(ownership_doc, known_owner_facts):
+    plain = resolve_ownership(ownership_doc, _secret_target(), known_owner_facts, "2026-11-29T22:30:00Z")
+    facts = _with_kafka_cluster(known_owner_facts, "example-cluster")
+    labelled = resolve_ownership(ownership_doc, _secret_target(), facts, "2026-11-29T22:30:00Z")
+    assert plain.status == labelled.status == "resolved"
+    assert plain == labelled
+
+
+def test_stale_conflicting_label_is_not_used_so_the_existing_reason_stands(ownership_doc, known_owner_facts):
+    # The only evidence is stale, so the identity check has nothing to use.
+    facts = _with_kafka_cluster(known_owner_facts, "other-cluster")
+    facts[0]["observed_at"] = "2026-11-29T20:00:00Z"
+    facts[0]["max_age_seconds"] = 60
+    result = resolve_ownership(ownership_doc, _secret_target(), facts, "2026-11-29T22:30:00Z")
+    assert result.reason == "evidence_stale"

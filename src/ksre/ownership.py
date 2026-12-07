@@ -51,7 +51,8 @@ def parse_datetime(dt_val: str | datetime) -> datetime:
     return datetime.fromisoformat(dt_str).astimezone(timezone.utc)
 
 
-from . import schemas
+from . import identity, schemas
+from .identity import target_matches
 
 
 def load_collector_catalog() -> dict[str, set[str]]:
@@ -273,27 +274,7 @@ def resolve_ownership(
 
         return True, "", [], ""
 
-    # Match target identity
-    def target_matches(ft: dict[str, Any], t_cluster: str, t_namespace: str, t_kind: str, t_name: str, t_group: str) -> bool:
-        if ft.get("cluster") != t_cluster:
-            return False
-        if ft.get("namespace") != t_namespace:
-            return False
-        if ft.get("kind", "").casefold() != t_kind.casefold():
-            return False
-        if ft.get("name") != t_name:
-            return False
-        tg = (t_group or "").strip().lower()
-        fg = (ft.get("api_group") or "").strip().lower()
-        if t_kind.casefold() in ("secret", "pod", "configmap", "persistentvolumeclaim"):
-            if tg in ("", "core"):
-                tg = "core"
-            if fg in ("", "core"):
-                fg = "core"
-        if tg and fg and tg != fg:
-            return False
-        return True
-
+    # Match target identity (shared with the Kafka cluster identity resolver)
     target_facts = [
         f for f in facts if target_matches(f.get("target", {}), target.cluster, target.namespace, target.kind, target.name, target.api_group)
     ]
@@ -600,6 +581,29 @@ def resolve_ownership(
             )
         gitops_app_id = apps[0]
         ultimate_desired_state_owner = observed_git_source
+
+    # Kafka cluster identity: evidence that points one object at two Kafka clusters is a conflict. This runs after
+    # the existing evidence checks so that each of their reasons (for example conflicting parent references) keeps
+    # precedence over this one.
+    kafka_identity = identity.resolve_kafka_cluster(
+        facts,
+        cluster=target.cluster,
+        namespace=target.namespace,
+        kind=target.kind,
+        name=target.name,
+        api_group=target.api_group,
+        now=eval_time,
+    )
+    if kafka_identity.status == identity.UNRESOLVED and kafka_identity.reason == identity.CONFLICTING_IDENTITY:
+        return ResolutionResult(
+            status="ownership_unresolved",
+            ownership_status="ownership_unresolved",
+            action_verdict="unassessed",
+            grants_write_authority=False,
+            reason="conflicting_cluster_identity",
+            missing_evidence=["ksre:collector/inspect-resource-ownership"],
+            explanation=f"Conflicting Kafka cluster identity observed for {target.kind}/{target.name}.",
+        )
 
     # 3. Invariants evaluation and verdict determination
     invariants = invariants_by_target.get(matched_resource["id"], [])

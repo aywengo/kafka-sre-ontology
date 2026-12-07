@@ -341,6 +341,23 @@ def _load_bundled_collector_ids() -> set[str]:
     return set()
 
 
+def _load_bundled_collector_telemetry() -> dict[str, set[str]]:
+    try:
+        import yaml
+        p = schemas.operational_dir() / "collectors.yaml"
+        if p.is_file():
+            with open(p, encoding="utf-8") as f:
+                doc = yaml.safe_load(f) or {}
+                return {
+                    c["id"]: set(c.get("emits_telemetry_types", []))
+                    for c in doc.get("collectors", [])
+                    if "id" in c
+                }
+    except Exception:
+        pass
+    return {}
+
+
 def _load_bundled_invariant_ids() -> set[str]:
     try:
         import yaml
@@ -651,6 +668,9 @@ def detect_operational_document_type(data: Any) -> str | None:
     return None
 
 
+IDENTITY_TELEMETRY = "ksre:telemetry/kafka-cluster-identity"
+
+
 def check_actions(
     path: Path,
     doc: dict[str, Any],
@@ -658,9 +678,11 @@ def check_actions(
     known_collector_ids: set[str],
     known_invariant_ids: set[str],
     seen_action_ids: set[str] | None = None,
+    collector_telemetry: dict[str, set[str]] | None = None,
 ) -> tuple[list[Problem], set[str]]:
     problems: list[Problem] = []
     action_ids: set[str] = set()
+    telemetry = collector_telemetry or {}
     if seen_action_ids is None:
         seen_action_ids = set()
 
@@ -713,6 +735,48 @@ def check_actions(
                         f"unknown required_collector {col!r}",
                     )
                 )
+
+        identity_decl = (action.get("target_binding") or {}).get("cluster_identity")
+        if isinstance(identity_decl, dict):
+            at_ci = f"{at}.target_binding.cluster_identity"
+
+            def emits_identity(col: Any) -> bool:
+                return IDENTITY_TELEMETRY in telemetry.get(col, set())
+
+            id_col = identity_decl.get("identity_collector")
+            if id_col not in known_collector_ids:
+                problems.append(
+                    Problem(str(path), f"{at_ci}.identity_collector", f"unknown identity_collector {id_col!r}")
+                )
+            elif not emits_identity(id_col):
+                problems.append(
+                    Problem(
+                        str(path),
+                        f"{at_ci}.identity_collector",
+                        f"identity_collector {id_col!r} does not emit {IDENTITY_TELEMETRY}",
+                    )
+                )
+            if id_col not in action.get("required_collectors", []):
+                problems.append(
+                    Problem(
+                        str(path),
+                        f"{at_ci}.identity_collector",
+                        f"identity_collector {id_col!r} must be one of the required_collectors of the action",
+                    )
+                )
+            for bi, bcol in enumerate(identity_decl.get("bound_collectors", [])):
+                if bcol not in known_collector_ids:
+                    problems.append(
+                        Problem(str(path), f"{at_ci}.bound_collectors[{bi}]", f"unknown bound_collector {bcol!r}")
+                    )
+                elif not emits_identity(bcol):
+                    problems.append(
+                        Problem(
+                            str(path),
+                            f"{at_ci}.bound_collectors[{bi}]",
+                            f"bound_collector {bcol!r} does not emit {IDENTITY_TELEMETRY}",
+                        )
+                    )
 
         for ii, inv in enumerate(action.get("related_ownership_invariants", [])):
             if inv not in known_invariant_ids:
@@ -926,6 +990,7 @@ def run(
         known_action_classes = {f"{act_term.id}/{m}" for m in act_term.members}
 
     known_collector_ids: set[str] = set()
+    collector_telemetry: dict[str, set[str]] = {}
     known_invariant_ids: set[str] = set()
     known_action_ids: set[str] = set()
 
@@ -993,6 +1058,8 @@ def run(
                     col_probs, col_ids = check_collectors(path, data, known_action_classes, seen_collector_ids)
                     problems.extend(col_probs)
                     known_collector_ids.update(col_ids)
+                    for c in data.get("collectors", []):
+                        collector_telemetry[c["id"]] = set(c.get("emits_telemetry_types", []))
                 elif doc_type == "actions":
                     known_action_ids.update(a["id"] for a in data.get("actions", []) if "id" in a)
 
@@ -1003,6 +1070,7 @@ def run(
         effective_collector_ids = set(known_collector_ids)
         if not effective_collector_ids:
             effective_collector_ids.update(_load_bundled_collector_ids())
+            collector_telemetry = _load_bundled_collector_telemetry()
 
         effective_invariant_ids = set(known_invariant_ids)
         if not effective_invariant_ids:
@@ -1028,7 +1096,8 @@ def run(
         for path, data, doc_type in structurally_valid_docs:
             if doc_type == "actions":
                 act_probs, _ = check_actions(
-                    path, data, known_action_classes, effective_collector_ids, effective_invariant_ids, seen_action_ids
+                    path, data, known_action_classes, effective_collector_ids, effective_invariant_ids, seen_action_ids,
+                    collector_telemetry,
                 )
                 problems.extend(act_probs)
             elif doc_type == "causal":

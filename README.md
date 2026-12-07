@@ -129,6 +129,42 @@ resource definition installed on the target serves that version for the kind of 
 `flags` (command-line flags). Each condition is true, false or unknown.
 A rule that is unknown is reported as `ksre:violation-category/missing-precondition`, never as a pass.
 
+### Kafka cluster identity
+
+Two Kafka clusters can run in one namespace, so an action on a broker Pod binds its evidence to the
+Kafka cluster the Pod belongs to. An action opts in with `target_binding.cluster_identity` in
+[`operational/actions.yaml`](operational/actions.yaml); `ksre:action/restart-broker` does. The
+declaration names the label (`strimzi.io/cluster`), the fallback (`owner-chain`), the
+`identity_collector` and the `bound_collectors`. `ksre validate` checks that each of those collectors
+emits `ksre:telemetry/kafka-cluster-identity` and that the identity collector is a required collector
+of the action.
+
+The identity is observed, never taken from the caller. It is the value of the `strimzi.io/cluster`
+label on the Pod, which `ksre:collector/inspect-resource-ownership` reports as
+`ownership_observation.kafka_cluster`. When the label is not on the object, the identity is that of its
+owner, followed through `ownership_observation.parent_reference` for at most four links. In Strimzi a
+broker Pod is owned by a `StrimziPodSet`, which is owned by a `KafkaNodePool` (or by the `Kafka`
+resource when there is no node pool); a `KafkaNodePool` carries the label instead of an owner, and the
+label value is the name of the `Kafka` resource. Older operators used a `StatefulSet` owned by `Kafka`.
+`ksre.identity.resolve_kafka_cluster` resolves this from fresh facts of the identity collector. Evidence
+that points at two Kafka clusters (a label that disagrees with the chain, two labels, two parents, a
+parent in another namespace, a cycle) is a conflict, not a choice.
+
+Evidence of the bound collectors binds only for that Kafka cluster. ISR evidence states its cluster in
+`kafka_cluster`, in `target.kafka_cluster` or as a fact about the `Kafka` resource; ownership evidence
+binds when the object it describes resolves to the same Kafka cluster. Evidence for another Kafka
+cluster in the same namespace is dropped like any out-of-scope fact, so it never verifies and never
+blocks, and evidence for the same cluster binds beside it. A declared `target.kafka_cluster` must equal
+the observed identity. When the identity is unresolved, conflicting or contradicted by the declared
+value, the result is `preconditions_unmet` with one `missing_preconditions` entry and nothing binds:
+`missing-precondition` in the verdict, never `precondition-failed`.
+
+`ActionEvaluationResult` carries three more fields for such an action: `target_kafka_cluster`,
+`cluster_identity_source` (`label` or `owner-chain`) and `rejected_evidence`, a sorted list of lines
+that name the collector and the Kafka cluster names that did not bind. `ksre.ownership.resolve_ownership`
+returns `ownership_unresolved` with the reason `conflicting_cluster_identity` for a target whose
+evidence conflicts this way.
+
 ### Verdict of an action evaluation
 
 `ksre.actions.action_verdict(result, gate_context, *, bundle_digest=None)` turns an
@@ -156,6 +192,7 @@ no evidence values.
 Programmatic evaluation helpers:
 - `ksre.ownership.resolve_ownership`: Evaluates proposed live actions against conditional fact records and ownership invariants.
 - `ksre.actions.evaluate_action_preconditions`: Pure deterministic gate evaluating precondition freshness, ownership invariants, and approval requirements.
+- `ksre.identity.resolve_kafka_cluster`: Resolves the Kafka cluster identity of an object from its label or owner chain. See "Kafka cluster identity".
 - `ksre.actions.action_verdict(result, gate_context)`: Maps the result of `evaluate_action_preconditions` to a verdict payload. See "Verdict of an action evaluation".
 - `ksre.causal.plan_diagnostic_investigation`: Pure deterministic diagnostic planner mapping an observed symptom to root-cause investigation paths, ordered collectors, and premature actions to avoid.
 - `ksre.config_invariants.evaluate_config`: Evaluates every config-invariant rule over `config`, `context` and `flags` for a gate context and returns a verdict payload. `evaluate_rule` evaluates one rule; `load_rules` loads them.

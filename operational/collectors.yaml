@@ -1,6 +1,6 @@
 # Kafka SRE operational model: capability-scoped diagnostic collector contracts.
-# Version 0.2.0.
-version: 0.2.0
+# Version 0.4.0.
+version: 0.4.0
 namespace: ksre
 
 collectors:
@@ -64,6 +64,7 @@ collectors:
     emits_telemetry_types:
       - ksre:telemetry/owner-reference
       - ksre:telemetry/controller-reconciler
+      - ksre:telemetry/kafka-cluster-identity
 
   - id: ksre:collector/inspect-argocd-sync-drift
     intent: Compare Git repository commit SHA against live cluster Strimzi CR status to verify whether GitOps sync is healthy or drifted.
@@ -112,6 +113,7 @@ collectors:
     emits_telemetry_types:
       - ksre:telemetry/under-replicated-partitions
       - ksre:telemetry/isr-shrink-rate
+      - ksre:telemetry/kafka-cluster-identity
 
   - id: ksre:collector/inspect-cfs-cpu-throttling
     intent: Inspect container CFS CPU quota throttling statistics and broker disk I/O wait times.

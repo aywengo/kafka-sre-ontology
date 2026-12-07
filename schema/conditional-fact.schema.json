@@ -78,6 +78,11 @@
         "reconciling_controller": { "type": "string" },
         "owned_live_resource": { "type": "string" },
         "parent_reference": { "$ref": "#/$defs/parent_reference" },
+        "kafka_cluster": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The Kafka cluster the observed object belongs to, which is the value of its strimzi.io/cluster label; omitted when the object does not carry the label. parent_reference is one link of the owner chain."
+        },
         "sync_state": { "type": "string", "enum": ["Synced", "OutOfSync", "Unknown"] }
       }
     },

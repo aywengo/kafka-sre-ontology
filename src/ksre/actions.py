@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from . import bundle, verdicts
+from . import bundle, identity, verdicts
 
 
 @dataclass(frozen=True)
@@ -67,6 +67,10 @@ class ActionEvaluationResult:
     explanation: str = ""
     # Set only on blocked_precondition: "target-shape", "ownership-invariant" or "observed-evidence".
     failure_basis: str = ""
+    # Set only for an action whose model declares target_binding.cluster_identity and a target was supplied.
+    target_kafka_cluster: str | None = None
+    cluster_identity_source: str | None = None
+    rejected_evidence: list[str] = field(default_factory=list)
 
 
 BASIS_TARGET_SHAPE = "target-shape"
@@ -168,6 +172,23 @@ def load_actions_doc() -> dict[str, Any]:
     except Exception:
         pass
     return {}
+
+
+
+def _cluster_identity_binding(action: dict[str, Any]) -> dict[str, Any] | None:
+    """The target_binding.cluster_identity declaration of an action document, or None when absent or unusable."""
+    tb = action.get("target_binding")
+    ci = tb.get("cluster_identity") if isinstance(tb, dict) else None
+    if not isinstance(ci, dict):
+        return None
+    collector, bound = ci.get("identity_collector"), ci.get("bound_collectors")
+    if not isinstance(collector, str) or not isinstance(bound, list):
+        return None
+    return {
+        "label": str(ci.get("label") or ""),
+        "identity_collector": collector,
+        "bound_collectors": [b for b in bound if isinstance(b, str)],
+    }
 
 
 def _validate_bound_approval(
@@ -448,6 +469,38 @@ def evaluate_action_preconditions(
                     failure_basis=BASIS_TARGET_SHAPE,
                 )
 
+    # Kafka cluster identity binding, read from the action document (only when a target was supplied)
+    binding = _cluster_identity_binding(action) if norm_target is not None else None
+    bound_kc: str | None = None
+    identity_source: str | None = None
+    binding_failure: str | None = None
+    rejected: set[str] = set()
+    if binding is not None and norm_target is not None:
+        resolved_id = identity.resolve_kafka_cluster(
+            observed_facts,
+            cluster=norm_target.cluster,
+            namespace=norm_target.namespace,
+            kind=norm_target.kind,
+            name=norm_target.name,
+            now=eval_time,
+            identity_collector=binding["identity_collector"],
+        )
+        if resolved_id.status != identity.RESOLVED:
+            binding_failure = (
+                "Kafka cluster identity of the target is not established "
+                f"(reason: {resolved_id.reason}); it comes from the {binding['label']} label or the owner chain "
+                f"observed by {binding['identity_collector']}"
+            )
+        elif norm_target.kafka_cluster and norm_target.kafka_cluster != resolved_id.kafka_cluster:
+            binding_failure = (
+                f"Declared target kafka_cluster {norm_target.kafka_cluster!r} does not match the Kafka cluster "
+                f"identity observed for the target ({resolved_id.kafka_cluster!r})"
+            )
+            bound_kc, identity_source = resolved_id.kafka_cluster, resolved_id.source
+        else:
+            bound_kc, identity_source = resolved_id.kafka_cluster, resolved_id.source
+    filter_kc = bound_kc if bound_kc else (norm_target.kafka_cluster if norm_target is not None else None)
+
     # Scope and freshness filtering of observed facts
     observed_collectors: set[str] = set()
     stale_collectors: set[str] = set()
@@ -469,6 +522,10 @@ def evaluate_action_preconditions(
             continue
 
         fact_t = fact.get("target")
+
+        if binding_failure is not None:
+            # The identity of the target is not established: no evidence binds.
+            continue
 
         # If a target was provided, perform strict full-scope filtering
         if norm_target is not None:
@@ -508,7 +565,35 @@ def evaluate_action_preconditions(
             else:
                 fact_kc = explicit_kc
 
-            if norm_target.kafka_cluster:
+            if binding is not None and bound_kc and col_id in binding["bound_collectors"]:
+                if col_id == binding["identity_collector"]:
+                    own = identity.resolve_kafka_cluster(
+                        observed_facts,
+                        cluster=fact_cluster,
+                        namespace=fact_ns,
+                        kind=str(fact_kind or ""),
+                        name=fact_name,
+                        api_group=str(fact_t.get("api_group") or ""),
+                        now=eval_time,
+                        identity_collector=binding["identity_collector"],
+                    )
+                    if own.status != identity.RESOLVED:
+                        rejected.add(f"{col_id}: evidence for an object whose Kafka cluster identity is not established")
+                        continue
+                    if own.kafka_cluster != bound_kc:
+                        rejected.add(
+                            f"{col_id}: evidence for an object of Kafka cluster {own.kafka_cluster!r}, "
+                            f"not {bound_kc!r}"
+                        )
+                        continue
+                elif not fact_kc:
+                    rejected.add(f"{col_id}: evidence states no Kafka cluster identity")
+                    continue
+                elif fact_kc != bound_kc:
+                    rejected.add(f"{col_id}: evidence for Kafka cluster {fact_kc!r}, not {bound_kc!r}")
+                    continue
+
+            if filter_kc:
                 if col_id == "ksre:collector/inspect-storage-status":
                     # For storage status:
                     # If this record targets our PVC (PersistentVolumeClaim with matching name),
@@ -520,9 +605,9 @@ def evaluate_action_preconditions(
                 elif fact_kind in ("Kafka", "KafkaCluster") or col_id in (
                     "ksre:collector/inspect-isr-status",
                 ):
-                    if not fact_kc or fact_kc != norm_target.kafka_cluster:
+                    if not fact_kc or fact_kc != filter_kc:
                         continue
-                elif fact_kc and fact_kc != norm_target.kafka_cluster:
+                elif fact_kc and fact_kc != filter_kc:
                     continue
 
             observed_collectors.add(col_id)
@@ -534,6 +619,27 @@ def evaluate_action_preconditions(
 
     missing_collectors = [c for c in required_collectors if c not in observed_collectors]
     evidence_present = [c for c in required_collectors if c in observed_collectors]
+    binding_fields: dict[str, Any] = {
+        "target_kafka_cluster": bound_kc,
+        "cluster_identity_source": identity_source,
+        "rejected_evidence": sorted(rejected),
+    }
+
+    if binding_failure is not None:
+        return ActionEvaluationResult(
+            action_id=action_id,
+            status="preconditions_unmet",
+            grants_write_authority=False,
+            action_class=act_class,
+            reversibility=reversibility,
+            requires_human_approval=requires_approval,
+            missing_preconditions=[binding_failure],
+            required_collectors=required_collectors,
+            stale_collectors=sorted(stale_collectors),
+            related_ownership_invariants=related_invariants,
+            explanation=f"Action {action_id} has unmet preconditions: {binding_failure}.",
+            **binding_fields,
+        )
 
     if missing_collectors:
         missing_preconditions = [f"Missing fresh telemetry from required collector {c}" for c in missing_collectors]
@@ -550,6 +656,7 @@ def evaluate_action_preconditions(
             related_ownership_invariants=related_invariants,
             evidence_present=evidence_present,
             explanation=f"Action {action_id} has unmet preconditions: {len(missing_preconditions)} requirements missing.",
+            **binding_fields,
         )
 
     # Evaluate domain preconditions from fresh, scope-matched observations
@@ -595,6 +702,7 @@ def evaluate_action_preconditions(
             unverified_checks=unverified_checks,
             explanation=f"Action {action_id} is blocked by unmet preconditions: {'; '.join(failed_preconditions)}",
             failure_basis=BASIS_OWNERSHIP_INVARIANT if only_ownership_invariant else BASIS_OBSERVED_EVIDENCE,
+            **binding_fields,
         )
 
     # Check ownership clearance status
@@ -618,6 +726,7 @@ def evaluate_action_preconditions(
             failed_preconditions=[],
             unverified_checks=unverified_checks,
             explanation=f"Action {action_id} has unverified requirements: {'; '.join(unverified_checks)}",
+            **binding_fields,
         )
 
     # Human approval check
@@ -640,6 +749,7 @@ def evaluate_action_preconditions(
                 evidence_present=evidence_present,
                 verified_preconditions=verified_preconditions,
                 explanation=f"Action {action_id} requires bound human approval: {app_err}",
+                **binding_fields,
             )
 
     # Positive readiness verdict: ALL criteria met, write authority strictly False
@@ -658,6 +768,7 @@ def evaluate_action_preconditions(
         failed_preconditions=[],
         unverified_checks=[],
         explanation=f"Action {action_id} satisfied all preconditions and approval requirements.",
+        **binding_fields,
     )
 
 
