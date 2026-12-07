@@ -603,11 +603,11 @@ def test_a_conflicting_object_of_the_identity_collector_adds_no_unverified_check
 
 def test_the_stated_cluster_of_a_kafkacluster_kind_fact_is_its_name():
     fact = base(ISR, "KafkaCluster", "example-a", urp_count=0)
-    assert actions._stated_kafka_cluster(fact, fact["target"]) == "example-a"
+    assert actions._stated_kafka_claims(fact, fact["target"]) == ({"example-a"}, False)
     fact["target"]["kind"] = "kafkacluster"
-    assert actions._stated_kafka_cluster(fact, fact["target"]) == "example-a"
+    assert actions._stated_kafka_claims(fact, fact["target"]) == ({"example-a"}, False)
     fact["target"]["api_group"] = "example.com"
-    assert actions._stated_kafka_cluster(fact, fact["target"]) == ""
+    assert actions._stated_kafka_claims(fact, fact["target"]) == (set(), False)
 
 
 def test_same_cluster_evidence_of_the_kafkacluster_spelling_binds(doc):
@@ -787,3 +787,83 @@ def test_evidence_of_a_binding_free_action_is_untouched_by_the_identity_claims(d
     f = base(HEALTH, "Pod", OTHER_POD, kafka_cluster="example-a", degraded=True)
     r = run(unbound, [health(), pod_label(), isr("example-a"), other_pod_label(), f])
     assert r.rejected_evidence == [] and r.unverified_checks == []
+
+
+# --- a malformed identity claim is not established, never another cluster --------------------------------------
+
+UNUSABLE = f"{ISR}: evidence states a Kafka cluster identity that is not a usable name"
+
+
+@pytest.mark.parametrize("value", [True, 1, ["example-a"], {"n": "example-a"}, "", "   ", 1.5, False])
+def test_a_malformed_stated_cluster_is_unverified_not_another_cluster(doc, value):
+    r = run(doc, own_ready(base(ISR, "Pod", "example-a-broker-1", kafka_cluster=value, urp_count=4)))
+    assert_unverified(r, ISR)
+    assert r.rejected_evidence == [UNUSABLE]  # the raw value is not echoed
+    t = actions.action_verdict(r, "tool-execution")
+    assert t["verdict"] == "block"
+
+
+def test_a_malformed_value_on_the_target_object_is_unverified_too(doc):
+    f = base(ISR, "Pod", "example-a-broker-1", urp_count=4)
+    f["target"]["kafka_cluster"] = True
+    assert_unverified(run(doc, own_ready(f)), ISR)
+    both = base(ISR, "Pod", "example-a-broker-1", kafka_cluster="example-a", urp_count=4)
+    both["target"]["kafka_cluster"] = 7
+    assert_unverified(run(doc, own_ready(both)), ISR)  # whatever the other claims are
+
+
+def test_a_kafka_target_with_a_malformed_group_or_name_is_unverified(doc):
+    f = base(ISR, "Kafka", "example-b", urp_count=4)
+    f["target"]["api_group"] = 5
+    r = run(doc, own_ready(f))
+    assert_unverified(r, ISR)
+    assert r.rejected_evidence == [UNUSABLE]
+    for name in (None, "", 7):
+        g = base(ISR, "Kafka", name, urp_count=4)
+        assert_unverified(run(doc, own_ready(g)), ISR)
+
+
+def test_a_claim_that_differs_from_ours_only_by_case_is_unverified(doc):
+    f = base(ISR, "Pod", "example-a-broker-1", kafka_cluster="EXAMPLE-A", urp_count=4)
+    r = run(doc, own_ready(f))
+    assert_unverified(r, ISR)
+    assert r.rejected_evidence == [UNUSABLE]
+    # with every other claim ours it still does not bind: the evidence of the collector is unverified
+    alone = base(ISR, "Kafka", "example-a", kafka_cluster="Example-A", urp_count=0)
+    r = run(doc, [health(), pod_label(), alone])
+    assert r.status == "preconditions_unmet"
+    assert r.missing_preconditions == [f"Missing fresh telemetry from required collector {ISR}", unidentified_check(ISR)]
+
+
+def test_malformed_beside_an_object_observed_in_another_cluster_is_not_established(doc):
+    f = base(ISR, "Pod", OTHER_POD, kafka_cluster=True, urp_count=4)
+    r = run(doc, own_ready(other_pod_label(), f))
+    assert_unverified(r, ISR)
+    assert UNUSABLE in r.rejected_evidence
+
+
+def test_a_conflicting_observed_identity_keeps_its_own_sentence_beside_a_malformed_claim(doc):
+    conflicted = [
+        own("Pod", "example-a-broker-9", label="example-a", parent={"kind": "StrimziPodSet", "name": "ps9"}),
+        own("StrimziPodSet", "ps9", parent={"kind": "Kafka", "name": "example-b"}),
+    ]
+    f = base(ISR, "Pod", "example-a-broker-9", kafka_cluster=True, urp_count=4)
+    r = run(doc, own_ready(*conflicted, f))
+    assert f"{ISR}: evidence for an object whose Kafka cluster identity is conflicting" in r.rejected_evidence
+
+
+@pytest.mark.parametrize("value", [True, 7, ["example-a"], {"n": "x"}])
+def test_a_malformed_label_on_the_target_never_establishes_its_identity(doc, value):
+    # No owner chain: the malformed label is not read as a name, so the identity of the target is not established.
+    bad = base(OWN, "Pod", POD, ownership_observation={"kafka_cluster": value})
+    r = run(doc, [health(), bad, isr("example-a")])
+    assert r.status == "preconditions_unmet" and r.target_kafka_cluster is None
+    assert actions.action_verdict(r, "tool-execution")["verdict"] == "block"
+
+
+@pytest.mark.parametrize("value", [True, 7])
+def test_a_malformed_label_on_a_peer_does_not_make_the_peers_evidence_bind(doc, value):
+    bad = base(OWN, "Pod", "example-a-broker-1", ownership_observation={"kafka_cluster": value})
+    peer = peer_health("example-a-broker-1", degraded=True)
+    r = run(doc, own_ready(bad, peer))
+    assert_unverified(r, HEALTH)

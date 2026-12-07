@@ -123,6 +123,8 @@ kubectl subcommands, so they have no `kubectl ...` string in `prohibited_actions
 are not prohibited, because the `strimzi.io/manual-rolling-update` annotation is the supported way to ask
 for a rolling restart.
 
+R5 names the `KafkaNodePool` resource as the redirect target. For a Kafka cluster without node pools, whose `StrimziPodSet` is owned by the `Kafka` resource directly, the change is made on that `Kafka` resource (`ksre:resource/strimzi-kafka-cr`). The registry lists it beside the node pool resource, not above it: both have the GitOps application as their parent.
+
 A resource may set `requires_reconciler_evidence: true`. It is then matched only when fresh evidence
 observes a reconciling controller equal to `reconciled_by`, and `resolve_ownership` returns
 `ownership_unresolved` with the reason `missing_reconciler_evidence` otherwise (an observed controller that
@@ -135,7 +137,7 @@ alike: the kind must match, and when no registered resource of that kind has a c
 the operation, the facts or both state the incompatible one), a resource of that kind is still matched if
 one of its invariants prohibits the verb with the groups ignored. The prohibition and its redirect then
 stand, and every reconciler rule still applies afterwards (`requires_reconciler_evidence`,
-`conflicting_reconciliation`). A verb that no invariant prohibits never becomes `permitted` through a wrong
+`conflicting_reconciliation`). A fact that names, in `owned_live_resource`, a resource of another kind does not end the match: the kind-based candidates are consulted, and a resource of the target's kind whose invariant prohibits the verb is matched so the prohibition stands (a verb nothing prohibits stays `resource_kind_mismatch`). On the wrong-group path, when several resources of the kind prohibit the verb the first in document order is taken, in both functions. A verb that no invariant prohibits never becomes `permitted` through a wrong
 group: it stays `unregistered`, `unregistered_resource` or `resource_kind_mismatch`. A wrong group can
 therefore lead only to a block or a hold, never to a permit. (The earlier step that matches facts to the
 target is unchanged, so facts of another group than the target's give `no_evidence_for_target` as before.) The flag needs a non-empty `reconciled_by`. `StatefulSet` has
@@ -227,7 +229,7 @@ Pod. The fact carries identity claims:
 | --- | --- | --- |
 | Binds | There is at least one claim, the observed identity is not conflicting, and every claim is K. | The fact is evaluated and counts as evidence of its collector. |
 | Ignored | No claim is K, the observed identity is not conflicting, and either the object is observed and resolves to another cluster, or the object is not observed and the stated claims all name the same one cluster. | One line in `rejected_evidence`; nothing else. |
-| Not established | Everything else: no claim at all, a conflicting observed identity, any disagreement in which one claim is K (a fact that states K for an object observed in another cluster, or another cluster for an object observed in K), or stated claims that disagree with each other on an object that is not observed. | Not evaluated and not counted; one line in `rejected_evidence` that says which problem it is, and an unverified check (below). |
+| Not established | Everything else: no claim at all, a conflicting observed identity, a malformed claim (a `kafka_cluster` that is not a non-empty string, a `Kafka` target whose group or name is not usable, or a name that differs from K only by letter case), any disagreement in which one claim is K (a fact that states K for an object observed in another cluster, or another cluster for an object observed in K), or stated claims that disagree with each other on an object that is not observed. | Not evaluated and not counted; one line in `rejected_evidence` that says which problem it is, and an unverified check (below). |
 
 So the health fact of the target Pod binds through the Pod's own identity with no new field; a fact about
 another object binds when that object resolves to K, or when it is not observed and states K. Evidence

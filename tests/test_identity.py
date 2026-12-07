@@ -316,3 +316,14 @@ def test_parent_references_of_a_core_kind_treat_an_empty_group_as_core():
 def test_parent_references_of_different_objects_still_conflict():
     facts = _podset_chain(ref("StrimziPodSet", "ps", "core.strimzi.io"), ref("StrimziPodSet", "other", "core.strimzi.io"))
     assert resolve(facts).reason == "conflicting_identity"
+
+
+def test_a_malformed_label_alone_gives_no_identity_and_is_never_read_as_a_name():
+    for value in (True, 7, ["example-a"], {"n": "example-a"}):
+        got = resolve([fact("Pod", POD["name"], label=value)])
+        assert got == ClusterIdentity(status="unresolved", reason="no_identity_evidence"), value
+
+
+def test_a_malformed_label_beside_a_usable_owner_chain_resolves_through_the_chain_only():
+    got = resolve([fact("Pod", POD["name"], label=True, parent=ref("Kafka", "example-a", "kafka.strimzi.io"))])
+    assert got.status == "resolved" and got.kafka_cluster == "example-a" and got.source == "owner-chain"

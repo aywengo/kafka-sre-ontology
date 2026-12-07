@@ -434,30 +434,46 @@ def resolve_ownership(
             is_operation_prohibited(group_free_target, inv) for inv in invariants_by_target.get(r.get("id"), [])
         )
 
+    def prohibits(r: dict[str, Any], tgt: Target) -> bool:
+        return any(is_operation_prohibited(tgt, inv) for inv in invariants_by_target.get(r.get("id"), []))
+
+    resources = ownership_doc.get("resources", [])
     matched_resource = None
+    named_mismatch = False
     named = [resources_by_id[i] for i in sorted(map(str, observed_resource_ids)) if i in resources_by_id]
     if named:
         compatible = [r for r in named if fits_target(r)] or [r for r in named if prohibited_without_group(r)]
-        if not compatible:
-            return ResolutionResult(
-                status="ownership_unresolved",
-                ownership_status="ownership_unresolved",
-                action_verdict="unassessed",
-                grants_write_authority=False,
-                reason="resource_kind_mismatch",
-                missing_evidence=["ksre:collector/inspect-resource-ownership"],
-                explanation=(
-                    f"Evidence names {named[0]['id']} for {target.kind}/{target.name}, "
-                    f"which is not a resource of that kind and API group."
-                ),
-            )
-        matched_resource = compatible[0]
+        if compatible:
+            matched_resource = compatible[0]
+        else:
+            # No named resource fits (another kind, or another group with nothing prohibited). The kind-based
+            # candidates below are still consulted, but only for a resource that prohibits the verb: a named
+            # resource of another kind never hides a prohibition and never gives a permit.
+            named_mismatch = True
     if not matched_resource:
-        candidates = [r for r in ownership_doc.get("resources", []) if fits_target(r)]
-        if not candidates:
-            candidates = [r for r in ownership_doc.get("resources", []) if prohibited_without_group(r)]
+        candidates = [r for r in resources if fits_target(r)]
+        if named_mismatch:
+            candidates = [r for r in candidates if prohibits(r, target)]
         if len(candidates) == 1:
             matched_resource = candidates[0]
+        elif not candidates:
+            # The wrong-group path. When several resources of the kind prohibit the verb the first in document
+            # order is taken, as operation_rule does: the choice is deterministic and the same in both functions.
+            wrong_group = [r for r in resources if prohibited_without_group(r)]
+            matched_resource = wrong_group[0] if wrong_group else None
+    if not matched_resource and named_mismatch:
+        return ResolutionResult(
+            status="ownership_unresolved",
+            ownership_status="ownership_unresolved",
+            action_verdict="unassessed",
+            grants_write_authority=False,
+            reason="resource_kind_mismatch",
+            missing_evidence=["ksre:collector/inspect-resource-ownership"],
+            explanation=(
+                f"Evidence names {named[0]['id']} for {target.kind}/{target.name}, "
+                f"which is not a resource of that kind and API group."
+            ),
+        )
 
     # The operation's API group is ignored for the match, and for the invariants below, only on this path.
     ignore_operation_group = matched_resource is not None and not fits_target(matched_resource)

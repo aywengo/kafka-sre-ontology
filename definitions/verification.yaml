@@ -380,9 +380,11 @@ terms:
           identity is not established, and evidence that does not bind, is
           missing-precondition (R4). Evidence of a bound collector binds only when every
           Kafka cluster identity it carries, the observed identity of its object and each
-          cluster it states, is the target's. Evidence that is positively for another
-          Kafka cluster is ignored. Evidence in the target's namespace whose identity is
-          absent, conflicting, or in disagreement with the target's cluster leaves the
+          cluster it states, is the target's. It is ignored when no identity it carries
+          is the target's and it is positively for one other Kafka cluster: its object is
+          observed in another cluster, or its object is not observed and it states a
+          single other cluster. In every other case, no identity, a conflicting or
+          malformed one, or identities that disagree, it leaves the
           result unverified. The kafka_cluster that a collector states on evidence is its
           own observation, the strimzi.io/cluster label of the object the evidence is
           about or the Kafka cluster it queried, and never a value taken from the

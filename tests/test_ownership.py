@@ -1173,10 +1173,14 @@ def test_identity_conflict_on_a_verb_nothing_prohibits_is_still_reported(ownersh
 def test_owned_live_resource_of_another_kind_is_a_mismatch(ownership_doc):
     facts = _statefulset_facts(None)
     facts[0]["ownership_observation"]["owned_live_resource"] = "ksre:resource/broker-strimzipodset"
-    res = resolve_ownership(ownership_doc, _statefulset("patch"), facts, NOW)
+    res = resolve_ownership(ownership_doc, _statefulset("get"), facts, NOW)
     assert res.status == "ownership_unresolved" and res.reason == "resource_kind_mismatch"
     assert res.missing_evidence == ["ksre:collector/inspect-resource-ownership"]
     assert res.blocked is False and res.action_verdict == "unassessed"
+    # A prohibited verb is not hidden by the wrong named resource: the kind-based match finds R4, and the
+    # reconciler rules still apply (no observed reconciler holds it).
+    held = resolve_ownership(ownership_doc, _statefulset("patch"), facts, NOW)
+    assert held.status == "ownership_unresolved" and held.reason == "missing_reconciler_evidence"
 
 
 def test_owned_live_resource_of_another_kind_is_a_mismatch_even_with_a_reconciler(ownership_doc):
@@ -1295,9 +1299,12 @@ def test_owned_live_resource_of_another_kind_stays_a_mismatch_whatever_the_group
     facts[0]["ownership_observation"]["owned_live_resource"] = "ksre:resource/broker-strimzipodset"
     facts[0]["target"].pop("api_group")  # facts that state no group are matched whatever group the operation names
     for group in ("apps", "example.io"):
-        target = Target(cluster="example-cluster", namespace="kafka", kind="StatefulSet", name="example-cluster-kafka", api_group=group, verb="patch")
+        target = Target(cluster="example-cluster", namespace="kafka", kind="StatefulSet", name="example-cluster-kafka", api_group=group, verb="get")
         res = resolve_ownership(ownership_doc, target, facts, NOW)
         assert res.reason == "resource_kind_mismatch" and res.blocked is False, group
+        # a prohibited verb is matched by the kind, never hidden by the named resource of another kind
+        patch = resolve_ownership(ownership_doc, replace(target, verb="patch"), facts, NOW)
+        assert patch.status == "resolved" and patch.invariants_violated == ["ksre:ownership-invariant/R4"], group
 
 
 def test_the_reconciler_is_compared_after_stripping_both_sides():
@@ -1381,3 +1388,42 @@ def test_the_observed_reconciler_is_stripped_in_both_functions(ownership_doc):
     other = operation_rule(ownership_doc, verb="patch", resource_kind="StatefulSet", api_group="apps", reconciling_controller="example.io/other ")
     assert other.reason == "conflicting_reconciliation"
     assert resolve_ownership(ownership_doc, _statefulset("patch"), _statefulset_facts("example.io/other "), NOW).reason == "conflicting_reconciliation"
+
+
+# --- a named resource of another kind, and two resources of one kind, never hide a prohibition -----------------
+
+
+def test_delete_secret_whose_fact_names_a_statefulset_resource_is_blocked_by_r1(ownership_doc, known_owner_facts):
+    facts = [dict(f, ownership_observation=dict(f["ownership_observation"])) for f in known_owner_facts]
+    facts[0]["ownership_observation"]["owned_live_resource"] = "ksre:resource/broker-statefulset"
+    target = Target(cluster="example-cluster", namespace="kafka", kind="Secret", name="example-cluster-cluster-ca-cert", verb="delete")
+    res = resolve_ownership(ownership_doc, target, facts, NOW)
+    assert res.status == "resolved" and res.blocked is True and res.invariants_violated == ["ksre:ownership-invariant/R1"]
+    # nothing prohibits a read: the mismatch stands, never a permit
+    got = resolve_ownership(ownership_doc, replace(target, verb="get"), facts, NOW)
+    assert got.status == "ownership_unresolved" and got.reason == "resource_kind_mismatch"
+
+
+def _two_statefulset_doc(ownership_doc):
+    import copy
+
+    doc = copy.deepcopy(ownership_doc)
+    first = next(r for r in doc["resources"] if r["id"] == "ksre:resource/broker-statefulset")
+    second = dict(copy.deepcopy(first), id="ksre:resource/other-statefulset", group="other.io", reconciled_by="example.io/other-operator")
+    doc["resources"].append(second)
+    inv = next(i for i in doc["invariants"] if i["target_resource"] == first["id"])
+    doc["invariants"].append(dict(copy.deepcopy(inv), id="ksre:ownership-invariant/R4b", target_resource=second["id"], redirect_target="ksre:resource/strimzi-nodepool-cr"))
+    return doc, first, second
+
+
+def test_two_resources_of_one_kind_in_a_wrong_group_resolve_to_the_first_in_both_functions(ownership_doc):
+    doc, first, _ = _two_statefulset_doc(ownership_doc)
+    facts = _statefulset_facts()
+    facts[0]["target"].pop("api_group")
+    del facts[0]["ownership_observation"]["owned_live_resource"]
+    target = Target(cluster="example-cluster", namespace="kafka", kind="StatefulSet", name="example-cluster-kafka", api_group="wrong.io", verb="delete")
+    res = resolve_ownership(doc, target, facts, NOW)
+    rule = operation_rule(doc, verb="delete", resource_kind="StatefulSet", api_group="wrong.io", reconciling_controller=OPERATOR)
+    assert rule.status == "prohibited" and rule.resource == first["id"]
+    assert res.status == "resolved" and res.blocked is True
+    assert res.invariants_violated == [rule.invariant] and res.immediate_redirect == rule.redirect_target
