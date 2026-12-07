@@ -1,6 +1,6 @@
 """Reference runner for the parity fixtures in conformance/parity.yaml.
 
-A case is an input, a gate context and the verdict and violation codes every transport of a
+A case (kind config, verifier-reply, operation, judge or action) is an input, a gate context and the verdict and violation codes every transport of a
 verifier must return for it. This module runs one case through the helpers of this package and
 reports what it observed. Other transports mirror it.
 """
@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from . import config_invariants, schemas, verdicts
+from . import actions, config_invariants, schemas, verdicts
 from ._yaml import load_file
 
 
@@ -72,6 +72,18 @@ def run_case(case: Mapping[str, Any], rules: list[dict[str, Any]] | None = None)
         return _observed(resolved)
     if kind == "operation":
         return _observed(_operation(given, gate))
+    if kind == "action":
+        evaluation = actions.evaluate_action_preconditions(
+            None,
+            given["action"],
+            given["facts"],
+            given["now"],
+            target=given.get("target"),
+            approval=given.get("approval"),
+            ownership=given.get("ownership"),
+            plan_revision=given.get("plan_revision"),
+        )
+        return _observed(actions.action_verdict(evaluation, gate))
     if kind == "judge":
         try:
             final = verdicts.apply_judge(given["deterministic_verdict"], given["judge_action"])

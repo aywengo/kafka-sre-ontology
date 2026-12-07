@@ -49,6 +49,21 @@
         "redirect_target": { "description": "Any JSON value." }
       }
     },
+    "action_input": {
+      "description": "An action evaluated by evaluate_action_preconditions against the shipped actions model, then mapped to a verdict by action_verdict.",
+      "type": "object",
+      "required": ["action", "facts", "now"],
+      "additionalProperties": false,
+      "properties": {
+        "action": { "type": "string" },
+        "facts": { "type": "array", "items": { "type": "object" } },
+        "now": { "description": "An RFC 3339 timestamp.", "type": "string" },
+        "target": { "type": "object" },
+        "approval": { "type": "object" },
+        "ownership": { "type": "object" },
+        "plan_revision": { "type": "string" }
+      }
+    },
     "judge_input": {
       "description": "judge_action is any string or null: a refused action is a case too.",
       "type": "object",
@@ -82,7 +97,7 @@
       "additionalProperties": false,
       "properties": {
         "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*:parity/[a-z0-9]+(-[a-z0-9]+)*$" },
-        "kind": { "type": "string", "enum": ["config", "verifier-reply", "operation", "judge"] },
+        "kind": { "type": "string", "enum": ["config", "verifier-reply", "operation", "judge", "action"] },
         "gate_context": { "description": "Any string. A value that is not a member of ksre:gate-context is handled as tool-execution.", "type": "string" },
         "description": { "$ref": "#/$defs/text" },
         "input": { "type": "object" },
@@ -93,8 +108,9 @@
         { "if": { "properties": { "kind": { "const": "verifier-reply" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/reply_input" } } } },
         { "if": { "properties": { "kind": { "const": "operation" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/operation_input" } } } },
         { "if": { "properties": { "kind": { "const": "judge" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/judge_input" } } } },
+        { "if": { "properties": { "kind": { "const": "action" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/action_input" } } } },
         {
-          "if": { "properties": { "kind": { "enum": ["config", "verifier-reply", "operation"] } } },
+          "if": { "properties": { "kind": { "enum": ["config", "verifier-reply", "operation", "action"] } } },
           "then": { "properties": { "expect": { "required": ["verdict", "violation_codes"], "not": { "required": ["rejected"] } } } }
         }
       ]

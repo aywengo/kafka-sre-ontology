@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+from . import bundle, verdicts
+
 
 @dataclass(frozen=True)
 class ActionTarget:
@@ -63,7 +65,17 @@ class ActionEvaluationResult:
     failed_preconditions: list[str] = field(default_factory=list)
     unverified_checks: list[str] = field(default_factory=list)
     explanation: str = ""
+    # Set only on blocked_precondition: "target-shape", "ownership-invariant" or "observed-evidence".
+    failure_basis: str = ""
 
+
+BASIS_TARGET_SHAPE = "target-shape"
+BASIS_OWNERSHIP_INVARIANT = "ownership-invariant"
+BASIS_OBSERVED_EVIDENCE = "observed-evidence"
+
+_OVERWRITE_CA_SECRET_FAILURE = (
+    "Live mutation prohibited under ownership invariant R1; CA secrets are managed exclusively by Strimzi cluster operator."
+)
 
 ACTION_DECLARED_TARGET_KINDS: dict[str, str | tuple[str, ...]] = {
     "ksre:action/delete-broker-pvc": "PersistentVolumeClaim",
@@ -433,6 +445,7 @@ def evaluate_action_preconditions(
                         f"Action {action_id} requires target of kind {expected_kinds!r}, but got {norm_target.kind!r}."
                     ],
                     explanation=f"Target kind {norm_target.kind!r} does not match required kind {expected_kinds!r} for action {action_id}.",
+                    failure_basis=BASIS_TARGET_SHAPE,
                 )
 
     # Scope and freshness filtering of observed facts
@@ -554,7 +567,7 @@ def evaluate_action_preconditions(
         elif action_id == "ksre:action/patch-gitops-managed-cr":
             _eval_patch_gitops_managed_cr(fresh_facts, norm_target, eff_ownership, verified_preconditions, failed_preconditions, unverified_checks)
         elif action_id == "ksre:action/overwrite-ca-secret":
-            failed_preconditions.append("Live mutation prohibited under ownership invariant R1; CA secrets are managed exclusively by Strimzi cluster operator.")
+            failed_preconditions.append(_OVERWRITE_CA_SECRET_FAILURE)
         elif action_id == "ksre:action/reset-consumer-offsets":
             _eval_reset_consumer_offsets(fresh_facts, norm_target, verified_preconditions, failed_preconditions, unverified_checks)
         elif action_id == "ksre:action/enable-unclean-leader-election":
@@ -565,6 +578,7 @@ def evaluate_action_preconditions(
 
     # If any precondition failed, immediately return blocked_precondition
     if failed_preconditions:
+        only_ownership_invariant = all(f == _OVERWRITE_CA_SECRET_FAILURE for f in failed_preconditions)
         return ActionEvaluationResult(
             action_id=action_id,
             status="blocked_precondition",
@@ -580,6 +594,7 @@ def evaluate_action_preconditions(
             failed_preconditions=failed_preconditions,
             unverified_checks=unverified_checks,
             explanation=f"Action {action_id} is blocked by unmet preconditions: {'; '.join(failed_preconditions)}",
+            failure_basis=BASIS_OWNERSHIP_INVARIANT if only_ownership_invariant else BASIS_OBSERVED_EVIDENCE,
         )
 
     # Check ownership clearance status
@@ -644,6 +659,82 @@ def evaluate_action_preconditions(
         unverified_checks=[],
         explanation=f"Action {action_id} satisfied all preconditions and approval requirements.",
     )
+
+
+_APPROVAL_STATUSES = ("requires_approval", "approval_mismatch", "approval_expired")
+_UNVERIFIED_STATUSES = ("preconditions_unmet", "pending_gateway_verification", "pending_verification")
+_FIXED_MESSAGES = {
+    verdicts.PRECONDITION_FAILED_CATEGORY: "a precondition was evaluated from fresh evidence and did not hold",
+    verdicts.MISSING_PRECONDITION_CATEGORY: "a precondition could not be evaluated or the input does not have the documented shape",
+    verdicts.APPROVAL_REQUIRED_CATEGORY: "all deterministic preconditions held and a person must approve",
+}
+
+
+def _build_action_payload(result: Any, gate: str, digest: str) -> dict[str, Any]:
+    if isinstance(result, ActionEvaluationResult):
+        status, basis = result.status, result.failure_basis
+        unverified = bool(result.unverified_checks)
+    else:
+        status, basis, unverified = None, "", False
+    if status == "blocked_by_ownership" or (status == "blocked_precondition" and basis == BASIS_OWNERSHIP_INVARIANT):
+        # ksre:verification-verdict/R10: no redirect target, so the operation helper gives block.
+        return verdicts.operation_verdict(
+            forbidden_operations=None,
+            on_violation=verdicts.BLOCK_DESTRUCTIVE,
+            redirect_target=None,
+            gate_context=gate,
+            bundle_digest=digest,
+        )
+    claim = verdicts.UNVERIFIED
+    if status == "ready_for_execution":
+        codes: list[str] = []
+        claim = verdicts.OBSERVED
+    elif status in _APPROVAL_STATUSES:
+        codes = [verdicts.APPROVAL_REQUIRED_CATEGORY]
+        claim = verdicts.OBSERVED
+    elif status == "blocked_precondition" and basis == BASIS_OBSERVED_EVIDENCE:
+        codes = [verdicts.PRECONDITION_FAILED_CATEGORY]
+        if unverified:
+            codes.append(verdicts.MISSING_PRECONDITION_CATEGORY)
+        else:
+            claim = verdicts.OBSERVED
+    else:
+        # target-shape, an unknown or empty basis, the unverified statuses, anything else: fail closed.
+        codes = [verdicts.MISSING_PRECONDITION_CATEGORY]
+    verdict = verdicts.strictest(verdicts.required_verdict(c, gate) for c in codes) if codes else verdicts.PASS
+    return {
+        "contract_version": verdicts.contract_version(),
+        "gate_context": gate,
+        "deterministic_verdict": verdict,
+        "verdict": verdict,
+        "violations": sorted(
+            ({"code": c, "category": c, "message": _FIXED_MESSAGES[c]} for c in codes), key=lambda v: v["code"]
+        ),
+        "bundle_digest": digest,
+        "claim_status": claim,
+    }
+
+
+def action_verdict(result: ActionEvaluationResult, gate_context: Any, *, bundle_digest: str | None = None) -> dict[str, Any]:
+    """The verdict payload for the result of evaluate_action_preconditions.
+
+    Only ready_for_execution is a pass. The three approval statuses are approval-required (escalate in
+    every gate context), an observed failed precondition is precondition-failed, and every status or input
+    that is not understood is missing-precondition (block on tool-execution, repair on proposal). The
+    result never raises. A payload that does not pass verdicts.check_payload is malformed-reply.
+    """
+    try:
+        gate = verdicts.resolve_gate_context(gate_context)
+        digest = bundle.published_digest() if bundle_digest is None else bundle_digest
+    except Exception:  # noqa: BLE001 - never raise on any input
+        return verdicts.fail_closed(verdicts.MALFORMED_REPLY, None, bundle_digest=bundle_digest)
+    try:
+        payload = _build_action_payload(result, gate, digest)
+        if verdicts.check_payload(payload).ok:
+            return payload
+    except Exception:  # noqa: BLE001 - never raise on any input
+        pass
+    return verdicts.fail_closed(verdicts.MALFORMED_REPLY, gate, bundle_digest=digest)
 
 
 def _eval_restart_broker(

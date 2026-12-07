@@ -129,9 +129,34 @@ resource definition installed on the target serves that version for the kind of 
 `flags` (command-line flags). Each condition is true, false or unknown.
 A rule that is unknown is reported as `ksre:violation-category/missing-precondition`, never as a pass.
 
+### Verdict of an action evaluation
+
+`ksre.actions.action_verdict(result, gate_context, *, bundle_digest=None)` turns an
+`ActionEvaluationResult` into a verdict payload that passes `check_payload`. It never raises. Only
+`ready_for_execution` is a `pass`. `escalate` for approval is in both gate contexts; `block` and
+`repair` are for `tool-execution` and `proposal`.
+
+| Result | Violations | Verdict | `claim_status` |
+| --- | --- | --- | --- |
+| `ready_for_execution` | none | `pass` | `observed` |
+| `requires_approval`, `approval_mismatch`, `approval_expired` | `approval-required` | `escalate` | `observed` |
+| `blocked_precondition`, `failure_basis` `observed-evidence` | `precondition-failed` | `block` / `repair` | `observed` |
+| the same, with `unverified_checks` | `precondition-failed`, `missing-precondition` | `block` / `repair` | `unverified` |
+| `blocked_precondition`, basis `target-shape`, any other or empty basis | `missing-precondition` | `block` / `repair` | `unverified` |
+| `blocked_precondition`, basis `ownership-invariant`; `blocked_by_ownership` | `ownership-violation`, no redirect | `block` in both | not set |
+| `preconditions_unmet`, `pending_gateway_verification`, `pending_verification`, any other status, not a result | `missing-precondition` | `block` / `repair` | `unverified` |
+
+The three approval statuses are returned only after every deterministic precondition was verified and
+ownership was cleared, so `approval-required` means a person must still approve. A precondition that
+could not be checked stays `missing-precondition`. `ActionEvaluationResult.failure_basis` is set only
+on `blocked_precondition` (`target-shape`, `ownership-invariant` or `observed-evidence`); without a
+stated basis a failure is never `precondition-failed`. Violation messages are fixed sentences and carry
+no evidence values.
+
 Programmatic evaluation helpers:
 - `ksre.ownership.resolve_ownership`: Evaluates proposed live actions against conditional fact records and ownership invariants.
 - `ksre.actions.evaluate_action_preconditions`: Pure deterministic gate evaluating precondition freshness, ownership invariants, and approval requirements.
+- `ksre.actions.action_verdict(result, gate_context)`: Maps the result of `evaluate_action_preconditions` to a verdict payload. See "Verdict of an action evaluation".
 - `ksre.causal.plan_diagnostic_investigation`: Pure deterministic diagnostic planner mapping an observed symptom to root-cause investigation paths, ordered collectors, and premature actions to avoid.
 - `ksre.config_invariants.evaluate_config`: Evaluates every config-invariant rule over `config`, `context` and `flags` for a gate context and returns a verdict payload. `evaluate_rule` evaluates one rule; `load_rules` loads them.
 - `ksre.verdicts`: `strictest`, `apply_judge`, `check_payload`, `resolve_reply`, `fail_closed`, `operation_verdict` and `known_violation_codes`. See "Verification verdicts".
@@ -283,12 +308,17 @@ digest. Run `ksre bundle --write` in the same change.
 [`conformance/parity.yaml`](conformance/parity.yaml) holds shared cases: an input, a gate context, and
 the verdict and violation codes every transport of a verifier must return for it. A case is keyed by
 gate context and never by transport. Every transport of a verifier and every harness hook runs the
-same cases and must get the same verdict and the same violation codes. A case is one of four kinds:
-`config`, `verifier-reply`, `operation` or `judge`. The shape is in
+same cases and must get the same verdict and the same violation codes. A case is one of five kinds:
+`config`, `verifier-reply`, `operation`, `judge` or `action`. The shape is in
 [`schema/parity.schema.json`](schema/parity.schema.json).
 
 `ksre.parity` is the reference runner. `load_cases()` reads the cases, `run_case(case)` returns what
 the helpers produce, and `check_case(case)` returns the differences from what the case expects.
+
+An `action` case has the input `action` (an action id), `facts` (a list of fact objects) and `now`
+(an RFC 3339 string), and optionally `target`, `approval`, `ownership` (objects) and `plan_revision`
+(a string). The runner calls `evaluate_action_preconditions` on the shipped actions model and maps the
+result with `action_verdict`.
 
 A case's `gate_context` is any string. A value that is not a member of `ksre:gate-context` is handled
 as `tool-execution`, and the fixtures include such cases.
