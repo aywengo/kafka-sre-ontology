@@ -1,4 +1,4 @@
-# Kafka SRE ontology: verification terms. Version 0.3.0.
+# Kafka SRE ontology: verification terms. Version 0.4.0.
 #
 # This file is the part meant for the shared public repo. It holds terms, members,
 # meanings and rules only. It names no repo, no file path and no tool. It uses the
@@ -8,7 +8,7 @@
 # block; tool-execution, proposal; observed, cited, inferred, unverified). Violation
 # codes and categories are written as full ids.
 
-version: "0.3.0"
+version: "0.4.0"
 namespace: ksre
 
 terms:

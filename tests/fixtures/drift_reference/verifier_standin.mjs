@@ -1,6 +1,6 @@
 // Test fixture: a stand-in for a verifier service that answers pass, escalate, repair or block.
 // The tests copy it into a copy of reference/consumers/kafka-sre-verifier-mcp/ as verifier-gate.mjs.
-// It calls the reference gate and renames its words. The words are the members of ksre:verification-verdict in definitions/verification.yaml (0.3.0).
+// It calls the reference gate and renames its words. The words are the members of ksre:verification-verdict in definitions/verification.yaml (0.4.0).
 // The stand-in cannot verify an owner, so a call whose ownership is unresolved (the reference gate's `hold`)
 // is refused outright with `block`; `repair` is used only for a fresh-evidence invariant match.
 import { decide } from "../../example/gate.mjs";

@@ -31,7 +31,7 @@ def one_rule() -> dict[str, Any]:
 
 
 def doc_with(rule: dict[str, Any]) -> dict[str, Any]:
-    return {"version": "0.3.0", "namespace": "ksre", "config_invariants": [rule]}
+    return {"version": "0.4.0", "namespace": "ksre", "config_invariants": [rule]}
 
 
 def rule_with_condition(condition: dict[str, Any]) -> dict[str, Any]:
@@ -92,7 +92,7 @@ def test_min_isr_rules_are_distinct():
 
 def minimal_payload() -> dict[str, Any]:
     return {
-        "contract_version": "0.3.0",
+        "contract_version": "0.4.0",
         "gate_context": "tool-execution",
         "deterministic_verdict": "pass",
         "verdict": "pass",
@@ -106,7 +106,7 @@ def test_verdict_schema_accepts_minimal_payload():
 
 def test_verdict_schema_accepts_full_payload():
     payload = {
-        "contract_version": "0.3.0",
+        "contract_version": "0.4.0",
         "bundle_digest": "sha256:" + "a" * 64,
         "gate_context": "proposal",
         "deterministic_verdict": "repair",

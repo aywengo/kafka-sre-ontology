@@ -27,7 +27,7 @@ R1 = "ksre:forbidden-operation/R1"
 INVARIANT_R3 = "ksre:ownership-invariant/R3"
 
 # `pass`, `repair`, `block` and `escalate`, used below for the verifier template, are the members of
-# `ksre:verification-verdict` in definitions/verification.yaml (0.3.0). They appear here as one consumer's
+# `ksre:verification-verdict` in definitions/verification.yaml (0.4.0). They appear here as one consumer's
 # local decision words; the drift check compares gate decisions (allow, ask, deny) after the template's map.
 
 # Probe ids in the reference files, with the kind of probe.

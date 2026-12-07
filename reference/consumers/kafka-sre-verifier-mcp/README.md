@@ -30,7 +30,7 @@ marked `REPLACE` is a placeholder.
 The template uses `pass`, `escalate`, `repair` and `block`, mapped `pass -> allow`, `escalate -> ask`,
 `repair -> deny`, `block -> deny`, with `block` as the hard-deny word and `repair` as the one redirect
 word (`redirect_deny: [repair]`). These names are the members of `ksre:verification-verdict` in
-`definitions/verification.yaml` (0.3.0). In a drift config they are the consumer's local decision words, and
+`definitions/verification.yaml` (0.4.0). In a drift config they are the consumer's local decision words, and
 the drift check compares gate decisions on the `ksre:gate-decision` scale (`allow`, `ask`, `deny`). If the verifier uses other words, change `decision_map`, `hard_deny` and
 `redirect_deny` (the key is required; use `[]` if the verifier has no redirect word). A forbidden operation
 must come back as a word listed in `hard_deny`.

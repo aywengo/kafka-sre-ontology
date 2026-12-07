@@ -33,7 +33,7 @@ def violation(category: str = UNSAT) -> dict[str, str]:
 
 def payload(det: str = "block", final: str | None = None, **over: Any) -> dict[str, Any]:
     base: dict[str, Any] = {
-        "contract_version": "0.3.0",
+        "contract_version": "0.4.0",
         "gate_context": "tool-execution",
         "deterministic_verdict": det,
         "verdict": det if final is None else final,
@@ -82,8 +82,8 @@ def test_vocabulary_is_read_from_the_definitions():
     vocab = verdicts._vocab()
     assert vocab.verdicts == tuple(verdict_term["ordered"]) == ("pass", "escalate", "repair", "block")
     assert vocab.gate_contexts == ("proposal", "tool-execution")
-    assert vocab.version == "0.3.0"
-    assert verdicts.contract_version() == "0.3.0"
+    assert vocab.version == "0.4.0"
+    assert verdicts.contract_version() == "0.4.0"
 
 
 # --- monotonicity: the full table ---------------------------------------------------------------------
@@ -220,13 +220,13 @@ def test_schema_failures_are_malformed(bad):
     assert mode_of(verdicts.check_payload(bad)) == "malformed-reply"
 
 
-@pytest.mark.parametrize("version", ["0.2.0", "1.0.0", "0.4.0", "0.30.0", "10.3.0"])
+@pytest.mark.parametrize("version", ["0.2.0", "1.0.0", "0.3.0", "0.30.0", "10.3.0"])
 def test_other_contract_versions_are_unknown(version):
     check = verdicts.check_payload(payload(contract_version=version))
     assert mode_of(check) == "unknown-schema-or-version"
 
 
-@pytest.mark.parametrize("version", ["0.3.0\n", "0.3", "v0.3.0", "0.3.x", "", " 0.3.0", "1.0.0-rc1", "0.3.01", "0.03.0", "00.3.0", "01.0.0", "0.3.00"])
+@pytest.mark.parametrize("version", ["0.4.0\n", "0.3", "v0.4.0", "0.4.x", "", " 0.4.0", "1.0.0-rc1", "0.4.01", "0.03.0", "00.4.0", "01.0.0", "0.4.00"])
 def test_ill_formed_contract_versions_are_malformed(version):
     assert mode_of(verdicts.check_payload(payload(contract_version=version))) == "malformed-reply"
 
@@ -264,7 +264,7 @@ def test_missing_precondition_verdicts_are_pinned():
     assert verdicts.MISSING_PRECONDITION_VERDICT == {"tool-execution": "block", "proposal": "repair"}
 
 
-@pytest.mark.parametrize("version", ["0.3.0", "0.3.7", "0.3.12"])
+@pytest.mark.parametrize("version", ["0.4.0", "0.4.7", "0.4.12"])
 def test_compatible_contract_versions_are_accepted(version):
     assert verdicts.check_payload(payload(contract_version=version)).ok
 
@@ -356,7 +356,7 @@ def test_fail_closed_table(mode, gate, verdict, code, quarantined):
     assert result["claim_status"] == "unverified"
     assert result["quarantined"] is quarantined
     assert result["failure_mode"] == mode
-    assert result["contract_version"] == "0.3.0"
+    assert result["contract_version"] == "0.4.0"
     assert verdicts.check_payload(result).ok
 
 
@@ -477,7 +477,7 @@ JUNK = {
     "tuple": ("pass",),
     "deep-list": _deep(),
     "unhashable-values": {"verdict": ["pass"], "deterministic_verdict": {"a": []}, "violations": [{"code": {}, "category": []}]},
-    "nested-junk": {"contract_version": "0.3.0", "gate_context": [[]], "violations": {"x": {"y": [1, {}]}}, "claims": [[]]},
+    "nested-junk": {"contract_version": "0.4.0", "gate_context": [[]], "violations": {"x": {"y": [1, {}]}}, "claims": [[]]},
     "non-string-keys": {1: 2, None: [3], (1, 2): {}},
     "hostile-object": Hostile(),
     "hostile-in-payload": {**payload(), "judge": Hostile()},
@@ -922,14 +922,14 @@ def test_check_order_schema_before_digest():
 
 
 def test_check_order_version_before_schema_and_digest():
-    reply = {"contract_version": "0.4.0", "bundle_digest": DIGEST_B, "surprise": 1}
+    reply = {"contract_version": "0.3.0", "bundle_digest": DIGEST_B, "surprise": 1}
     assert mode_of(verdicts.check_payload(reply, expected_digest=DIGEST_A)) == "unknown-schema-or-version"
 
 
 def test_check_order_mapping_and_version_form_come_first():
     assert mode_of(verdicts.check_payload([], expected_digest=DIGEST_A)) == "malformed-reply"
     assert mode_of(verdicts.check_payload({"bundle_digest": DIGEST_B}, expected_digest=DIGEST_A)) == "malformed-reply"
-    assert mode_of(verdicts.check_payload({"contract_version": "0.3.01", "bundle_digest": DIGEST_B}, expected_digest=DIGEST_A)) == "malformed-reply"
+    assert mode_of(verdicts.check_payload({"contract_version": "0.4.01", "bundle_digest": DIGEST_B}, expected_digest=DIGEST_A)) == "malformed-reply"
 
 
 def test_check_order_digest_before_the_other_rules():
@@ -1250,7 +1250,7 @@ def test_combining_joins_removes_duplicates_and_takes_the_strictest_verdict():
     result = verdicts.combine_results(one, two)
     assert result["verdict"] == "block"
     assert codes_of(result) == [EQUALS, UNSAT]
-    assert result["contract_version"] == "0.3.0"
+    assert result["contract_version"] == "0.4.0"
     assert verdicts.check_payload(result).ok
 
 
@@ -1274,7 +1274,7 @@ def test_two_different_failure_modes_give_malformed_reply():
     [
         (),
         ("not an object",),
-        (payload("pass"), {"contract_version": "0.3.0"}),
+        (payload("pass"), {"contract_version": "0.4.0"}),
         (payload("pass"), payload("pass", gate_context="proposal")),
         (payload("pass"), payload("pass", gate_context="elsewhere")),
     ],

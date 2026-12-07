@@ -53,4 +53,4 @@ rows:
     note: >-
       Template at a commit with no source. The README names no decision words. The words pass, escalate,
       repair and block in the drift template are the members of ksre:verification-verdict in
-      definitions/verification.yaml (0.3.0); the template maps them to allow, ask and deny.
+      definitions/verification.yaml (0.4.0); the template maps them to allow, ask and deny.

@@ -282,7 +282,7 @@ request of its own, where the new probes show up as a diff in the result. Tags c
   is a template only: the repository has no implementation at the commit it was written against. The
   README there lists what the repository has to supply. The decision words in the template (`pass`,
   `escalate`, `repair`, `block`) are the members of `ksre:verification-verdict` in
-  [`definitions/verification.yaml`](../definitions/verification.yaml) (0.3.0). In a drift config they are the
+  [`definitions/verification.yaml`](../definitions/verification.yaml) (0.4.0). In a drift config they are the
   consumer's local decision words. The drift check compares gate decisions on the `ksre:gate-decision` scale
   (`allow`, `ask`, `deny`), so the template maps them `pass -> allow`, `escalate -> ask`, `repair -> deny`,
   `block -> deny`, with `hard_deny: [block]` and `redirect_deny: [repair]`.

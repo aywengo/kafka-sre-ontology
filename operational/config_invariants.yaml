@@ -1,4 +1,4 @@
-# Kafka SRE operational model: config invariants. Version 0.3.0.
+# Kafka SRE operational model: config invariants. Version 0.4.0.
 #
 # Each rule reads a proposed config, facts about its target and the flags of a
 # proposed command, and says whether the proposal breaks an invariant.
@@ -47,7 +47,7 @@
 # config holds effective values. To check a proposal against an existing topic, pass
 # the existing replication.factor in config together with the proposed keys.
 
-version: "0.3.0"
+version: "0.4.0"
 namespace: ksre
 
 config_invariants:

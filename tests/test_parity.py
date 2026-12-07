@@ -66,7 +66,7 @@ def test_violation_codes_are_sorted_and_distinct():
 def test_the_file_uses_no_forbidden_top_level_key():
     doc = yaml.safe_load(PARITY_FILE.read_text(encoding="utf-8"))
     assert set(doc) == {"version", "namespace", "parity_cases"}
-    assert doc["version"] == "0.3.0"
+    assert doc["version"] == "0.4.0"
     assert not set(doc) & {"cases", "facts", "target", "actions", "collectors", "tiers", "resources"}
 
 
@@ -88,7 +88,7 @@ REQUIRED_CONFIG = [
 ]
 REQUIRED_REPLY = [
     "failure-timeout", "failure-verifier-unreachable", "failure-malformed-reply", "failure-unknown-schema-or-version",
-    "reply-unverified-verdict", "reply-unknown-violation-code", "reply-unknown-contract-version-0-2-0",
+    "reply-unverified-verdict", "reply-unknown-violation-code", "reply-unknown-contract-version-0-2-0", "reply-unknown-contract-version-0-3-0",
     "reply-judge-downgrades-block-to-pass", "reply-judge-downgrades-repair-to-pass", "reply-judge-pass-to-escalate",
     "reply-missing-contract-version", "reply-gate-context-mismatch",
 ]
@@ -243,7 +243,7 @@ def test_unknown_kind_raises():
 
 def write_parity(tmp_path: Path, cases: list[dict[str, Any]]) -> Path:
     path = tmp_path / "parity.yaml"
-    path.write_text(yaml.safe_dump({"version": "0.3.0", "namespace": "ksre", "parity_cases": cases}, sort_keys=False), encoding="utf-8")
+    path.write_text(yaml.safe_dump({"version": "0.4.0", "namespace": "ksre", "parity_cases": cases}, sort_keys=False), encoding="utf-8")
     return path
 
 
@@ -280,7 +280,7 @@ def test_duplicate_case_id_is_a_problem(tmp_path):
 def test_duplicate_case_id_across_files_is_a_problem(tmp_path):
     for name in ("a.yaml", "b.yaml"):
         (tmp_path / name).write_text(
-            yaml.safe_dump({"version": "0.3.0", "namespace": "ksre", "parity_cases": [copy.deepcopy(CASES[0])]}), encoding="utf-8"
+            yaml.safe_dump({"version": "0.4.0", "namespace": "ksre", "parity_cases": [copy.deepcopy(CASES[0])]}), encoding="utf-8"
         )
     problems = [str(p) for p in validate.run(DEFINITIONS, None, None, tmp_path).problems]
     assert any("duplicate parity case id" in p for p in problems)
@@ -415,7 +415,7 @@ def test_the_claim_cases_cover_the_three_claim_rules():
 
 def test_load_cases_refuses_a_duplicate_key(tmp_path):
     path = tmp_path / "parity.yaml"
-    path.write_text('version: "0.3.0"\nnamespace: ksre\nparity_cases: []\nparity_cases: []\n', encoding="utf-8")
+    path.write_text('version: "0.4.0"\nnamespace: ksre\nparity_cases: []\nparity_cases: []\n', encoding="utf-8")
     with pytest.raises(ValueError, match="duplicate key 'parity_cases'"):
         parity.load_cases(path)
 
@@ -469,7 +469,7 @@ def test_a_parity_file_written_for_the_changed_ruleset_validates_with_it(tmp_pat
         }
         for gate, verdict in (("tool-execution", "escalate"), ("proposal", "repair"))
     ]
-    (conformance / "parity.yaml").write_text(yaml.safe_dump({"version": "0.3.0", "namespace": "ksre", "parity_cases": cases}), encoding="utf-8")
+    (conformance / "parity.yaml").write_text(yaml.safe_dump({"version": "0.4.0", "namespace": "ksre", "parity_cases": cases}), encoding="utf-8")
     assert validate.run(DEFINITIONS, None, ops, conformance).problems == []
     shipped_rules = validate.run(DEFINITIONS, None, OPERATIONAL, conformance)
     assert any("expected 'repair', observed 'escalate'" in str(p) for p in shipped_rules.problems)

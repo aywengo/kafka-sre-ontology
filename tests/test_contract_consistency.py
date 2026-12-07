@@ -146,7 +146,7 @@ CASE = """
 
 
 def parity_text(verdict: str) -> str:
-    return 'version: "0.3.0"\nnamespace: ksre\nparity_cases:' + CASE % verdict
+    return 'version: "0.4.0"\nnamespace: ksre\nparity_cases:' + CASE % verdict
 
 
 def test_validate_runs_every_case_and_reports_a_difference(tmp_path):
@@ -224,9 +224,9 @@ def copy_of_bundle(tmp_path: Path) -> Path:
 
 def test_yml_files_are_part_of_the_bundle(copy_of_bundle):
     before = bundle.compute(copy_of_bundle)["digest"]
-    (copy_of_bundle / "definitions" / "extra.yml").write_text('version: "0.3.0"\n', encoding="utf-8")
-    (copy_of_bundle / "operational" / "more.yml").write_text('version: "0.3.0"\n', encoding="utf-8")
-    (copy_of_bundle / "conformance" / "other.yml").write_text('version: "0.3.0"\n', encoding="utf-8")
+    (copy_of_bundle / "definitions" / "extra.yml").write_text('version: "0.4.0"\n', encoding="utf-8")
+    (copy_of_bundle / "operational" / "more.yml").write_text('version: "0.4.0"\n', encoding="utf-8")
+    (copy_of_bundle / "conformance" / "other.yml").write_text('version: "0.4.0"\n', encoding="utf-8")
     paths = bundle.bundle_files(copy_of_bundle)
     assert {"definitions/extra.yml", "operational/more.yml", "conformance/other.yml"} <= set(paths)
     assert bundle.compute(copy_of_bundle)["digest"] != before
@@ -246,7 +246,7 @@ def test_nested_files_are_part_of_the_bundle(copy_of_bundle):
     before = bundle.compute(copy_of_bundle)["digest"]
     nested = copy_of_bundle / "operational" / "extra"
     nested.mkdir()
-    (nested / "rule.yaml").write_text('version: "0.3.0"\n', encoding="utf-8")
+    (nested / "rule.yaml").write_text('version: "0.4.0"\n', encoding="utf-8")
     assert "operational/extra/rule.yaml" in bundle.bundle_files(copy_of_bundle)
     assert bundle.compute(copy_of_bundle)["digest"] != before
     assert "operational/extra/rule.yaml: in the bundle but not in the manifest" in bundle.check(copy_of_bundle)
@@ -265,21 +265,21 @@ def test_files_inside_a_dot_directory_are_ignored(copy_of_bundle):
 @pytest.mark.parametrize("rel", ["operational/config_invariants.yaml", "conformance/parity.yaml", "definitions/verification.yaml"])
 def test_check_compares_the_manifest_version_with_each_versioned_file(copy_of_bundle, rel):
     path = copy_of_bundle / rel
-    path.write_text(path.read_text(encoding="utf-8").replace('version: "0.3.0"', 'version: "0.3.1"', 1), encoding="utf-8")
+    path.write_text(path.read_text(encoding="utf-8").replace('version: "0.4.0"', 'version: "0.4.1"', 1), encoding="utf-8")
     problems = bundle.check(copy_of_bundle)
-    assert any(f"differs from the version of {rel} ('0.3.1')" in p for p in problems)
+    assert any(f"differs from the version of {rel} ('0.4.1')" in p for p in problems)
 
 
 def test_write_refuses_when_a_versioned_file_differs(copy_of_bundle):
     path = copy_of_bundle / "operational" / "config_invariants.yaml"
-    path.write_text(path.read_text(encoding="utf-8").replace('version: "0.3.0"', 'version: "0.3.1"', 1), encoding="utf-8")
+    path.write_text(path.read_text(encoding="utf-8").replace('version: "0.4.0"', 'version: "0.4.1"', 1), encoding="utf-8")
     with pytest.raises(ValueError, match="config_invariants.yaml"):
         bundle.write(copy_of_bundle)
 
 
 def test_cli_check_exits_2_on_a_version_difference_in_the_parity_file(copy_of_bundle, capsys):
     path = copy_of_bundle / "conformance" / "parity.yaml"
-    path.write_text(path.read_text(encoding="utf-8").replace('version: "0.3.0"', 'version: "0.3.1"', 1), encoding="utf-8")
+    path.write_text(path.read_text(encoding="utf-8").replace('version: "0.4.0"', 'version: "0.4.1"', 1), encoding="utf-8")
     assert cli.main(["bundle", "--check", "--root", str(copy_of_bundle)]) == 2
     assert "conformance/parity.yaml" in capsys.readouterr().out
 
@@ -290,7 +290,7 @@ def test_cli_check_exits_2_on_a_version_difference_in_the_parity_file(copy_of_bu
 def test_the_shipped_vocabulary_loader_refuses_a_duplicate_key(tmp_path, monkeypatch):
     from ksre import _vocabulary
 
-    (tmp_path / "verification.yaml").write_text('version: "0.3.0"\nversion: "0.3.1"\nterms: []\n', encoding="utf-8")
+    (tmp_path / "verification.yaml").write_text('version: "0.4.0"\nversion: "0.4.1"\nterms: []\n', encoding="utf-8")
     monkeypatch.setattr(schemas, "definitions_dir", lambda: tmp_path)
     with pytest.raises(ValueError, match="duplicate key 'version'"):
         _vocabulary.vocabulary.__wrapped__()

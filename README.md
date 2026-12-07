@@ -13,7 +13,7 @@ This repo only defines terms and measures disagreement. It enforces nothing.
 
 The safety terms live in [`definitions/safety.yaml`](definitions/safety.yaml). They were accepted
 on 2026-11-28 as version `0.1.0`. The verification terms live in
-[`definitions/verification.yaml`](definitions/verification.yaml), version `0.3.0`.
+[`definitions/verification.yaml`](definitions/verification.yaml), version `0.4.0`.
 
 | Id | Meaning |
 | --- | --- |
@@ -206,7 +206,7 @@ malformed.
 
 ```json
 {
-  "contract_version": "0.3.0",
+  "contract_version": "0.4.0",
   "gate_context": "proposal",
   "deterministic_verdict": "repair",
   "verdict": "repair",
@@ -234,7 +234,7 @@ The payload is described by [`schema/verdict.schema.json`](schema/verdict.schema
 
 ## Pin the contract
 
-A consumer pins a ksre `0.3.x` release and the SHA-256 digest of the contract bundle. The digest is
+A consumer pins a ksre `0.4.x` release and the SHA-256 digest of the contract bundle. The digest is
 in [`contract-manifest.json`](contract-manifest.json), next to the list of files and their hashes.
 The bundle is every `.yaml` or `.yml` file under `definitions/`, `operational/` and `conformance/`,
 and every `.json` file under `schema/`, at any depth. A path with a part that starts with a dot (a
@@ -249,10 +249,11 @@ uv run ksre bundle --check    # exit 0 when contract-manifest.json matches the f
 uv run ksre bundle --write    # regenerate contract-manifest.json
 ```
 
-A consumer that pinned `0.2.0` moves to `0.3.x`, because `0.2.0` has no verdict contract. A reply
-whose `contract_version` is a well-formed `N.N.N` that is not `0.3.x`, or that has no `bundle_digest`
+A consumer that pinned `0.3.x` moves to `0.4.x`. A consumer that pinned `0.2.0` also moves to `0.4.x`,
+because `0.2.0` has no verdict contract. A reply
+whose `contract_version` is a well-formed `N.N.N` that is not `0.4.x`, or that has no `bundle_digest`
 or a different one when a digest is pinned, is handled as `unknown-schema-or-version`. A reply whose
-`contract_version` is missing or ill-formed (for example `0.3.01`) is a `malformed-reply`.
+`contract_version` is missing or ill-formed (for example `0.4.01`) is a `malformed-reply`.
 
 The helper functions (`evaluate_config`, `operation_verdict` and `fail_closed`) stamp every payload
 with `bundle_digest`, the digest of the bundle this package ships with, read from the committed
