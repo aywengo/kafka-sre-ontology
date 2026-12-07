@@ -65,14 +65,15 @@
       }
     },
     "ownership_input": {
-      "description": "A live operation on a workload that fresh ownership evidence shows to be the registered operator-managed resource, looked up in the shipped ownership invariants.",
+      "description": "A live operation on a workload, looked up in the shipped ownership invariants. reconciling_controller is the reconciler that fresh ownership evidence observes for the workload; a resource that requires reconciler evidence is not established without it, nor with a different one.",
       "type": "object",
       "required": ["verb", "resource_kind"],
       "additionalProperties": false,
       "properties": {
         "verb": { "type": "string" },
         "resource_kind": { "type": "string" },
-        "api_group": { "type": "string" }
+        "api_group": { "type": "string" },
+        "reconciling_controller": { "type": "string" }
       }
     },
     "judge_input": {

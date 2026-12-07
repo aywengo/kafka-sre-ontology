@@ -127,11 +127,12 @@ def is_operation_prohibited(target: Target, invariant: dict[str, Any]) -> bool:
 class OperationRule:
     """What the ownership invariants say about one live operation, from the model alone."""
 
-    status: str  # "prohibited" | "permitted" | "unregistered"
-    resource: str | None = None  # the registered resource id (prohibited, permitted)
+    status: str  # "prohibited" | "permitted" | "unresolved" | "unregistered"
+    resource: str | None = None  # the registered resource id (prohibited, permitted, unresolved)
     invariant: str | None = None  # the ownership invariant id (prohibited)
     on_violation: str | None = None
     redirect_target: str | None = None
+    reason: str | None = None  # "missing_reconciler_evidence" | "conflicting_reconciliation" (unresolved)
 
 
 _UNREGISTERED = OperationRule(status="unregistered")
@@ -146,15 +147,29 @@ def _groups_compatible(kind: str, model_group: str, given_group: str) -> bool:
 
 
 def operation_rule(
-    ownership_doc: dict[str, Any] | None = None, *, verb: str, resource_kind: str, api_group: str = ""
+    ownership_doc: dict[str, Any] | None = None,
+    *,
+    verb: str,
+    resource_kind: str,
+    api_group: str = "",
+    reconciling_controller: str | None = None,
 ) -> OperationRule:
     """What the ownership invariants say about a live operation on a registered, operator-managed workload.
 
-    The caller has already established, from fresh ownership evidence, that the workload is the registered
-    resource. A resource matches when its kind equals resource_kind (case-insensitive) and the API groups are
-    compatible (the rule of identity.target_matches). No match is "unregistered". Otherwise the first invariant,
-    in document order, that prohibits the verb gives "prohibited"; none gives "permitted". When several
-    resources match, "prohibited" wins. Any input that is not understood is "unregistered"; it never raises.
+    A resource matches when its kind equals resource_kind (case-insensitive) and the API groups are compatible
+    (the rule of identity.target_matches). No match is "unregistered".
+
+    reconciling_controller is the reconciler that fresh ownership evidence observes for the workload. After the
+    match, the status is "unresolved" (the invariants are not consulted) when the resource has
+    requires_reconciler_evidence and no reconciler is given (reason "missing_reconciler_evidence"), when the
+    given reconciler differs from the reconciled_by of a resource that declares one (reason
+    "conflicting_reconciliation", as resolve_ownership does), or when the value is neither a string nor None
+    (reason "missing_reconciler_evidence").
+
+    Otherwise the first invariant, in document order, that prohibits the verb gives "prohibited". "permitted"
+    means only that no ownership invariant prohibits the operation; it is not a decision that the call may run.
+    When several resources match, "prohibited" wins, then "unresolved". Any input that is not understood is
+    "unregistered"; it never raises.
     """
     try:
         if not all(isinstance(v, str) for v in (verb, resource_kind, api_group)) or not verb.strip():
@@ -174,7 +189,14 @@ def operation_rule(
         if not matching:
             return _UNREGISTERED
         probe = Target(cluster="", namespace="", kind=resource_kind, name="", api_group=api_group, verb=verb)
+        unresolved: OperationRule | None = None
+        permitted: OperationRule | None = None
         for resource in matching:
+            reason = _reconciliation_problem(resource, reconciling_controller)
+            if reason is not None:
+                unresolved = unresolved or OperationRule(status="unresolved", resource=resource["id"], reason=reason)
+                continue
+            permitted = permitted or OperationRule(status="permitted", resource=resource["id"])
             for inv in doc.get("invariants", []):
                 if isinstance(inv, dict) and inv.get("target_resource") == resource["id"] and is_operation_prohibited(probe, inv):
                     return OperationRule(
@@ -184,9 +206,22 @@ def operation_rule(
                         on_violation=inv.get("on_violation"),
                         redirect_target=inv.get("redirect_target"),
                     )
-        return OperationRule(status="permitted", resource=matching[0]["id"])
+        return unresolved or permitted or _UNREGISTERED
     except Exception:  # noqa: BLE001 - never raise on odd input
         return _UNREGISTERED
+
+
+def _reconciliation_problem(resource: dict[str, Any], reconciling_controller: Any) -> str | None:
+    """The reason a resource is not established for a workload, given the reconciler that evidence observes."""
+    if reconciling_controller is not None and not isinstance(reconciling_controller, str):
+        return "missing_reconciler_evidence"
+    observed = reconciling_controller.strip() if isinstance(reconciling_controller, str) else ""
+    if not observed:
+        return "missing_reconciler_evidence" if resource.get("requires_reconciler_evidence") is True else None
+    expected = resource.get("reconciled_by")
+    if isinstance(expected, str) and expected and reconciling_controller != expected:
+        return "conflicting_reconciliation"
+    return None
 
 
 def resolve_ownership(
@@ -361,11 +396,41 @@ def resolve_ownership(
         for f in target_facts
         if "owned_live_resource" in f.get("ownership_observation", {})
     }
+    # A registered resource is the matched resource only when it is of the target's kind and its API group is
+    # compatible with every group that the target and its matched facts state.
+    stated_groups = [target.api_group] + [
+        (f.get("target") or {}).get("api_group", "") for f in target_facts
+    ]
+    stated_groups = [g for g in stated_groups if isinstance(g, str)]
+
+    def fits_target(r: dict[str, Any]) -> bool:
+        group = r.get("group") if isinstance(r.get("group"), str) else ""
+        return (
+            isinstance(r.get("kind"), str)
+            and r["kind"].casefold() == target.kind.casefold()
+            and all(_groups_compatible(target.kind, group, g) for g in stated_groups)
+        )
+
     matched_resource = None
-    if observed_resource_ids:
-        matched_resource = resources_by_id.get(next(iter(observed_resource_ids)))
+    named = [resources_by_id[i] for i in sorted(map(str, observed_resource_ids)) if i in resources_by_id]
+    if named:
+        compatible = [r for r in named if fits_target(r)]
+        if not compatible:
+            return ResolutionResult(
+                status="ownership_unresolved",
+                ownership_status="ownership_unresolved",
+                action_verdict="unassessed",
+                grants_write_authority=False,
+                reason="resource_kind_mismatch",
+                missing_evidence=["ksre:collector/inspect-resource-ownership"],
+                explanation=(
+                    f"Evidence names {named[0]['id']} for {target.kind}/{target.name}, "
+                    f"which is not a resource of that kind and API group."
+                ),
+            )
+        matched_resource = compatible[0]
     if not matched_resource:
-        candidates = [r for r in ownership_doc.get("resources", []) if r["kind"].casefold() == target.kind.casefold()]
+        candidates = [r for r in ownership_doc.get("resources", []) if fits_target(r)]
         if len(candidates) == 1:
             matched_resource = candidates[0]
 
@@ -664,29 +729,6 @@ def resolve_ownership(
         gitops_app_id = apps[0]
         ultimate_desired_state_owner = observed_git_source
 
-    # Kafka cluster identity: evidence that points one object at two Kafka clusters is a conflict. This runs after
-    # the existing evidence checks so that each of their reasons (for example conflicting parent references) keeps
-    # precedence over this one.
-    kafka_identity = identity.resolve_kafka_cluster(
-        facts,
-        cluster=target.cluster,
-        namespace=target.namespace,
-        kind=target.kind,
-        name=target.name,
-        api_group=target.api_group,
-        now=eval_time,
-    )
-    if kafka_identity.status == identity.UNRESOLVED and kafka_identity.reason == identity.CONFLICTING_IDENTITY:
-        return ResolutionResult(
-            status="ownership_unresolved",
-            ownership_status="ownership_unresolved",
-            action_verdict="unassessed",
-            grants_write_authority=False,
-            reason="conflicting_cluster_identity",
-            missing_evidence=["ksre:collector/inspect-resource-ownership"],
-            explanation=f"Conflicting Kafka cluster identity observed for {target.kind}/{target.name}.",
-        )
-
     # 3. Invariants evaluation and verdict determination
     invariants = invariants_by_target.get(matched_resource["id"], [])
     violated_invariants = []
@@ -701,6 +743,29 @@ def resolve_ownership(
             prohibited_actions.extend(inv.get("prohibited_actions", []))
             if violated_inv is None:
                 violated_inv = inv
+
+    # Kafka cluster identity: evidence that points one object at two Kafka clusters is a conflict. It runs after the
+    # existing evidence checks (each of their reasons keeps precedence) and after the invariants: a prohibition
+    # stands whatever the identity says, so the conflict is reported only for an operation nothing prohibits.
+    kafka_identity = identity.resolve_kafka_cluster(
+        facts,
+        cluster=target.cluster,
+        namespace=target.namespace,
+        kind=target.kind,
+        name=target.name,
+        api_group=target.api_group,
+        now=eval_time,
+    )
+    if not blocked and kafka_identity.status == identity.UNRESOLVED and kafka_identity.reason == identity.CONFLICTING_IDENTITY:
+        return ResolutionResult(
+            status="ownership_unresolved",
+            ownership_status="ownership_unresolved",
+            action_verdict="unassessed",
+            grants_write_authority=False,
+            reason="conflicting_cluster_identity",
+            missing_evidence=["ksre:collector/inspect-resource-ownership"],
+            explanation=f"Conflicting Kafka cluster identity observed for {target.kind}/{target.name}.",
+        )
 
     action_verdict = "prohibited" if blocked else "unassessed"
     prohibited_live_action = (

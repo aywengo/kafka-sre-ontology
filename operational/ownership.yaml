@@ -185,6 +185,12 @@ invariants:
       - verb: rollout
         resource_kind: StatefulSet
         api_group: apps
+      - verb: update
+        resource_kind: StatefulSet
+        api_group: apps
+      - verb: deletecollection
+        resource_kind: StatefulSet
+        api_group: apps
     on_violation: deny_and_redirect_to_cr
     redirect_target: ksre:resource/strimzi-kafka-cr
 
@@ -223,6 +229,12 @@ invariants:
         resource_kind: StrimziPodSet
         api_group: core.strimzi.io
       - verb: rollout
+        resource_kind: StrimziPodSet
+        api_group: core.strimzi.io
+      - verb: update
+        resource_kind: StrimziPodSet
+        api_group: core.strimzi.io
+      - verb: deletecollection
         resource_kind: StrimziPodSet
         api_group: core.strimzi.io
     on_violation: deny_and_redirect_to_cr

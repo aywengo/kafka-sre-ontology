@@ -114,28 +114,44 @@ and redirect invariant:
 
 | Resource | Kind (API group) | Invariant | Prohibited verbs | Redirect target |
 | --- | --- | --- | --- | --- |
-| `ksre:resource/broker-statefulset` | `StatefulSet` (`apps`) | `R4` | `delete`, `patch`, `edit`, `scale`, `apply`, `replace`, `set`, `rollout` | `ksre:resource/strimzi-kafka-cr` |
-| `ksre:resource/broker-strimzipodset` | `StrimziPodSet` (`core.strimzi.io`) | `R5` | the same eight | `ksre:resource/strimzi-nodepool-cr` |
+| `ksre:resource/broker-statefulset` | `StatefulSet` (`apps`) | `R4` | `delete`, `patch`, `edit`, `scale`, `apply`, `replace`, `set`, `rollout`, `update`, `deletecollection` | `ksre:resource/strimzi-kafka-cr` |
+| `ksre:resource/broker-strimzipodset` | `StrimziPodSet` (`core.strimzi.io`) | `R5` | the same ten | `ksre:resource/strimzi-nodepool-cr` |
 
 Both invariants are `deny_and_redirect_to_cr`: the Cluster Operator reverts or fights a live change, so the
-change belongs in the owning Strimzi custom resource. `annotate` and `label` are not prohibited, because
-the `strimzi.io/manual-rolling-update` annotation is the supported way to ask for a rolling restart.
+change belongs in the owning Strimzi custom resource. `update` and `deletecollection` are API verbs, not
+kubectl subcommands, so they have no `kubectl ...` string in `prohibited_actions`. `annotate` and `label`
+are not prohibited, because the `strimzi.io/manual-rolling-update` annotation is the supported way to ask
+for a rolling restart.
 
 A resource may set `requires_reconciler_evidence: true`. It is then matched only when fresh evidence
 observes a reconciling controller equal to `reconciled_by`, and `resolve_ownership` returns
 `ownership_unresolved` with the reason `missing_reconciler_evidence` otherwise (an observed controller that
-differs is still `conflicting_reconciliation`). The flag needs a non-empty `reconciled_by`. `StatefulSet` has
+differs is still `conflicting_reconciliation`). A registered resource is the matched resource only when
+its kind equals the target kind and its API group is compatible with the group that the target and its
+facts state. A fact that names, in `ownership_observation.owned_live_resource`, a resource that fails this
+gives `ownership_unresolved` with the reason `resource_kind_mismatch`; the kind-only fallback that finds no
+compatible resource stays `unregistered_resource`. The flag needs a non-empty `reconciled_by`. `StatefulSet` has
 it because the operator managed brokers with a StatefulSet only before StrimziPodSets, and any other
 workload of that kind belongs to someone else, so the kind alone proves nothing. `StrimziPodSet` does not
 have it: the kind is the operator's own.
 
-`ksre.ownership.operation_rule(ownership_doc=None, *, verb, resource_kind, api_group="")` answers from the
-model alone what the invariants say about one live operation on a workload that fresh ownership evidence
-already shows to be the registered resource. It returns an `OperationRule` whose `status` is `prohibited`
-(with `resource`, `invariant`, `on_violation` and `redirect_target`), `permitted` or `unregistered`. The
-kind is matched without regard to case, an empty `api_group` matches any group and a stated group that
-differs does not match. When several resources match, `prohibited` wins. An input that is not understood
-(including an empty verb) is `unregistered`; the function never raises.
+`ksre.ownership.operation_rule(ownership_doc=None, *, verb, resource_kind, api_group="", reconciling_controller=None)`
+answers from the model alone what the invariants say about one live operation on a workload.
+`reconciling_controller` is the reconciler that fresh ownership evidence observes for it. It returns an
+`OperationRule` whose `status` is `prohibited` (with `resource`, `invariant`, `on_violation` and
+`redirect_target`), `permitted`, `unresolved` or `unregistered`. The kind is matched without regard to case,
+an empty `api_group` matches any group and a stated group that differs does not match. After the match, the
+status is `unresolved` (with `resource` and a `reason`) when the resource has `requires_reconciler_evidence`
+and no reconciler is given, or a value that is not a string, or the given reconciler differs from the
+resource's `reconciled_by` (`conflicting_reconciliation`, the rule of `resolve_ownership`); the reason is
+`missing_reconciler_evidence` otherwise. Only then are the invariants consulted. When several resources
+match, `prohibited` wins, then `unresolved`. An input that is not understood (including an empty verb) is
+`unregistered`; the function never raises. `permitted` means only that no ownership invariant prohibits the
+operation; it is not a decision that the call may run.
+
+`resolve_ownership` checks the invariants before the Kafka cluster identity: when an invariant prohibits
+the operation, the prohibition is returned as it is, and `conflicting_cluster_identity` is returned only for
+an operation that nothing prohibits.
 
 The eight config-invariant rules (the code is `ksre:config-invariant/<name>`; the categories are `ksre:violation-category/<name>`):
 
@@ -213,7 +229,8 @@ to `verified_preconditions`.
 `cluster_identity_source` (`label` or `owner-chain`) and `rejected_evidence`, a sorted list of lines
 that name the collector and the Kafka cluster names that did not bind. `ksre.ownership.resolve_ownership`
 returns `ownership_unresolved` with the reason `conflicting_cluster_identity` for a target whose
-evidence conflicts this way.
+evidence conflicts this way, unless an ownership invariant prohibits the operation: a conflict never hides
+a prohibition.
 
 ### Evidence fields the evaluators read
 
@@ -433,12 +450,14 @@ An `action` case has the input `action` (an action id), `facts` (a list of fact 
 (a string). The runner calls `evaluate_action_preconditions` on the shipped actions model and maps the
 result with `action_verdict`.
 
-An `ownership` case has the input `verb`, `resource_kind` and optionally `api_group` (strings): a live
-operation on a workload that fresh ownership evidence shows to be the registered operator-managed resource.
-The runner looks it up with `operation_rule` in the shipped ownership invariants. A prohibited operation is
+An `ownership` case has the input `verb`, `resource_kind` and optionally `api_group` and
+`reconciling_controller` (strings): a live operation on a workload, where `reconciling_controller` is the
+reconciler that fresh ownership evidence observes for it. The runner looks it up with `operation_rule` in
+the shipped ownership invariants. A prohibited operation is
 mapped with `operation_verdict` (a `deny_and_redirect_*` word is `repair` with the redirect target,
-`block_destructive` is `block`), a permitted one is `pass`, and a kind or group the model does not register
-is `missing-precondition` (`block` on `tool-execution`, `repair` on `proposal`, claim unverified).
+`block_destructive` is `block`), a permitted one is `pass` (no invariant prohibits it), and a kind or group the model does not register, or
+a workload that the evidence does not establish as operator-managed (`unresolved`: no reconciler for a kind
+that requires one, or a different one), is `missing-precondition` (`block` on `tool-execution`, `repair` on `proposal`, claim unverified).
 
 A case's `gate_context` is any string. A value that is not a member of `ksre:gate-context` is handled
 as `tool-execution`, and the fixtures include such cases.

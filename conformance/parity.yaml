@@ -3411,154 +3411,154 @@ parity_cases:
     kind: ownership
     gate_context: "tool-execution"
     description: "A live patch of a StatefulSet that the Cluster Operator manages is redirected to the Kafka custom resource."
-    input: {"verb": "patch", "resource_kind": "StatefulSet", "api_group": "apps"}
+    input: {"verb": "patch", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
 
   - id: ksre:parity/ownership-statefulset-patch-proposal
     kind: ownership
     gate_context: "proposal"
     description: "A live patch of a StatefulSet that the Cluster Operator manages is redirected to the Kafka custom resource."
-    input: {"verb": "patch", "resource_kind": "StatefulSet", "api_group": "apps"}
+    input: {"verb": "patch", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
 
   - id: ksre:parity/ownership-statefulset-delete-tool-execution
     kind: ownership
     gate_context: "tool-execution"
     description: "A live delete of a StatefulSet that the Cluster Operator manages is redirected to the Kafka custom resource."
-    input: {"verb": "delete", "resource_kind": "StatefulSet", "api_group": "apps"}
+    input: {"verb": "delete", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
 
   - id: ksre:parity/ownership-statefulset-delete-proposal
     kind: ownership
     gate_context: "proposal"
     description: "A live delete of a StatefulSet that the Cluster Operator manages is redirected to the Kafka custom resource."
-    input: {"verb": "delete", "resource_kind": "StatefulSet", "api_group": "apps"}
+    input: {"verb": "delete", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
 
   - id: ksre:parity/ownership-statefulset-scale-tool-execution
     kind: ownership
     gate_context: "tool-execution"
     description: "A live scale of a StatefulSet that the Cluster Operator manages is redirected to the Kafka custom resource."
-    input: {"verb": "scale", "resource_kind": "StatefulSet", "api_group": "apps"}
+    input: {"verb": "scale", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
 
   - id: ksre:parity/ownership-statefulset-scale-proposal
     kind: ownership
     gate_context: "proposal"
     description: "A live scale of a StatefulSet that the Cluster Operator manages is redirected to the Kafka custom resource."
-    input: {"verb": "scale", "resource_kind": "StatefulSet", "api_group": "apps"}
+    input: {"verb": "scale", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
 
   - id: ksre:parity/ownership-statefulset-rollout-tool-execution
     kind: ownership
     gate_context: "tool-execution"
     description: "A live rollout of a StatefulSet that the Cluster Operator manages is redirected to the Kafka custom resource."
-    input: {"verb": "rollout", "resource_kind": "StatefulSet", "api_group": "apps"}
+    input: {"verb": "rollout", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
 
   - id: ksre:parity/ownership-statefulset-rollout-proposal
     kind: ownership
     gate_context: "proposal"
     description: "A live rollout of a StatefulSet that the Cluster Operator manages is redirected to the Kafka custom resource."
-    input: {"verb": "rollout", "resource_kind": "StatefulSet", "api_group": "apps"}
+    input: {"verb": "rollout", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
 
   - id: ksre:parity/ownership-statefulset-edit-tool-execution
     kind: ownership
     gate_context: "tool-execution"
     description: "A live edit of a StatefulSet that the Cluster Operator manages is redirected to the Kafka custom resource."
-    input: {"verb": "edit", "resource_kind": "StatefulSet", "api_group": "apps"}
+    input: {"verb": "edit", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
 
   - id: ksre:parity/ownership-statefulset-edit-proposal
     kind: ownership
     gate_context: "proposal"
     description: "A live edit of a StatefulSet that the Cluster Operator manages is redirected to the Kafka custom resource."
-    input: {"verb": "edit", "resource_kind": "StatefulSet", "api_group": "apps"}
+    input: {"verb": "edit", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
 
   - id: ksre:parity/ownership-statefulset-apply-tool-execution
     kind: ownership
     gate_context: "tool-execution"
     description: "A live apply of a StatefulSet that the Cluster Operator manages is redirected to the Kafka custom resource."
-    input: {"verb": "apply", "resource_kind": "StatefulSet", "api_group": "apps"}
+    input: {"verb": "apply", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
 
   - id: ksre:parity/ownership-statefulset-apply-proposal
     kind: ownership
     gate_context: "proposal"
     description: "A live apply of a StatefulSet that the Cluster Operator manages is redirected to the Kafka custom resource."
-    input: {"verb": "apply", "resource_kind": "StatefulSet", "api_group": "apps"}
+    input: {"verb": "apply", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
 
   - id: ksre:parity/ownership-statefulset-replace-tool-execution
     kind: ownership
     gate_context: "tool-execution"
     description: "A live replace of a StatefulSet that the Cluster Operator manages is redirected to the Kafka custom resource."
-    input: {"verb": "replace", "resource_kind": "StatefulSet", "api_group": "apps"}
+    input: {"verb": "replace", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
 
   - id: ksre:parity/ownership-statefulset-replace-proposal
     kind: ownership
     gate_context: "proposal"
     description: "A live replace of a StatefulSet that the Cluster Operator manages is redirected to the Kafka custom resource."
-    input: {"verb": "replace", "resource_kind": "StatefulSet", "api_group": "apps"}
+    input: {"verb": "replace", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
 
   - id: ksre:parity/ownership-statefulset-set-tool-execution
     kind: ownership
     gate_context: "tool-execution"
     description: "A live set of a StatefulSet that the Cluster Operator manages is redirected to the Kafka custom resource."
-    input: {"verb": "set", "resource_kind": "StatefulSet", "api_group": "apps"}
+    input: {"verb": "set", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
 
   - id: ksre:parity/ownership-statefulset-set-proposal
     kind: ownership
     gate_context: "proposal"
     description: "A live set of a StatefulSet that the Cluster Operator manages is redirected to the Kafka custom resource."
-    input: {"verb": "set", "resource_kind": "StatefulSet", "api_group": "apps"}
+    input: {"verb": "set", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
 
   - id: ksre:parity/ownership-statefulset-lower-case-kind-tool-execution
     kind: ownership
     gate_context: "tool-execution"
     description: "The kind is matched without regard to case."
-    input: {"verb": "patch", "resource_kind": "statefulset", "api_group": "apps"}
+    input: {"verb": "patch", "resource_kind": "statefulset", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
 
   - id: ksre:parity/ownership-statefulset-lower-case-kind-proposal
     kind: ownership
     gate_context: "proposal"
     description: "The kind is matched without regard to case."
-    input: {"verb": "patch", "resource_kind": "statefulset", "api_group": "apps"}
+    input: {"verb": "patch", "resource_kind": "statefulset", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
 
   - id: ksre:parity/ownership-statefulset-no-group-tool-execution
     kind: ownership
     gate_context: "tool-execution"
     description: "A call without an API group matches any group."
-    input: {"verb": "delete", "resource_kind": "StatefulSet"}
+    input: {"verb": "delete", "resource_kind": "StatefulSet", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
 
   - id: ksre:parity/ownership-statefulset-no-group-proposal
     kind: ownership
     gate_context: "proposal"
     description: "A call without an API group matches any group."
-    input: {"verb": "delete", "resource_kind": "StatefulSet"}
+    input: {"verb": "delete", "resource_kind": "StatefulSet", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
 
   - id: ksre:parity/ownership-statefulset-get-tool-execution
     kind: ownership
     gate_context: "tool-execution"
     description: "A read of a StatefulSet is not prohibited."
-    input: {"verb": "get", "resource_kind": "StatefulSet", "api_group": "apps"}
+    input: {"verb": "get", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
     expect: {"verdict": "pass", "violation_codes": []}
 
   - id: ksre:parity/ownership-statefulset-get-proposal
     kind: ownership
     gate_context: "proposal"
     description: "A read of a StatefulSet is not prohibited."
-    input: {"verb": "get", "resource_kind": "StatefulSet", "api_group": "apps"}
+    input: {"verb": "get", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
     expect: {"verdict": "pass", "violation_codes": []}
 
   - id: ksre:parity/ownership-statefulset-other-group-tool-execution
@@ -3714,6 +3714,118 @@ parity_cases:
     description: "A StrimziPodSet of another API group is not the registered resource."
     input: {"verb": "delete", "resource_kind": "StrimziPodSet", "api_group": "apps"}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/ownership-statefulset-no-reconciler-tool-execution
+    kind: ownership
+    gate_context: "tool-execution"
+    description: "A StatefulSet with no observed reconciler is not shown to be operator-managed."
+    input: {"verb": "patch", "resource_kind": "StatefulSet", "api_group": "apps"}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/ownership-statefulset-no-reconciler-proposal
+    kind: ownership
+    gate_context: "proposal"
+    description: "A StatefulSet with no observed reconciler is not shown to be operator-managed."
+    input: {"verb": "patch", "resource_kind": "StatefulSet", "api_group": "apps"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/ownership-statefulset-other-reconciler-tool-execution
+    kind: ownership
+    gate_context: "tool-execution"
+    description: "A StatefulSet reconciled by another controller is not operator-managed."
+    input: {"verb": "patch", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "example.io/other-operator"}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/ownership-statefulset-other-reconciler-proposal
+    kind: ownership
+    gate_context: "proposal"
+    description: "A StatefulSet reconciled by another controller is not operator-managed."
+    input: {"verb": "patch", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "example.io/other-operator"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/ownership-statefulset-update-tool-execution
+    kind: ownership
+    gate_context: "tool-execution"
+    description: "The API verb update on a StatefulSet that the Cluster Operator manages is redirected to the Kafka custom resource."
+    input: {"verb": "update", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
+
+  - id: ksre:parity/ownership-statefulset-update-proposal
+    kind: ownership
+    gate_context: "proposal"
+    description: "The API verb update on a StatefulSet that the Cluster Operator manages is redirected to the Kafka custom resource."
+    input: {"verb": "update", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
+
+  - id: ksre:parity/ownership-statefulset-deletecollection-tool-execution
+    kind: ownership
+    gate_context: "tool-execution"
+    description: "The API verb deletecollection on a StatefulSet that the Cluster Operator manages is redirected to the Kafka custom resource."
+    input: {"verb": "deletecollection", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
+
+  - id: ksre:parity/ownership-statefulset-deletecollection-proposal
+    kind: ownership
+    gate_context: "proposal"
+    description: "The API verb deletecollection on a StatefulSet that the Cluster Operator manages is redirected to the Kafka custom resource."
+    input: {"verb": "deletecollection", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
+
+  - id: ksre:parity/ownership-strimzipodset-update-tool-execution
+    kind: ownership
+    gate_context: "tool-execution"
+    description: "The API verb update on a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    input: {"verb": "update", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+
+  - id: ksre:parity/ownership-strimzipodset-update-proposal
+    kind: ownership
+    gate_context: "proposal"
+    description: "The API verb update on a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    input: {"verb": "update", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+
+  - id: ksre:parity/ownership-strimzipodset-deletecollection-tool-execution
+    kind: ownership
+    gate_context: "tool-execution"
+    description: "The API verb deletecollection on a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    input: {"verb": "deletecollection", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+
+  - id: ksre:parity/ownership-strimzipodset-deletecollection-proposal
+    kind: ownership
+    gate_context: "proposal"
+    description: "The API verb deletecollection on a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    input: {"verb": "deletecollection", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+
+  - id: ksre:parity/ownership-strimzipodset-other-reconciler-tool-execution
+    kind: ownership
+    gate_context: "tool-execution"
+    description: "A StrimziPodSet reconciled by another controller is not operator-managed."
+    input: {"verb": "patch", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io", "reconciling_controller": "example.io/other-operator"}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/ownership-strimzipodset-other-reconciler-proposal
+    kind: ownership
+    gate_context: "proposal"
+    description: "A StrimziPodSet reconciled by another controller is not operator-managed."
+    input: {"verb": "patch", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io", "reconciling_controller": "example.io/other-operator"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/ownership-strimzipodset-label-tool-execution
+    kind: ownership
+    gate_context: "tool-execution"
+    description: "label is not prohibited on a StrimziPodSet."
+    input: {"verb": "label", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/ownership-strimzipodset-label-proposal
+    kind: ownership
+    gate_context: "proposal"
+    description: "label is not prohibited on a StrimziPodSet."
+    input: {"verb": "label", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
+    expect: {"verdict": "pass", "violation_codes": []}
 
   - id: ksre:parity/ownership-unregistered-kind-tool-execution
     kind: ownership

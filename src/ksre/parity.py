@@ -86,12 +86,18 @@ def run_case(case: Mapping[str, Any], rules: list[dict[str, Any]] | None = None)
         return _observed(actions.action_verdict(evaluation, gate))
     if kind == "ownership":
         rule = ownership.operation_rule(
-            verb=given["verb"], resource_kind=given["resource_kind"], api_group=given.get("api_group", "")
+            verb=given["verb"],
+            resource_kind=given["resource_kind"],
+            api_group=given.get("api_group", ""),
+            reconciling_controller=given.get("reconciling_controller"),
         )
-        if rule.status == "unregistered":
-            return _observed(
-                verdicts.missing_precondition_verdict("the ownership model does not register this workload", gate)
+        if rule.status in ("unregistered", "unresolved"):
+            why = (
+                "the ownership model does not register this workload"
+                if rule.status == "unregistered"
+                else "fresh evidence does not establish that the operator manages this workload"
             )
+            return _observed(verdicts.missing_precondition_verdict(why, gate))
         if rule.status == "prohibited":
             return _observed(
                 verdicts.operation_verdict(
