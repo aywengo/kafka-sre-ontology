@@ -179,16 +179,35 @@ resource when there is no node pool); a `KafkaNodePool` carries the label instea
 label value is the name of the `Kafka` resource. Older operators used a `StatefulSet` owned by `Kafka`.
 `ksre.identity.resolve_kafka_cluster` resolves this from fresh facts of the identity collector. Evidence
 that points at two Kafka clusters (a label that disagrees with the chain, two labels, two parents, a
-parent in another namespace, a cycle) is a conflict, not a choice.
+parent in another namespace) is a conflict, not a choice. Two parent references that name the same
+object (the same cluster, namespace, kind and name) are one parent even when only one of them carries a
+`uid` or an `api_group`; they conflict only when both state a `uid` and the values differ, or both state
+an API group and the groups differ. A cycle or an over-long chain yields no identity from the chain
+(`owner_chain_unresolved`); a label on the object can still resolve it.
 
-Evidence of the bound collectors binds only for that Kafka cluster. ISR evidence states its cluster in
-`kafka_cluster`, in `target.kafka_cluster` or as a fact about the `Kafka` resource; ownership evidence
-binds when the object it describes resolves to the same Kafka cluster. Evidence for another Kafka
-cluster in the same namespace is dropped like any out-of-scope fact, so it never verifies and never
-blocks, and evidence for the same cluster binds beside it. A declared `target.kafka_cluster` must equal
-the observed identity. When the identity is unresolved, conflicting or contradicted by the declared
-value, the result is `preconditions_unmet` with one `missing_preconditions` entry and nothing binds:
-`missing-precondition` in the verdict, never `precondition-failed`.
+`restart-broker` binds three collectors: `inspect-isr-status`, `inspect-broker-health` and
+`inspect-resource-ownership`. One rule decides whether a fact of a bound collector binds. Let K be the
+identity of the target Pod. The fact has an observed identity, the one `resolve_kafka_cluster` gives
+for the object the fact is about (its own `target`), and a stated cluster: `kafka_cluster` at the top
+level or in `target`, or the name of a `target` of kind `Kafka` (kind compared case-insensitively, API
+group empty or `kafka.strimzi.io`). The fact is dropped and one line is added to `rejected_evidence`
+when its observed identity is conflicting, when its observed identity is another cluster than K, when
+it states another cluster than K, or when it states none and its object has no resolved identity.
+Otherwise it binds. So the health fact of the target Pod binds through the Pod's own identity with no
+new field; a fact about another object binds when that object resolves to K, or when it states K and
+the object's identity does not contradict it. A fact about an object of another Kafka cluster never
+binds, whatever it declares, and a fact with no identity at all does not bind. Ownership evidence, the
+identity collector's own, binds only when the object it describes resolves to K.
+
+The evidence of those three collectors for another Kafka cluster in the same namespace is therefore
+dropped like any out-of-scope fact: it never verifies and never blocks, and evidence for the same cluster
+binds beside it. A collector an action does not list as bound keeps its earlier scope filtering.
+A declared `target.kafka_cluster` must equal the observed identity. When the identity is unresolved,
+conflicting or contradicted by the declared value, the result is `preconditions_unmet` with one
+`missing_preconditions` entry and nothing binds: `missing-precondition` in the verdict, never
+`precondition-failed`. A `target_binding` member that is not the documented shape fails closed the same
+way. When the identity is established, the identity precondition sentence of the action document is added
+to `verified_preconditions`.
 
 `ActionEvaluationResult` carries three more fields for such an action: `target_kafka_cluster`,
 `cluster_identity_source` (`label` or `owner-chain`) and `rejected_evidence`, a sorted list of lines
@@ -196,12 +215,35 @@ that name the collector and the Kafka cluster names that did not bind. `ksre.own
 returns `ownership_unresolved` with the reason `conflicting_cluster_identity` for a target whose
 evidence conflicts this way.
 
+### Evidence fields the evaluators read
+
+A parity `action` case, and a caller of `evaluate_action_preconditions`, supplies evidence in these
+fields. For these two actions the evaluators read no others. Every fact also carries `target` (`cluster`, `namespace`, `kind`,
+`name`), `evidence_ref.collector_id`, `observed_at` and `max_age_seconds`.
+
+| Action | Collector | Fields | Decides |
+| --- | --- | --- | --- |
+| `restart-broker` | `inspect-isr-status` | `urp_count` or `under_replicated_partitions` (number) | URP is 0 (verified), above 0 (failed), or values disagree (unverified) |
+| | `inspect-broker-health`, fact of the target Pod | `containers_ready`, `ready` or `pod_ready` (boolean), or `ready_containers` with `total_containers`; `phase` or `pod_phase` | Running with all containers ready |
+| | `inspect-broker-health`, peers and cluster | `other_brokers_restarting` or `other_broker_restarting`, `cluster_brokers_healthy`, `cluster_healthy`, `all_brokers_healthy` or `healthy_peers` (boolean), `restarting_brokers` (names); on a fact of another Pod: `restarting`, `phase`, `degraded`, `ready`, `containers_ready` | No other broker is restarting or degraded |
+| | `inspect-resource-ownership` | `ownership_observation.kafka_cluster`, `ownership_observation.parent_reference` | Kafka cluster identity of an object |
+| | the three above | `kafka_cluster` (top level or in `target`) | The Kafka cluster the fact states (see the binding rule) |
+| `delete-broker-pvc` | `inspect-storage-status` | `broker_id` or `target_broker_id`, `kafka_cluster` or `cluster_name` (on the fact, its `target`, `facts` or `payload`), for the PVC named like the target | PVC to broker to Kafka cluster binding |
+| | `inspect-isr-status` | `kafka_cluster`, `urp_count` or `under_replicated_partitions`; `complete_partition_inventory` (true), `target_broker_id`, `hosted_partition_count`, `healthy_surviving_brokers`, `partitions` (`topic`, `partition`, `replicas`, `isr`, `offline`) | URP is 0; every partition on the broker has a surviving in-sync replica |
+| | `inspect-broker-health` | `broker_id`, `kafka_cluster`, `decommissioned` (boolean) | The broker was decommissioned or replaced |
+
+For `delete-broker-pvc` the target itself carries `kafka_cluster` and `broker_id`.
+
 ### Verdict of an action evaluation
 
 `ksre.actions.action_verdict(result, gate_context, *, bundle_digest=None)` turns an
-`ActionEvaluationResult` into a verdict payload that passes `check_payload`. It never raises. Only
-`ready_for_execution` is a `pass`. `escalate` for approval is in both gate contexts; `block` and
-`repair` are for `tool-execution` and `proposal`.
+`ActionEvaluationResult` into a verdict payload that passes `check_payload`. It never raises. The
+mapping is the rule `ksre:violation-category/R8`. Only `ready_for_execution` is a `pass`, and the
+status is not trusted alone: `pass` and `approval-required` need empty `failed_preconditions`,
+`missing_preconditions` and `unverified_checks` (and no write authority for `pass`), and
+`precondition-failed` with `observed` needs a listed failed precondition; otherwise the result is
+`missing-precondition`. `escalate` for approval is in both gate contexts; `block` and `repair` are for
+`tool-execution` and `proposal`.
 
 | Result | Violations | Verdict | `claim_status` |
 | --- | --- | --- | --- |
@@ -278,9 +320,12 @@ and did not hold: `block` on `tool-execution`, `repair` on `proposal`, and never
 the same result is unverified for another reason (for example a `missing-precondition` beside it); it
 is never absent, `cited` or `inferred`, or the reply is malformed. `ksre:violation-category/approval-required`
 means every deterministic precondition was evaluated and held, and a person still has to confirm the
-action: at least `escalate` in both gate contexts. It is never reported in place of
-`missing-precondition` or `precondition-failed`. When results are combined, `unverified` still wins;
-otherwise the `observed` status of a `precondition-failed` member carries over.
+action: at least `escalate` in both gate contexts. It is never reported in place of or beside
+`missing-precondition` or `precondition-failed` (a reply that does is malformed), and its `claim_status`
+is `observed`, or `unverified` for another reason, never absent, `cited` or `inferred`. When results are
+combined, `approval-required` is left out beside `missing-precondition` or `precondition-failed`;
+`unverified` still wins, and otherwise the `observed` status of a `precondition-failed` or
+`approval-required` member carries over.
 
 The codes `verifier-failure` and `unknown-schema-or-version` describe a failed verification, so they
 are valid only in a failure payload. A result that carries one names its failure mode

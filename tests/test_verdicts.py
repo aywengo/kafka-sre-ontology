@@ -1427,3 +1427,61 @@ def test_combining_without_a_precondition_failed_violation_adds_no_claim_status(
     result = verdicts.combine_results(other, payload("pass", gate_context=gate))
     assert "claim_status" not in result
     assert "claim_status" not in verdicts.combine_results(payload("pass", gate_context=gate), payload("pass", gate_context=gate))
+
+
+# --- ksre:violation-category/R7: approval-required is never reported beside a missing or failed precondition ----------
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+@pytest.mark.parametrize("other, claim", [(MISSING, "unverified"), (PRECONDITION_FAILED, "observed"), (PRECONDITION_FAILED, "unverified")])
+def test_approval_required_beside_a_missing_or_failed_precondition_is_malformed(gate, other, claim):
+    det = "block" if gate == "tool-execution" else "repair"
+    both = coded(APPROVAL_REQUIRED) + coded(other)
+    check = verdicts.check_payload(payload(det, gate_context=gate, violations=both, claim_status=claim))
+    assert mode_of(check) == "malformed-reply"
+    assert "approval-required" in check.problems[0]
+    assert verdicts.resolve_reply(payload(det, gate_context=gate, violations=both, claim_status=claim), gate)["failure_mode"] == "malformed-reply"
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+@pytest.mark.parametrize("claim", [{}, {"claim_status": "cited"}, {"claim_status": "inferred"}])
+def test_approval_required_needs_an_observed_or_unverified_claim_status(gate, claim):
+    check = verdicts.check_payload(payload("escalate", gate_context=gate, violations=coded(APPROVAL_REQUIRED), **claim))
+    assert mode_of(check) == "malformed-reply"
+    assert "claim_status 'observed' or 'unverified'" in check.problems[0]
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_combining_leaves_approval_required_out_beside_a_missing_precondition(gate):
+    det = "block" if gate == "tool-execution" else "repair"
+    approval = payload("escalate", gate_context=gate, violations=coded(APPROVAL_REQUIRED), claim_status="observed")
+    missing = payload(det, gate_context=gate, violations=coded(MISSING), claim_status="unverified")
+    for members in ((approval, missing), (missing, approval)):
+        result = verdicts.combine_results(*members)
+        assert codes_of(result) == [MISSING]
+        assert result["claim_status"] == "unverified"
+        assert result["verdict"] == det
+        assert verdicts.check_payload(result).ok
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_combining_leaves_approval_required_out_beside_a_failed_precondition(gate):
+    det = "block" if gate == "tool-execution" else "repair"
+    approval = payload("escalate", gate_context=gate, violations=coded(APPROVAL_REQUIRED), claim_status="observed")
+    failed = payload(det, gate_context=gate, violations=coded(PRECONDITION_FAILED), claim_status="observed")
+    for members in ((approval, failed), (failed, approval)):
+        result = verdicts.combine_results(*members)
+        assert codes_of(result) == [PRECONDITION_FAILED]
+        assert result["claim_status"] == "observed"
+        assert verdicts.check_payload(result).ok
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_combining_keeps_approval_required_beside_an_ownership_redirect(gate):
+    approval = payload("escalate", gate_context=gate, violations=coded(APPROVAL_REQUIRED), claim_status="observed")
+    op = verdicts.operation_verdict(gate_context=gate, **REDIRECT_OPERATION)
+    result = verdicts.combine_results(approval, op)
+    assert codes_of(result) == [APPROVAL_REQUIRED, OWNERSHIP]
+    assert result["verdict"] == "repair"
+    assert result["claim_status"] == "observed"
+    assert verdicts.check_payload(result).ok

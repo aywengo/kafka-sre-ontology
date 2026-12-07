@@ -370,6 +370,14 @@ def _check_payload(payload: Any, expected_digest: str | None) -> PayloadCheck:
     if any(v["category"] == PRECONDITION_FAILED_CATEGORY for v in violations) and payload.get("claim_status") not in (OBSERVED, UNVERIFIED):
         return _fail(MALFORMED_REPLY, "a precondition-failed violation requires claim_status 'observed' or 'unverified'")
 
+    # R7 of the violation-category term: approval-required is never reported beside a missing or failed
+    # precondition, and its result is observed, or unverified for another reason.
+    if any(v["category"] == APPROVAL_REQUIRED_CATEGORY for v in violations):
+        if any(v["category"] in (MISSING_PRECONDITION_CATEGORY, PRECONDITION_FAILED_CATEGORY) for v in violations):
+            return _fail(MALFORMED_REPLY, "an approval-required violation is never reported beside a missing-precondition or precondition-failed violation")
+        if payload.get("claim_status") not in (OBSERVED, UNVERIFIED):
+            return _fail(MALFORMED_REPLY, "an approval-required violation requires claim_status 'observed' or 'unverified'")
+
     # R4 of the failure-mode term: the failure codes belong to a failure payload.
     mode_of_payload = payload.get("failure_mode")
     for i, violation in enumerate(violations):
@@ -456,8 +464,10 @@ def combine_results(*payloads: Any, bundle_digest: str | None = None) -> dict[st
 
     The deterministic and the final verdict are the strictest of the members. The violations are joined,
     de-duplicated by code and rule, and sorted. An unverified claim status and a quarantine carry over
-    (a quarantine only on a proposal). When no member is unverified and the joined violations include
-    precondition-failed, the claim status is observed (ksre:violation-category/R6). One failure mode is kept; two different modes give malformed-reply,
+    (a quarantine only on a proposal). When the joined violations include missing-precondition or
+    precondition-failed, approval-required is left out (ksre:violation-category/R7). When no member is
+    unverified and the joined violations include precondition-failed or approval-required, the claim status
+    is observed (ksre:violation-category/R6 and R7). One failure mode is kept; two different modes give malformed-reply,
     and the code unknown-schema-or-version is then dropped, because it belongs only to its own mode. When a
     forbidden-operation or secret-exposure violation is present, no violation carries a redirect_target.
     Claims are not joined. A member that is not a valid payload, no members, or members from different
@@ -491,6 +501,8 @@ def combine_results(*payloads: Any, bundle_digest: str | None = None) -> dict[st
             mode = MALFORMED_REPLY
             seen = {k: v for k, v in seen.items() if k[0] != UNKNOWN_SCHEMA_CATEGORY}
             seen.setdefault((VERIFIER_FAILURE_CATEGORY, ""), _failure(MALFORMED_REPLY, context)["violations"][0])
+        if any(v["category"] in (MISSING_PRECONDITION_CATEGORY, PRECONDITION_FAILED_CATEGORY) for v in seen.values()):
+            seen = {k: v for k, v in seen.items() if v["category"] != APPROVAL_REQUIRED_CATEGORY}  # R7
         violations = [seen[k] for k in sorted(seen)]
         if any(v["category"] in {CATEGORY_PREFIX + n for n in ALWAYS_BLOCK_CATEGORIES} for v in violations):
             violations = [{k: val for k, val in v.items() if k != "redirect_target"} for v in violations]
@@ -511,8 +523,8 @@ def combine_results(*payloads: Any, bundle_digest: str | None = None) -> dict[st
             result["failure_mode"] = mode
         if any(p.get("claim_status") == UNVERIFIED or any(c["status"] == UNVERIFIED for c in p.get("claims", [])) for p in payloads):
             result["claim_status"] = UNVERIFIED
-        elif any(v["category"] == PRECONDITION_FAILED_CATEGORY for v in violations):
-            result["claim_status"] = OBSERVED  # ksre:violation-category/R6
+        elif any(v["category"] in (PRECONDITION_FAILED_CATEGORY, APPROVAL_REQUIRED_CATEGORY) for v in violations):
+            result["claim_status"] = OBSERVED  # ksre:violation-category/R6 and R7
         if any("quarantined" in p for p in payloads):
             result["quarantined"] = context == PROPOSAL and any(p.get("quarantined", False) for p in payloads)
         return result if check_payload(result).ok else failed()

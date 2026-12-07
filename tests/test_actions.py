@@ -967,7 +967,9 @@ def test_positive_path_lossless_action_ready_without_approval(actions_doc):
     )
     assert result.status == "ready_for_execution"
     assert result.grants_write_authority is False
-    assert len(result.verified_preconditions) == 3
+    # the three precondition checks and the Kafka cluster identity precondition the model states
+    assert len(result.verified_preconditions) == 4
+    assert any("Kafka cluster identity of the target Pod is established" in p for p in result.verified_preconditions)
 
 
 def test_duplicate_action_id_raises_value_error():
@@ -1283,6 +1285,7 @@ def test_order_independent_conflicting_peer_health_for_broker_restart(actions_do
         "max_age_seconds": 600,
         "cluster_brokers_healthy": True,
         "other_brokers_restarting": False,
+        "kafka_cluster": "kafka-cluster",
     }
     obs_unhealthy = {
         "id": "ksre:fact/health-bad",
@@ -1291,6 +1294,7 @@ def test_order_independent_conflicting_peer_health_for_broker_restart(actions_do
         "observed_at": "2026-11-29T22:27:00Z",
         "max_age_seconds": 600,
         "cluster_brokers_healthy": False,
+        "kafka_cluster": "kafka-cluster",
     }
 
     # Order 1: [obs_healthy, obs_unhealthy]

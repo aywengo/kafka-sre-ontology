@@ -35,7 +35,12 @@ def evaluate(inp: dict[str, Any], **override: Any) -> ActionEvaluationResult:
 
 
 def result(status: str, basis: str = "", unverified: list[str] | None = None) -> ActionEvaluationResult:
-    return ActionEvaluationResult(action_id="ksre:action/example", status=status, unverified_checks=unverified or [], failure_basis=basis)
+    # An observed failure lists the precondition that failed (the verdict does not trust the status alone).
+    failed = ["A precondition did not hold"] if basis == "observed-evidence" else []
+    return ActionEvaluationResult(
+        action_id="ksre:action/example", status=status, unverified_checks=unverified or [], failure_basis=basis,
+        failed_preconditions=failed,
+    )
 
 
 def codes(payload: dict[str, Any]) -> list[str]:
@@ -220,3 +225,44 @@ def test_unverified_checks_stay_missing_precondition(action):
     payload = action_verdict(res, "proposal")
     assert P + "approval-required" not in codes(payload)
     assert verdicts.check_payload(payload).ok
+
+
+# --- the status is not trusted alone (ksre:violation-category/R8) -----------------------------------------
+
+
+def listed(status: str, basis: str = "", **lists: list[str]) -> ActionEvaluationResult:
+    return ActionEvaluationResult(action_id="ksre:action/example", status=status, failure_basis=basis, **lists)
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+@pytest.mark.parametrize("status", ["requires_approval", "approval_mismatch", "approval_expired", "ready_for_execution"])
+@pytest.mark.parametrize("field", ["failed_preconditions", "missing_preconditions", "unverified_checks"])
+def test_pass_and_approval_required_need_empty_failed_missing_and_unverified_lists(status, field, gate):
+    payload = action_verdict(listed(status, **{field: ["a listed problem"]}), gate)
+    assert verdicts.check_payload(payload).ok
+    assert codes(payload) == [P + "missing-precondition"]
+    assert payload["claim_status"] == "unverified"
+    assert payload["verdict"] == ("block" if gate == "tool-execution" else "repair")
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_ready_for_execution_with_write_authority_is_missing_precondition(gate):
+    res = ActionEvaluationResult(action_id="ksre:action/example", status="ready_for_execution", grants_write_authority=True)
+    payload = action_verdict(res, gate)
+    assert codes(payload) == [P + "missing-precondition"] and payload["verdict"] != "pass"
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_observed_precondition_failed_needs_a_listed_failed_precondition(gate):
+    payload = action_verdict(listed("blocked_precondition", "observed-evidence"), gate)
+    assert codes(payload) == [P + "missing-precondition"]
+    assert payload["claim_status"] == "unverified"
+    kept = action_verdict(listed("blocked_precondition", "observed-evidence", failed_preconditions=["x"]), gate)
+    assert codes(kept) == [P + "precondition-failed"] and kept["claim_status"] == "observed"
+
+
+@pytest.mark.parametrize("gate", CONTEXTS)
+def test_a_clean_ready_or_approval_result_still_maps_as_before(gate):
+    assert action_verdict(listed("ready_for_execution", verified_preconditions=["v"]), gate)["verdict"] == "pass"
+    payload = action_verdict(listed("requires_approval", verified_preconditions=["v"]), gate)
+    assert codes(payload) == [P + "approval-required"] and payload["verdict"] == "escalate"

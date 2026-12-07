@@ -263,3 +263,47 @@ def test_malformed_facts_never_raise():
     assert resolve([good], now=None).status == "unresolved"
     assert resolve([good], name=None).status == "unresolved"
     assert resolve([good], kind=None).status == "unresolved"
+
+
+# --- two references to the same object are one parent -----------------------------------------------------
+
+
+def _podset_chain(*parent_refs):
+    """The Pod carries one fact per parent reference; the StrimziPodSet names Kafka cluster example-a."""
+    return [
+        *[fact("Pod", POD["name"], parent=r) for r in parent_refs],
+        fact("StrimziPodSet", "ps", parent=ref("Kafka", "example-a", "kafka.strimzi.io"), api_group="core.strimzi.io"),
+    ]
+
+
+def test_parent_references_differing_only_by_the_presence_of_a_uid_are_one_parent():
+    facts = _podset_chain(ref("StrimziPodSet", "ps", "core.strimzi.io", uid="u-1"), ref("StrimziPodSet", "ps", "core.strimzi.io"))
+    assert resolve(facts) == ClusterIdentity(status="resolved", kafka_cluster="example-a", source="owner-chain")
+
+
+def test_parent_references_differing_only_by_the_presence_of_an_api_group_are_one_parent():
+    facts = _podset_chain(ref("StrimziPodSet", "ps", "core.strimzi.io"), ref("StrimziPodSet", "ps", ""), ref("strimzipodset", "ps"))
+    assert resolve(facts).kafka_cluster == "example-a"
+
+
+def test_parent_references_with_two_different_uids_conflict():
+    facts = _podset_chain(ref("StrimziPodSet", "ps", "core.strimzi.io", uid="u-1"), ref("StrimziPodSet", "ps", "core.strimzi.io", uid="u-2"))
+    assert resolve(facts) == ClusterIdentity(status="unresolved", reason="conflicting_identity")
+
+
+def test_parent_references_with_two_different_api_groups_conflict():
+    facts = _podset_chain(ref("StrimziPodSet", "ps", "core.strimzi.io"), ref("StrimziPodSet", "ps", "other.example.com"))
+    assert resolve(facts).reason == "conflicting_identity"
+
+
+def test_parent_references_of_a_core_kind_treat_an_empty_group_as_core():
+    pod_parent = [ref("ConfigMap", "cm", ""), ref("ConfigMap", "cm", "core")]
+    facts = [fact("Pod", POD["name"], parent=r) for r in pod_parent] + [fact("ConfigMap", "cm", label="example-a")]
+    assert resolve(facts).kafka_cluster == "example-a"
+    other = [fact("Pod", POD["name"], parent=r) for r in (ref("ConfigMap", "cm", ""), ref("ConfigMap", "cm", "apps"))]
+    assert resolve(other + [fact("ConfigMap", "cm", label="example-a")]).reason == "conflicting_identity"
+
+
+def test_parent_references_of_different_objects_still_conflict():
+    facts = _podset_chain(ref("StrimziPodSet", "ps", "core.strimzi.io"), ref("StrimziPodSet", "other", "core.strimzi.io"))
+    assert resolve(facts).reason == "conflicting_identity"

@@ -175,20 +175,57 @@ def load_actions_doc() -> dict[str, Any]:
 
 
 
-def _cluster_identity_binding(action: dict[str, Any]) -> dict[str, Any] | None:
-    """The target_binding.cluster_identity declaration of an action document, or None when absent or unusable."""
-    tb = action.get("target_binding")
+_UNUSABLE_BINDING = object()
+
+
+def _cluster_identity_binding(action: dict[str, Any]) -> dict[str, Any] | None | object:
+    """The target_binding.cluster_identity declaration of an action document.
+
+    None when the action declares no target_binding. _UNUSABLE_BINDING when a target_binding member is present
+    but is not the documented shape (the caller fails closed). Otherwise the declaration."""
+    if "target_binding" not in action:
+        return None
+    tb = action["target_binding"]
     ci = tb.get("cluster_identity") if isinstance(tb, dict) else None
     if not isinstance(ci, dict):
-        return None
+        return _UNUSABLE_BINDING
     collector, bound = ci.get("identity_collector"), ci.get("bound_collectors")
-    if not isinstance(collector, str) or not isinstance(bound, list):
-        return None
+    if (
+        not isinstance(collector, str)
+        or not collector
+        or not isinstance(bound, list)
+        or not bound
+        or not all(isinstance(b, str) and b for b in bound)
+    ):
+        return _UNUSABLE_BINDING
     return {
         "label": str(ci.get("label") or ""),
         "identity_collector": collector,
-        "bound_collectors": [b for b in bound if isinstance(b, str)],
+        "bound_collectors": list(bound),
     }
+
+
+def _identity_precondition(action: dict[str, Any], label: str) -> str | None:
+    """The precondition sentence of the action document that states the Kafka cluster identity binding.
+
+    It is the one precondition that names the declared identity label; None when there is not exactly one."""
+    matches = [p for p in action.get("preconditions", []) if isinstance(p, str) and label and label in p]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _stated_kafka_cluster(fact: dict[str, Any], fact_t: dict[str, Any]) -> str:
+    """The Kafka cluster a fact declares: kafka_cluster at its top level or on its target, else the name of a
+    target of kind Kafka (kind compared case-insensitively) in the group "" or kafka.strimzi.io."""
+    explicit = str(fact.get("kafka_cluster") or fact_t.get("kafka_cluster") or "").strip()
+    if explicit:
+        return explicit
+    kind = fact_t.get("kind")
+    if isinstance(kind, str) and kind.casefold() == "kafka":
+        raw_group = fact_t.get("api_group")
+        group = (raw_group if isinstance(raw_group, str) else "").strip().lower()
+        if group in identity.KAFKA_API_GROUPS:
+            return str(fact_t.get("name") or "").strip()
+    return ""
 
 
 def _validate_bound_approval(
@@ -470,12 +507,18 @@ def evaluate_action_preconditions(
                 )
 
     # Kafka cluster identity binding, read from the action document (only when a target was supplied)
-    binding = _cluster_identity_binding(action) if norm_target is not None else None
+    raw_binding = _cluster_identity_binding(action) if norm_target is not None else None
+    binding: dict[str, Any] | None = None if raw_binding is _UNUSABLE_BINDING else raw_binding  # type: ignore[assignment]
     bound_kc: str | None = None
     identity_source: str | None = None
     binding_failure: str | None = None
     rejected: set[str] = set()
-    if binding is not None and norm_target is not None:
+    if raw_binding is _UNUSABLE_BINDING:
+        binding_failure = (
+            f"The target binding declaration of action {action_id} is unusable (it is not the documented shape), "
+            "so the Kafka cluster identity of the target cannot be established"
+        )
+    elif binding is not None and norm_target is not None:
         resolved_id = identity.resolve_kafka_cluster(
             observed_facts,
             cluster=norm_target.cluster,
@@ -566,32 +609,41 @@ def evaluate_action_preconditions(
                 fact_kc = explicit_kc
 
             if binding is not None and bound_kc and col_id in binding["bound_collectors"]:
-                if col_id == binding["identity_collector"]:
-                    own = identity.resolve_kafka_cluster(
-                        observed_facts,
-                        cluster=fact_cluster,
-                        namespace=fact_ns,
-                        kind=str(fact_kind or ""),
-                        name=fact_name,
-                        api_group=str(fact_t.get("api_group") or ""),
-                        now=eval_time,
-                        identity_collector=binding["identity_collector"],
+                # One rule for every bound collector: the evidence binds through the identity of its own object
+                # and through the Kafka cluster it states, and neither may contradict the identity of the target.
+                observed = identity.resolve_kafka_cluster(
+                    observed_facts,
+                    cluster=fact_cluster,
+                    namespace=fact_ns,
+                    kind=str(fact_kind or ""),
+                    name=fact_name,
+                    api_group=fact_t["api_group"] if isinstance(fact_t.get("api_group"), str) else "",
+                    now=eval_time,
+                    identity_collector=binding["identity_collector"],
+                )
+                is_resolved = observed.status == identity.RESOLVED
+                stated = "" if col_id == binding["identity_collector"] else _stated_kafka_cluster(fact, fact_t)
+                if not is_resolved and observed.reason == identity.CONFLICTING_IDENTITY:
+                    rejected.add(f"{col_id}: evidence for an object whose Kafka cluster identity is conflicting")
+                    continue
+                if is_resolved and observed.kafka_cluster != bound_kc:
+                    rejected.add(
+                        f"{col_id}: evidence for an object of Kafka cluster {observed.kafka_cluster!r}, not {bound_kc!r}"
                     )
-                    if own.status != identity.RESOLVED:
+                    continue
+                if col_id == binding["identity_collector"]:
+                    if not is_resolved:
                         rejected.add(f"{col_id}: evidence for an object whose Kafka cluster identity is not established")
                         continue
-                    if own.kafka_cluster != bound_kc:
-                        rejected.add(
-                            f"{col_id}: evidence for an object of Kafka cluster {own.kafka_cluster!r}, "
-                            f"not {bound_kc!r}"
-                        )
-                        continue
-                elif not fact_kc:
+                elif stated and stated != bound_kc:
+                    rejected.add(f"{col_id}: evidence for Kafka cluster {stated!r}, not {bound_kc!r}")
+                    continue
+                elif not stated and not is_resolved:
                     rejected.add(f"{col_id}: evidence states no Kafka cluster identity")
                     continue
-                elif fact_kc != bound_kc:
-                    rejected.add(f"{col_id}: evidence for Kafka cluster {fact_kc!r}, not {bound_kc!r}")
-                    continue
+                observed_collectors.add(col_id)
+                fresh_facts.append(fact)
+                continue
 
             if filter_kc:
                 if col_id == "ksre:collector/inspect-storage-status":
@@ -682,6 +734,12 @@ def evaluate_action_preconditions(
         else:
             for p in action.get("preconditions", []):
                 unverified_checks.append(f"Precondition unverified from facts: {p}")
+
+    if binding is not None and bound_kc and norm_target is not None:
+        # The identity of the target was established and matches: the precondition the model states for it holds.
+        sentence = _identity_precondition(action, binding["label"])
+        if sentence is not None and sentence not in verified_preconditions:
+            verified_preconditions.append(sentence)
 
     # If any precondition failed, immediately return blocked_precondition
     if failed_preconditions:
@@ -785,8 +843,12 @@ def _build_action_payload(result: Any, gate: str, digest: str) -> dict[str, Any]
     if isinstance(result, ActionEvaluationResult):
         status, basis = result.status, result.failure_basis
         unverified = bool(result.unverified_checks)
+        # The status alone is not trusted: a clean result has no failed, missing or unverified precondition.
+        clean = not (result.failed_preconditions or result.missing_preconditions or result.unverified_checks)
+        failed_observed = bool(result.failed_preconditions)
+        write_authority = result.grants_write_authority is not False
     else:
-        status, basis, unverified = None, "", False
+        status, basis, unverified, clean, failed_observed, write_authority = None, "", False, False, False, False
     if status == "blocked_by_ownership" or (status == "blocked_precondition" and basis == BASIS_OWNERSHIP_INVARIANT):
         # ksre:verification-verdict/R10: no redirect target, so the operation helper gives block.
         return verdicts.operation_verdict(
@@ -797,13 +859,13 @@ def _build_action_payload(result: Any, gate: str, digest: str) -> dict[str, Any]
             bundle_digest=digest,
         )
     claim = verdicts.UNVERIFIED
-    if status == "ready_for_execution":
+    if status == "ready_for_execution" and clean and not write_authority:
         codes: list[str] = []
         claim = verdicts.OBSERVED
-    elif status in _APPROVAL_STATUSES:
+    elif status in _APPROVAL_STATUSES and clean:
         codes = [verdicts.APPROVAL_REQUIRED_CATEGORY]
         claim = verdicts.OBSERVED
-    elif status == "blocked_precondition" and basis == BASIS_OBSERVED_EVIDENCE:
+    elif status == "blocked_precondition" and basis == BASIS_OBSERVED_EVIDENCE and failed_observed:
         codes = [verdicts.PRECONDITION_FAILED_CATEGORY]
         if unverified:
             codes.append(verdicts.MISSING_PRECONDITION_CATEGORY)
@@ -829,9 +891,11 @@ def _build_action_payload(result: Any, gate: str, digest: str) -> dict[str, Any]
 def action_verdict(result: ActionEvaluationResult, gate_context: Any, *, bundle_digest: str | None = None) -> dict[str, Any]:
     """The verdict payload for the result of evaluate_action_preconditions.
 
-    Only ready_for_execution is a pass. The three approval statuses are approval-required (escalate in
-    every gate context), an observed failed precondition is precondition-failed, and every status or input
-    that is not understood is missing-precondition (block on tool-execution, repair on proposal). The
+    The status is not trusted alone (ksre:violation-category/R8). Only ready_for_execution with no failed,
+    missing or unverified precondition and no write authority is a pass. The three approval statuses with
+    none of those are approval-required (escalate in every gate context), an observed failed precondition
+    that is listed is precondition-failed, and every status or input that is not understood or whose lists
+    contradict its status is missing-precondition (block on tool-execution, repair on proposal). The
     result never raises. A payload that does not pass verdicts.check_payload is malformed-reply.
     """
     try:

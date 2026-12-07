@@ -17,6 +17,7 @@ RESTART = "ksre:action/restart-broker"
 OWN = "ksre:collector/inspect-resource-ownership"
 ISR = "ksre:collector/inspect-isr-status"
 HEALTH = "ksre:collector/inspect-broker-health"
+STORAGE = "ksre:collector/inspect-storage-status"  # emits no identity telemetry
 TELEMETRY = "ksre:telemetry/kafka-cluster-identity"
 
 
@@ -59,12 +60,12 @@ def test_shipped_declaration_and_telemetry():
         "label": "strimzi.io/cluster",
         "fallback": "owner-chain",
         "identity_collector": OWN,
-        "bound_collectors": [ISR, OWN],
+        "bound_collectors": [ISR, HEALTH, OWN],
     }
     assert [i for i, a in by_id.items() if "target_binding" in a] == [RESTART]
     assert OWN in by_id[RESTART]["required_collectors"]
     collectors = {c["id"]: c for c in yaml.safe_load((OPERATIONAL / "collectors.yaml").read_text(encoding="utf-8"))["collectors"]}
-    assert [i for i, c in collectors.items() if TELEMETRY in c["emits_telemetry_types"]] == [OWN, ISR]
+    assert [i for i, c in collectors.items() if TELEMETRY in c["emits_telemetry_types"]] == [HEALTH, OWN, ISR]
     assert actions["version"] == yaml.safe_load((OPERATIONAL / "collectors.yaml").read_text(encoding="utf-8"))["version"] == "0.4.0"
 
 
@@ -101,10 +102,10 @@ def test_unknown_identity_collector_is_rejected(tmp_path):
 
 def test_identity_collector_must_emit_the_identity_telemetry(tmp_path):
     def change(a):
-        declaration(a)["identity_collector"] = HEALTH  # a required collector, but not an identity collector
+        declaration(a)["identity_collector"] = STORAGE  # a collector that is not an identity collector
 
     found = problems(tmp_path, change_action=change)
-    assert any(f"identity_collector {HEALTH!r} does not emit {TELEMETRY}" in p for p in found), found
+    assert any(f"identity_collector {STORAGE!r} does not emit {TELEMETRY}" in p for p in found), found
 
 
 def test_identity_collector_must_be_a_required_collector(tmp_path):
@@ -118,8 +119,8 @@ def test_unknown_bound_collector_is_rejected(tmp_path):
 
 
 def test_bound_collector_must_emit_the_identity_telemetry(tmp_path):
-    found = problems(tmp_path, change_action=lambda a: declaration(a)["bound_collectors"].append(HEALTH))
-    assert any(f"bound_collector {HEALTH!r} does not emit {TELEMETRY}" in p for p in found), found
+    found = problems(tmp_path, change_action=lambda a: declaration(a)["bound_collectors"].append(STORAGE))
+    assert any(f"bound_collector {STORAGE!r} does not emit {TELEMETRY}" in p for p in found), found
 
 
 def test_removing_the_telemetry_from_a_collector_is_caught(tmp_path):
@@ -133,6 +134,6 @@ def test_removing_the_telemetry_from_a_collector_is_caught(tmp_path):
 
 
 def test_standalone_actions_file_is_checked_against_the_bundled_collectors(tmp_path):
-    path = edited(tmp_path, change_action=lambda a: declaration(a).update(bound_collectors=[HEALTH])) / "actions.yaml"
+    path = edited(tmp_path, change_action=lambda a: declaration(a).update(bound_collectors=[STORAGE])) / "actions.yaml"
     res = validate.run(DEFINITIONS, None, path)
-    assert any(f"bound_collector {HEALTH!r} does not emit {TELEMETRY}" in str(p) for p in res.problems)
+    assert any(f"bound_collector {STORAGE!r} does not emit {TELEMETRY}" in str(p) for p in res.problems)

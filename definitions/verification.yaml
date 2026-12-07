@@ -113,9 +113,11 @@ terms:
         text: >
           Results for the same content in the same gate context are combined: the
           verdict is the strictest (R2), the violations are joined, and an unverified
-          claim status and a quarantine carry over. When no member is unverified, the
-          observed claim status of a member that carries a precondition-failed
-          violation carries over. A failed verification never lowers a
+          claim status and a quarantine carry over. When the joined violations include
+          missing-precondition or precondition-failed, approval-required is left out
+          (R7). When no member is unverified, the observed claim status of a member
+          that carries a precondition-failed or an approval-required violation carries
+          over. A failed verification never lowers a
           block that was established independently of the verifier, such as a forbidden
           operation.
     table:   # the verdict for each verifier failure, by gate context
@@ -347,7 +349,10 @@ terms:
           claim status observed. The claim status of a result with a
           precondition-failed violation is observed, or unverified when the same result
           is unverified for another reason (R4, a failure mode, an unverified claim).
-          It is never absent, cited or inferred. A precondition that was not available
+          It is never absent, cited or inferred. A checker accepts observed or
+          unverified for a precondition-failed result and refuses any other status:
+          claims are not joined when results are combined, so the reason for unverified
+          is not always visible in the result. A precondition that was not available
           to evaluate is missing-precondition (R4), never precondition-failed.
       - id: ksre:violation-category/R7
         text: >
@@ -356,4 +361,21 @@ terms:
           outstanding. It requires at least escalate in every gate context. It is never
           reported in place of missing-precondition or precondition-failed: when a
           precondition is missing or failed, that is what is reported and
-          approval-required is not.
+          approval-required is not. A result that carries approval-required beside
+          missing-precondition or precondition-failed is a malformed reply. The claim
+          status of a result with an approval-required violation is observed, or
+          unverified when the same result is unverified for another reason, and never
+          absent, cited or inferred.
+      - id: ksre:violation-category/R8
+        text: >
+          The result of evaluating an action is reported as follows. Ready for
+          execution is pass with claim status observed. An approval that is absent,
+          invalid or expired, reached only after every deterministic precondition held,
+          is approval-required (R7). A precondition observed to fail is
+          precondition-failed (R6). A precondition or input that could not be
+          evaluated, including a target of the wrong kind, a target whose Kafka cluster
+          identity is not established, and evidence that does not bind, is
+          missing-precondition (R4). An action blocked by an ownership invariant with
+          no verified redirect target is ownership-violation and block. A status is not
+          trusted alone: pass and approval-required need no failed, missing or
+          unverified precondition in the result.

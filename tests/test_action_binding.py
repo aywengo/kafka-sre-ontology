@@ -134,14 +134,20 @@ def test_other_cluster_evidence_never_blocks_or_verifies(doc):
 
 
 def test_isr_without_a_cluster_does_not_bind(doc):
-    f = base(ISR, "Pod", POD, urp_count=0)
+    f = base(ISR, "Pod", "example-broker-9", urp_count=0)  # an object with no identity
     r = run(doc, [health(), pod_label(), f])
     assert r.status == "preconditions_unmet"
     assert r.rejected_evidence == [f"{ISR}: evidence states no Kafka cluster identity"]
 
 
+def test_isr_without_a_cluster_on_the_labelled_target_pod_binds_through_its_observed_identity(doc):
+    f = base(ISR, "Pod", POD, urp_count=0)
+    r = run(doc, [health(), pod_label(), f])
+    assert r.status == "ready_for_execution" and r.rejected_evidence == []
+
+
 def test_rejected_evidence_is_sorted_and_deduplicated(doc):
-    r = run(doc, [health(), pod_label(), isr("example-b"), isr("example-b", 1), isr("example-c"), base(ISR, "Pod", POD, urp_count=0)])
+    r = run(doc, [health(), pod_label(), isr("example-b"), isr("example-b", 1), isr("example-c"), base(ISR, "Pod", "example-broker-9", urp_count=0)])
     assert r.rejected_evidence == sorted(set(r.rejected_evidence))
     assert len(r.rejected_evidence) == 3
 
@@ -294,3 +300,174 @@ def test_result_fields_default_to_empty():
 def test_rejected_evidence_does_not_echo_object_names(doc):
     r = run(doc, [health(), pod_label(), own("Pod", "secret-looking-pod-name", label="example-b"), isr("example-a")])
     assert r.rejected_evidence and all("secret-looking-pod-name" not in line for line in r.rejected_evidence)
+
+
+# --- one rule for the evidence of every bound collector -----------------------------------------------------
+
+
+OTHER_POD = "example-b-broker-0"
+ISR_REJECT_OTHER = f"{ISR}: evidence for an object of Kafka cluster 'example-b', not 'example-a'"
+HEALTH_REJECT_OTHER = f"{HEALTH}: evidence for an object of Kafka cluster 'example-b', not 'example-a'"
+OWN_REJECT_OTHER = f"{OWN}: evidence for an object of Kafka cluster 'example-b', not 'example-a'"
+NO_IDENTITY = "evidence states no Kafka cluster identity"
+
+
+def other_pod_label():
+    return own("Pod", OTHER_POD, label="example-b")
+
+
+def peer_health(name, **extra):
+    return base(HEALTH, "Pod", name, **extra)
+
+
+def bare_health():
+    """The target Pod is Running and ready; the fact says nothing about its peers."""
+    return base(HEALTH, "Pod", POD, phase="Running", containers_ready=True)
+
+
+def test_isr_of_another_clusters_pod_claiming_our_cluster_does_not_bind(doc):
+    claim = base(ISR, "Pod", OTHER_POD, kafka_cluster="example-a", urp_count=0)
+    r = run(doc, [health(), pod_label(), other_pod_label(), claim])
+    assert r.status == "preconditions_unmet"
+    assert r.missing_preconditions == [f"Missing fresh telemetry from required collector {ISR}"]
+    assert r.rejected_evidence == sorted([ISR_REJECT_OTHER, OWN_REJECT_OTHER])  # the other Pod's label does not bind either
+
+
+def test_isr_kafka_object_of_a_foreign_api_group_does_not_bind_through_its_name(doc):
+    fact = base(ISR, "Kafka", "example-a", urp_count=0)
+    fact["target"]["api_group"] = "example.com"
+    r = run(doc, [health(), pod_label(), fact])
+    assert r.status == "preconditions_unmet"
+    assert r.rejected_evidence == [f"{ISR}: {NO_IDENTITY}"]
+    for group in ("kafka.strimzi.io", ""):
+        fact["target"]["api_group"] = group
+        assert run(doc, [health(), pod_label(), fact]).status == "ready_for_execution", group
+
+
+def test_health_of_another_clusters_pod_does_not_verify_the_peers_of_ours(doc):
+    # The target Pod says nothing about peers. The only peer evidence belongs to a Pod of another cluster.
+    other = peer_health(OTHER_POD, cluster_brokers_healthy=True, other_brokers_restarting=False)
+    r = run(doc, [bare_health(), pod_label(), other_pod_label(), isr("example-a"), other])
+    assert r.status == "pending_gateway_verification"
+    assert any("No other broker restarting/degraded check is unverified" in u for u in r.unverified_checks)
+    assert "No other broker in the cluster is restarting or in a degraded state." not in r.verified_preconditions
+    assert r.rejected_evidence == sorted([HEALTH_REJECT_OTHER, OWN_REJECT_OTHER])
+    assert [v["code"] for v in actions.action_verdict(r, "tool-execution")["violations"]] == ["ksre:violation-category/missing-precondition"]
+
+
+def test_a_restarting_pod_of_another_cluster_does_not_block_ours(doc):
+    other = peer_health(OTHER_POD, restarting=True, phase="CrashLoopBackOff")
+    r = run(doc, [health(), pod_label(), other_pod_label(), isr("example-a"), other])
+    assert r.status == "ready_for_execution"
+    assert r.failed_preconditions == []
+    assert r.rejected_evidence == sorted([HEALTH_REJECT_OTHER, OWN_REJECT_OTHER])
+
+
+def test_a_restarting_peer_of_our_cluster_blocks(doc):
+    peer = peer_health("example-a-broker-1", restarting=True)
+    r = run(doc, [bare_health(), pod_label(), own("Pod", "example-a-broker-1", label="example-a"), isr("example-a"), peer])
+    assert r.status == "blocked_precondition"
+    assert r.failed_preconditions == ["Another broker in the cluster is restarting."]
+
+
+def test_health_of_the_target_pod_binds_through_its_observed_identity_without_a_field(doc):
+    r = run(doc, [health(), pod_label(), isr("example-a")])
+    assert r.status == "ready_for_execution" and r.rejected_evidence == []
+    assert "kafka_cluster" not in health() and "kafka_cluster" not in health()["target"]
+
+
+def test_health_of_a_peer_binds_through_the_cluster_it_states(doc):
+    peer = peer_health("example-a-broker-1", kafka_cluster="example-a", restarting=True)  # no ownership evidence for it
+    assert run(doc, [bare_health(), pod_label(), isr("example-a"), peer]).failed_preconditions == ["Another broker in the cluster is restarting."]
+    wrong = peer_health("example-a-broker-1", kafka_cluster="example-b", restarting=True)
+    r = run(doc, [bare_health(), pod_label(), isr("example-a"), wrong, peer_health("x", other_brokers_restarting=False, kafka_cluster="example-a")])
+    assert r.status == "ready_for_execution"
+    assert r.rejected_evidence == [f"{HEALTH}: evidence for Kafka cluster 'example-b', not 'example-a'"]
+
+
+def test_health_without_any_identity_does_not_bind(doc):
+    orphan = peer_health("orphan-pod", cluster_brokers_healthy=True, other_brokers_restarting=False)
+    r = run(doc, [bare_health(), pod_label(), isr("example-a"), orphan])
+    assert r.status == "pending_gateway_verification"
+    assert r.rejected_evidence == [f"{HEALTH}: {NO_IDENTITY}"]
+
+
+def test_evidence_of_an_object_with_a_conflicting_identity_never_binds_even_when_it_states_ours(doc):
+    conflicted = [
+        own("Pod", "example-a-broker-9", label="example-a", parent={"kind": "StrimziPodSet", "name": "ps9"}),
+        own("StrimziPodSet", "ps9", parent={"kind": "Kafka", "name": "example-b"}),
+    ]
+    peer = peer_health("example-a-broker-9", kafka_cluster="example-a", restarting=True)
+    r = run(doc, [health(), pod_label(), isr("example-a"), peer, *conflicted])
+    assert r.status == "ready_for_execution"
+    assert f"{HEALTH}: evidence for an object whose Kafka cluster identity is conflicting" in r.rejected_evidence
+
+
+def test_isr_identity_may_come_from_the_label_of_its_object_alone(doc):
+    node_pool = base(ISR, "KafkaNodePool", "broker", urp_count=0)
+    node_pool["target"]["api_group"] = "kafka.strimzi.io"
+    facts = [health(), pod_label(), own("KafkaNodePool", "broker", label="example-a", api_group="kafka.strimzi.io"), node_pool]
+    r = run(doc, facts)
+    assert r.status == "ready_for_execution" and r.rejected_evidence == []
+
+
+def test_the_kafka_kind_of_an_isr_fact_is_compared_case_insensitively(doc):
+    lower = base(ISR, "kafka", "example-a", urp_count=0)
+    r = run(doc, [health(), pod_label(), lower])
+    assert r.status == "ready_for_execution" and r.rejected_evidence == []
+    other = base(ISR, "kafka", "example-b", urp_count=0)
+    r = run(doc, [health(), pod_label(), other])
+    assert r.status == "preconditions_unmet"
+    assert r.rejected_evidence == [f"{ISR}: evidence for an object of Kafka cluster 'example-b', not 'example-a'"]
+
+
+def test_the_verified_preconditions_name_the_identity_precondition_of_the_model(doc):
+    r = run(doc, [health(), pod_label(), isr("example-a")])
+    entry = next(a for a in doc["actions"] if a["id"] == ACTION)
+    sentence = next(p for p in entry["preconditions"] if "strimzi.io/cluster" in p)
+    assert r.verified_preconditions[-1] == sentence
+    assert len(r.verified_preconditions) == 4
+    # Not added when the identity is not established.
+    unresolved = run(doc, [health(), isr("example-a")])
+    assert sentence not in unresolved.verified_preconditions
+
+
+def test_the_identity_sentence_is_read_from_the_document(doc):
+    edited_doc = copy.deepcopy(doc)
+    entry = next(a for a in edited_doc["actions"] if a["id"] == ACTION)
+    entry["preconditions"][-1] = "The cluster identity (strimzi.io/cluster) of the target is established."
+    r = run(edited_doc, [health(), pod_label(), isr("example-a")])
+    assert r.verified_preconditions[-1] == "The cluster identity (strimzi.io/cluster) of the target is established."
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        None,
+        "cluster_identity",
+        [],
+        {},
+        {"cluster_identity": None},
+        {"cluster_identity": "x"},
+        {"cluster_identity": {"label": "strimzi.io/cluster", "bound_collectors": [ISR]}},
+        {"cluster_identity": {"label": "strimzi.io/cluster", "identity_collector": OWN}},
+        {"cluster_identity": {"label": "strimzi.io/cluster", "identity_collector": OWN, "bound_collectors": ISR}},
+        {"cluster_identity": {"label": "strimzi.io/cluster", "identity_collector": OWN, "bound_collectors": [ISR, 7]}},
+        {"cluster_identity": {"label": "strimzi.io/cluster", "identity_collector": 7, "bound_collectors": [ISR]}},
+    ],
+)
+def test_an_unusable_target_binding_declaration_fails_closed(doc, declaration):
+    broken = copy.deepcopy(doc)
+    next(a for a in broken["actions"] if a["id"] == ACTION)["target_binding"] = declaration
+    r = run(broken, [health(), pod_label(), isr("example-a")])
+    assert r.status == "preconditions_unmet"
+    assert len(r.missing_preconditions) == 1 and "target binding declaration" in r.missing_preconditions[0]
+    assert "unusable" in r.missing_preconditions[0]
+    assert r.verified_preconditions == [] and r.failed_preconditions == [] and r.evidence_present == []
+    assert actions.action_verdict(r, "tool-execution")["verdict"] == "block"
+    assert actions.action_verdict(r, "proposal")["verdict"] == "repair"
+
+
+def test_the_shipped_declaration_binds_the_three_collectors():
+    entry = next(a for a in actions.load_actions_doc()["actions"] if a["id"] == ACTION)
+    assert entry["target_binding"]["cluster_identity"]["bound_collectors"] == [ISR, HEALTH, OWN]

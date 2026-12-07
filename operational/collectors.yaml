@@ -21,6 +21,7 @@ collectors:
     emits_telemetry_types:
       - ksre:telemetry/pod-status
       - ksre:telemetry/container-restarts
+      - ksre:telemetry/kafka-cluster-identity
     redaction_rules:
       - Strip all environment variable values matching sensitive token patterns
 

@@ -93,6 +93,31 @@ def parent_key(pref: Any, default_cluster: str, default_namespace: str) -> tuple
     return (c, ns, g, kind.strip().casefold(), name.strip(), uid)
 
 
+def _merge_parent(
+    entries: list[tuple[tuple[str, str, str, str, str, str | None], dict[str, Any]]],
+    key: tuple[str, str, str, str, str, str | None],
+    pref: dict[str, Any],
+) -> None:
+    """Add one parent reference to entries, merging it into an entry that names the same object.
+
+    Two references that name the same object (cluster, namespace, kind, name) are one parent even when only one
+    of them states a uid or an API group. They stay two parents only when both state a uid and the uids differ,
+    or both state an API group and the groups differ (an empty group is stated only for a core kind)."""
+    for i, (other, other_ref) in enumerate(entries):
+        if (other[0], other[1], other[3], other[4]) != (key[0], key[1], key[3], key[4]):
+            continue
+        if other[5] and key[5] and other[5] != key[5]:
+            continue
+        if other[2] and key[2] and other[2] != key[2]:
+            continue
+        merged_ref = dict(other_ref)
+        if not other[2] and key[2]:
+            merged_ref["api_group"] = pref.get("api_group")
+        entries[i] = ((other[0], other[1], other[2] or key[2], other[3], other[4], other[5] or key[5]), merged_ref)
+        return
+    entries.append((key, pref))
+
+
 def _fresh_identity_facts(facts: Any, collector: str, now: datetime) -> list[dict[str, Any]]:
     fresh: list[dict[str, Any]] = []
     if not isinstance(facts, (list, tuple)):
@@ -140,7 +165,7 @@ def _walk(
     mine = [f for f in facts if target_matches(f.get("target"), cluster, namespace, kind, name, api_group)]
 
     labels: set[str] = set()
-    parents: dict[tuple[str, str, str, str, str, str | None], dict[str, Any]] = {}
+    parents: list[tuple[tuple[str, str, str, str, str, str | None], dict[str, Any]]] = []
     for f in mine:
         obs = f.get("ownership_observation")
         if not isinstance(obs, dict):
@@ -151,7 +176,7 @@ def _walk(
         pref = obs.get("parent_reference")
         key = parent_key(pref, cluster, namespace)
         if key is not None:
-            parents.setdefault(key, pref)
+            _merge_parent(parents, key, pref)
 
     out.candidates |= labels
     out.label = bool(labels)
@@ -161,7 +186,7 @@ def _walk(
     if len(parents) > 1:
         out.conflict = True
     elif parents:
-        (p_key, p_ref), = parents.items()
+        (p_key, p_ref), = parents
         p_cluster, p_namespace = p_key[0], p_key[1]
         if p_cluster != cluster or p_namespace != namespace:
             out.conflict = True

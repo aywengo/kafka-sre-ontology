@@ -94,7 +94,7 @@ actions:
       - UnderReplicatedPartitions (URP) metric is 0 across the entire cluster.
       - No other broker in the cluster is restarting or in a degraded state.
       - Broker pod is in Running phase with all containers ready.
-      - The Kafka cluster identity of the target Pod is established from its strimzi.io/cluster label or its owner chain, and the ISR evidence is for that Kafka cluster.
+      - The Kafka cluster identity of the target Pod is established from its strimzi.io/cluster label or its owner chain, and the ISR and broker-health evidence is for that Kafka cluster.
     required_collectors:
       - ksre:collector/inspect-broker-health
       - ksre:collector/inspect-isr-status
@@ -106,6 +106,7 @@ actions:
         identity_collector: ksre:collector/inspect-resource-ownership
         bound_collectors:
           - ksre:collector/inspect-isr-status
+          - ksre:collector/inspect-broker-health
           - ksre:collector/inspect-resource-ownership
 
   - id: ksre:action/alter-topic-retention-down
