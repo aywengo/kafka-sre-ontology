@@ -24,6 +24,7 @@ class ActionTarget:
     broker_id: str | int | None = None
     kafka_cluster: str | None = None
     pvc_broker_binding: str | None = None
+    api_group: str = ""
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,11 @@ class ActionEvaluationResult:
 BASIS_TARGET_SHAPE = "target-shape"
 BASIS_OWNERSHIP_INVARIANT = "ownership-invariant"
 BASIS_OBSERVED_EVIDENCE = "observed-evidence"
+# The collector authorized to observe that a custom resource is GitOps-managed (R3).
+_GITOPS_COLLECTOR = "ksre:collector/inspect-argocd-sync-drift"
+# The API group registered for ksre:resource/strimzi-kafka-cr. A patch-gitops target that does not state
+# a group is this resource, not every Kafka of the same name.
+_STRIMZI_KAFKA_GROUP = "kafka.strimzi.io"
 
 _OVERWRITE_CA_SECRET_FAILURE = (
     "Live mutation prohibited under ownership invariant R1; CA secrets are managed exclusively by Strimzi cluster operator."
@@ -139,6 +145,8 @@ def _normalize_target(t: Any) -> ActionTarget | None:
     pvc_broker_binding = d.get("pvc_broker_binding")
     if pvc_broker_binding is not None:
         pvc_broker_binding = str(pvc_broker_binding).strip() or None
+    raw_group = d.get("api_group")
+    api_group = raw_group.strip() if isinstance(raw_group, str) else ""
     if not (cluster and namespace and kind and name):
         return None
     return ActionTarget(
@@ -149,6 +157,7 @@ def _normalize_target(t: Any) -> ActionTarget | None:
         broker_id=broker_id,
         kafka_cluster=kafka_cluster,
         pvc_broker_binding=pvc_broker_binding,
+        api_group=api_group,
     )
 
 
@@ -305,6 +314,64 @@ def _bind_bound_evidence(
     return "unestablished", f"evidence states contradicting Kafka clusters, one of them {bound_kc!r}"
 
 
+def _identity_chain(
+    facts: Any,
+    *,
+    cluster: str,
+    namespace: str,
+    kind: str,
+    name: str,
+    api_group: str,
+    now: datetime,
+    collector: str,
+) -> list[tuple[str, str, str, str, str]]:
+    """The target and each owner the identity resolver would follow from fresh identity-collector evidence.
+
+    Parents are the resolver's merged parents: two references that name the same object are one parent,
+    and the walk uses that parent's canonical API group. A second object of the same kind and name in
+    another group is not that parent, so the chain does not depend on which reference was collected
+    first. These are the objects whose ownership evidence establishes the target. A stated cluster on
+    one of them is held to the same claim-consistency rule as any other bound collector."""
+    objects: list[tuple[str, str, str, str, str]] = []
+    try:
+        fresh = identity._fresh_identity_facts(facts, collector, now)
+    except Exception:  # noqa: BLE001 - a chain that cannot be read still includes the target
+        fresh = []
+    stack: list[tuple[str, str, str, str, str, int]] = [(cluster, namespace, kind, name, api_group or "", 0)]
+    # The same visited key as the resolver: the group is not part of it, because only the canonical
+    # parent is pushed. Pushing both references and letting the first popped win this key is what made
+    # the verdict depend on collection order.
+    seen: set[tuple[str, str, str, str]] = set()
+    while stack:
+        c, ns, k, n, g, links = stack.pop()
+        marker = (c, ns, k.casefold(), n)
+        if marker in seen:
+            continue
+        seen.add(marker)
+        objects.append((c, ns, k, n, g))
+        if links >= identity.MAX_CHAIN_LINKS:
+            continue
+        parents, _malformed = identity._merged_parents(fresh, c, ns, k, n, g)
+        # The resolver follows one parent. Several remaining parents are a conflict and are not a chain.
+        if len(parents) != 1:
+            continue
+        (p_key, p_ref), = parents
+        if p_key[0] != c or p_key[1] != ns:
+            continue
+        if (p_key[0], p_key[1], p_key[3], p_key[4]) in seen:
+            continue
+        kind_text = p_ref.get("kind")
+        if not isinstance(kind_text, str) or not kind_text.strip():
+            continue
+        raw_g = p_ref.get("api_group")
+        stack.append((p_key[0], p_key[1], kind_text.strip(), p_key[4], raw_g if isinstance(raw_g, str) else "", links + 1))
+    return objects
+
+
+def _on_identity_chain(fact_t: Any, chain: list[tuple[str, str, str, str, str]]) -> bool:
+    return any(identity.target_matches(fact_t, c, ns, k, n, g) for c, ns, k, n, g in chain)
+
+
 def _validate_bound_approval(
     approval: Any,
     expected_action_id: str,
@@ -339,6 +406,11 @@ def _validate_bound_approval(
         app_gw = approval.get("verified_by_gateway", False)
     else:
         return False, "Approval must be a BoundApproval or dictionary", "requires_approval"
+
+    # Attestation comes before mismatch and expiry. A supplied record the gateway has not
+    # verified is missing-precondition even when the same record is also expired or mismatched (R8).
+    if app_gw is not True:
+        return False, "Approval is not verified by gateway (verified_by_gateway is False)", "pending_gateway_verification"
 
     # 1. Action ID match
     if not app_act_id or app_act_id != expected_action_id:
@@ -401,10 +473,6 @@ def _validate_bound_approval(
             return False, f"Approval expired at {exp_dt.isoformat()} (eval time {eval_time.isoformat()})", "approval_expired"
     except Exception as exc:
         return False, f"Invalid expires_at in approval: {exc}", "approval_mismatch"
-
-    # 7. Gateway verification check
-    if app_gw is not True:
-        return False, "Approval is not verified by gateway (verified_by_gateway is False)", "pending_gateway_verification"
 
     return True, "", ""
 
@@ -622,6 +690,18 @@ def evaluate_action_preconditions(
         else:
             bound_kc, identity_source = resolved_id.kafka_cluster, resolved_id.source
     filter_kc = bound_kc if bound_kc else (norm_target.kafka_cluster if norm_target is not None else None)
+    identity_chain: list[tuple[str, str, str, str, str]] = []
+    if binding is not None and bound_kc and norm_target is not None:
+        identity_chain = _identity_chain(
+            observed_facts,
+            cluster=norm_target.cluster,
+            namespace=norm_target.namespace,
+            kind=norm_target.kind,
+            name=norm_target.name,
+            api_group="",
+            now=eval_time,
+            collector=binding["identity_collector"],
+        )
 
     # Scope and freshness filtering of observed facts
     observed_collectors: set[str] = set()
@@ -670,6 +750,37 @@ def evaluate_action_preconditions(
 
             fact_ns_kind = str(fact_kind or "")
             fact_group = fact_t["api_group"] if isinstance(fact_t.get("api_group"), str) else ""
+
+            if (
+                binding is not None
+                and bound_kc
+                and col_id == binding["identity_collector"]
+                and _on_identity_chain(fact_t, identity_chain)
+            ):
+                # Ownership evidence used for the target or its owner chain follows the same claim-consistency
+                # rule as every other bound collector: the observed identity and each stated cluster must be
+                # the target's. A label (or an owner) and a different stated cluster leaves the evidence
+                # unestablished, so it neither satisfies the collector nor leaves the restart assessment ready.
+                observed = identity.resolve_kafka_cluster(
+                    observed_facts,
+                    cluster=fact_cluster,
+                    namespace=fact_ns,
+                    kind=fact_ns_kind,
+                    name=fact_name,
+                    api_group=fact_group,
+                    now=eval_time,
+                    identity_collector=binding["identity_collector"],
+                )
+                stated, malformed = _stated_kafka_claims(fact, fact_t)
+                outcome, sentence = _bind_bound_evidence(observed, stated, malformed, bound_kc)
+                if outcome == "binds":
+                    observed_collectors.add(col_id)
+                    fresh_facts.append(fact)
+                    continue
+                rejected.add(f"{col_id}: {sentence}")
+                if outcome == "unestablished":
+                    unidentified.add(col_id)
+                continue
 
             if (
                 binding is not None
@@ -723,7 +834,8 @@ def evaluate_action_preconditions(
                 fact_kc = explicit_kc
 
             if binding is not None and bound_kc and col_id in binding["bound_collectors"]:
-                # The identity collector: its evidence binds through the identity of its own object.
+                # Ownership evidence that is not the target and not on its owner chain: it binds only when
+                # the object it describes resolves to the target's Kafka cluster, and is otherwise ignored.
                 observed = identity.resolve_kafka_cluster(
                     observed_facts,
                     cluster=fact_cluster,
@@ -831,6 +943,8 @@ def evaluate_action_preconditions(
     verified_preconditions: list[str] = []
     failed_preconditions: list[str] = []
     unverified_checks: list[str] = []
+    # How many failed preconditions were recorded as an ownership invariant, by the evaluator that found them.
+    ownership_failures = 0
 
     if norm_target is None:
         unverified_checks.append("Proposed target was omitted; requires ActionTarget with non-empty cluster, namespace, kind, and name.")
@@ -840,9 +954,16 @@ def evaluate_action_preconditions(
         elif action_id == "ksre:action/delete-broker-pvc":
             _eval_delete_broker_pvc(fresh_facts, norm_target, verified_preconditions, failed_preconditions, unverified_checks)
         elif action_id == "ksre:action/patch-gitops-managed-cr":
-            _eval_patch_gitops_managed_cr(fresh_facts, norm_target, eff_ownership, verified_preconditions, failed_preconditions, unverified_checks)
+            if (
+                _eval_patch_gitops_managed_cr(
+                    fresh_facts, norm_target, eff_ownership, verified_preconditions, failed_preconditions, unverified_checks
+                )
+                == BASIS_OWNERSHIP_INVARIANT
+            ):
+                ownership_failures += 1
         elif action_id == "ksre:action/overwrite-ca-secret":
             failed_preconditions.append(_OVERWRITE_CA_SECRET_FAILURE)
+            ownership_failures += 1
         elif action_id == "ksre:action/reset-consumer-offsets":
             _eval_reset_consumer_offsets(fresh_facts, norm_target, verified_preconditions, failed_preconditions, unverified_checks)
         elif action_id == "ksre:action/enable-unclean-leader-election":
@@ -863,7 +984,7 @@ def evaluate_action_preconditions(
 
     # If any precondition failed, immediately return blocked_precondition
     if failed_preconditions:
-        only_ownership_invariant = all(f == _OVERWRITE_CA_SECRET_FAILURE for f in failed_preconditions)
+        only_ownership_invariant = ownership_failures == len(failed_preconditions)
         return ActionEvaluationResult(
             action_id=action_id,
             status="blocked_precondition",
@@ -1501,7 +1622,12 @@ def _eval_patch_gitops_managed_cr(
     verified: list[str],
     failed: list[str],
     unverified: list[str],
-) -> None:
+) -> str:
+    """Evaluate the GitOps-managed CR preconditions.
+
+    Returns the failure basis of an ownership prohibition recorded from this evaluation (R3 from a supplied
+    ownership decision or from fresh telemetry), or "" when this evaluation did not record one. The basis is
+    structured so the caller does not have to recognize the prohibition by its message."""
     is_gitops = False
     if ownership is not None:
         if getattr(ownership, "safe_change_target", None) == "ksre:resource/gitops-kafka-repo":
@@ -1514,14 +1640,31 @@ def _eval_patch_gitops_managed_cr(
             if "ksre:ownership-invariant/R3" in (ownership.get("invariants_violated") or []):
                 is_gitops = True
 
+    # R3 is observed only from GitOps evidence of this exact target, from the collector authorized to
+    # report it. The caller's API group is kept. When the caller does not state one, the target is the
+    # registered Strimzi Kafka group, not every custom resource of the same name. A fresh observation of
+    # another Kafka custom resource, in another group or under another name, is not a determination, and
+    # neither is the same flag from any other collector.
+    target_group = target.api_group.strip() or _STRIMZI_KAFKA_GROUP
     for f in facts:
-        if f.get("gitops_managed") is True or f.get("argo_synced") is True:
+        if f.get("gitops_managed") is not True and f.get("argo_synced") is not True:
+            continue
+        ref = f.get("evidence_ref")
+        if not isinstance(ref, dict) or ref.get("collector_id") != _GITOPS_COLLECTOR:
+            continue
+        if identity.target_matches(
+            f.get("target"), target.cluster, target.namespace, target.kind, target.name, target_group
+        ):
             is_gitops = True
 
+    ownership_basis = ""
     if is_gitops:
         failed.append(
             "Live mutation prohibited under ownership invariant R3; resource is GitOps-managed and must redirect to Git repository commit."
         )
+        # R3 is a hard ownership prohibition. Telemetry carries no verified redirect, so the basis is the
+        # ownership invariant (block), not an observed precondition that a proposal could repair.
+        ownership_basis = BASIS_OWNERSHIP_INVARIANT
     else:
         unverified.append("Live mutation ownership check unverified.")
 
@@ -1542,6 +1685,7 @@ def _eval_patch_gitops_managed_cr(
         verified.append("Desired changes are staged concurrently in Git repository for reconciliation alignment.")
     else:
         unverified.append("Staging in Git repository check unverified.")
+    return ownership_basis
 
 
 def _eval_reset_consumer_offsets(

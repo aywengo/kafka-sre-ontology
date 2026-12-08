@@ -8,7 +8,7 @@ import yaml
 import pytest
 
 from ksre import verdicts
-from ksre.ownership import OperationRule, Target, operation_rule, resolve_ownership
+from ksre.ownership import OperationRule, Target, is_operation_prohibited, operation_rule, resolve_ownership
 
 FIXTURES = Path(__file__).parent / "fixtures" / "ownership"
 OPERATIONAL = Path(__file__).parent.parent / "operational"
@@ -896,6 +896,31 @@ def test_strimzipodset_patch_is_redirected_to_the_node_pool_cr(ownership_doc, ga
     assert [v["redirect_target"] for v in payload["violations"]] == ["ksre:resource/strimzi-nodepool-cr"]
 
 
+def _podset_owned_by_kafka(controller: str | None = OPERATOR) -> list[dict]:
+    return [
+        _workload_fact(
+            "StrimziPodSet",
+            "example-cluster-broker",
+            "core.strimzi.io",
+            ("kafka.strimzi.io", "Kafka", "example-cluster"),
+            controller,
+            "ksre:resource/broker-strimzipodset",
+        ),
+        _gitops_fact("Kafka", "example-cluster", "ksre:resource/strimzi-kafka-cr"),
+    ]
+
+
+@pytest.mark.parametrize("gate", ["tool-execution", "proposal"])
+def test_strimzipodset_owned_by_kafka_redirects_to_the_kafka_cr(ownership_doc, gate):
+    res = resolve_ownership(ownership_doc, _podset("patch"), _podset_owned_by_kafka(), NOW)
+    assert res.status == "resolved" and res.blocked is True
+    assert res.invariants_violated == ["ksre:ownership-invariant/R5"]
+    assert res.immediate_redirect == "ksre:resource/strimzi-kafka-cr"
+    payload = _redirect_verdict(res, gate)
+    assert payload["verdict"] == "repair"
+    assert [v["redirect_target"] for v in payload["violations"]] == ["ksre:resource/strimzi-kafka-cr"]
+
+
 @pytest.mark.parametrize("make_target,make_facts", [(_statefulset, _statefulset_facts), (_podset, _podset_facts)])
 @pytest.mark.parametrize("verb", ["get", "annotate", "label"])
 def test_read_and_annotate_verbs_on_the_workloads_are_not_blocked(ownership_doc, make_target, make_facts, verb):
@@ -954,11 +979,167 @@ def test_operation_rule_prohibits_every_verb_of_r4_and_r5(ownership_doc):
     verbs = ["delete", "patch", "edit", "scale", "apply", "replace", "set", "rollout", "update", "deletecollection"]
     for kind, group, inv, redirect, res_id in [
         ("StatefulSet", "apps", "ksre:ownership-invariant/R4", "ksre:resource/strimzi-kafka-cr", "ksre:resource/broker-statefulset"),
-        ("StrimziPodSet", "core.strimzi.io", "ksre:ownership-invariant/R5", "ksre:resource/strimzi-nodepool-cr", "ksre:resource/broker-strimzipodset"),
+        # R5's catalog names a node pool. Without an observed parent the specific redirect is withheld.
+        ("StrimziPodSet", "core.strimzi.io", "ksre:ownership-invariant/R5", None, "ksre:resource/broker-strimzipodset"),
     ]:
         for verb in verbs:
             rule = operation_rule(ownership_doc, verb=verb, resource_kind=kind, api_group=group, reconciling_controller=OPERATOR)
             assert rule == OperationRule("prohibited", res_id, inv, "deny_and_redirect_to_cr", redirect)
+
+
+@pytest.mark.parametrize(
+    "parent_kind,redirect",
+    [("Kafka", "ksre:resource/strimzi-kafka-cr"), ("KafkaNodePool", "ksre:resource/strimzi-nodepool-cr"), ("KafkaCluster", "ksre:resource/strimzi-kafka-cr")],
+)
+def test_operation_rule_uses_the_observed_parent_for_r5(ownership_doc, parent_kind, redirect):
+    rule = operation_rule(
+        ownership_doc,
+        verb="patch",
+        resource_kind="StrimziPodSet",
+        api_group="core.strimzi.io",
+        parent_kind=parent_kind,
+    )
+    assert rule == OperationRule(
+        "prohibited",
+        "ksre:resource/broker-strimzipodset",
+        "ksre:ownership-invariant/R5",
+        "deny_and_redirect_to_cr",
+        redirect,
+    )
+
+
+def test_operation_rule_withholds_the_r5_redirect_without_a_parent(ownership_doc):
+    rule = operation_rule(ownership_doc, verb="patch", resource_kind="StrimziPodSet", api_group="core.strimzi.io")
+    assert rule.status == "prohibited" and rule.redirect_target is None
+
+
+@pytest.mark.parametrize(
+    "parent_kind,parent_group,redirect",
+    [
+        ("Kafka", "kafka.strimzi.io", "ksre:resource/strimzi-kafka-cr"),
+        ("Kafka", "Kafka.Strimzi.IO", "ksre:resource/strimzi-kafka-cr"),
+        ("KafkaCluster", "kafka.strimzi.io", "ksre:resource/strimzi-kafka-cr"),
+        ("KafkaNodePool", "kafka.strimzi.io", "ksre:resource/strimzi-nodepool-cr"),
+        ("Kafka", "", "ksre:resource/strimzi-kafka-cr"),
+        ("Kafka", "other.example.com", None),
+        ("KafkaCluster", "other.example.com", None),
+        ("KafkaNodePool", "other.example.com", None),
+    ],
+)
+def test_r5_redirect_follows_the_registered_parent_group(ownership_doc, parent_kind, parent_group, redirect):
+    rule = operation_rule(
+        ownership_doc,
+        verb="patch",
+        resource_kind="StrimziPodSet",
+        api_group="core.strimzi.io",
+        parent_kind=parent_kind,
+        parent_api_group=parent_group,
+    )
+    assert rule.status == "prohibited"
+    assert rule.invariant == "ksre:ownership-invariant/R5"
+    assert rule.redirect_target == redirect
+
+
+@pytest.mark.parametrize("gate", ["tool-execution", "proposal"])
+def test_r5_withholds_the_redirect_when_the_parent_group_conflicts(ownership_doc, gate):
+    """A Kafka-kind parent in another API group keeps the prohibition and does not name a Strimzi resource."""
+    facts = _podset_owned_by_kafka()
+    facts[0]["ownership_observation"]["parent_reference"]["api_group"] = "other.example.com"
+    facts[1]["target"]["api_group"] = "other.example.com"
+    res = resolve_ownership(ownership_doc, _podset("patch"), facts, NOW)
+    assert res.status == "resolved" and res.blocked is True
+    assert res.invariants_violated == ["ksre:ownership-invariant/R5"]
+    assert res.immediate_redirect is None
+    payload = _redirect_verdict(res, gate)
+    assert payload["verdict"] == "repair"
+    assert "redirect_target" not in payload["violations"][0]
+
+
+@pytest.mark.parametrize("gate", ["tool-execution", "proposal"])
+def test_r5_uses_the_group_stated_on_the_matched_parent_when_the_reference_omits_it(ownership_doc, gate):
+    """A child reference with no API group still sees the group on the matched parent fact."""
+    facts = _podset_owned_by_kafka()
+    del facts[0]["ownership_observation"]["parent_reference"]["api_group"]
+    facts[1]["target"]["api_group"] = "operator.example.com"
+    res = resolve_ownership(ownership_doc, _podset("patch"), facts, NOW)
+    assert res.status == "resolved" and res.blocked is True
+    assert res.invariants_violated == ["ksre:ownership-invariant/R5"]
+    assert res.immediate_redirect is None
+    payload = _redirect_verdict(res, gate)
+    assert payload["verdict"] == "repair"
+    assert "redirect_target" not in payload["violations"][0]
+
+
+def test_r5_keeps_the_redirect_when_the_parent_group_is_absent_everywhere(ownership_doc):
+    facts = _podset_owned_by_kafka()
+    del facts[0]["ownership_observation"]["parent_reference"]["api_group"]
+    del facts[1]["target"]["api_group"]
+    res = resolve_ownership(ownership_doc, _podset("patch"), facts, NOW)
+    assert res.status == "resolved" and res.blocked is True
+    assert res.immediate_redirect == "ksre:resource/strimzi-kafka-cr"
+
+
+@pytest.mark.parametrize(
+    "verb,prohibited",
+    [("rollout status", False), ("rollout history", False), ("rollout restart", True), ("rollout", True)],
+)
+def test_rollout_subcommands_are_read_or_mutating(ownership_doc, verb, prohibited):
+    for kind, group, controller in (
+        ("StatefulSet", "apps", OPERATOR),
+        ("StrimziPodSet", "core.strimzi.io", None),
+    ):
+        rule = operation_rule(
+            ownership_doc, verb=verb, resource_kind=kind, api_group=group, reconciling_controller=controller
+        )
+        assert (rule.status == "prohibited") is prohibited, (kind, verb, rule)
+
+
+def test_kubectl_rollout_status_and_history_are_not_prohibited(ownership_doc):
+    invariant = next(inv for inv in ownership_doc["invariants"] if inv["id"] == "ksre:ownership-invariant/R4")
+    for action in ("kubectl rollout status statefulset", "kubectl rollout history statefulset"):
+        target = Target(cluster="", namespace="", kind="StatefulSet", name="", api_group="apps", action=action)
+        assert is_operation_prohibited(target, invariant) is False, action
+    restart = Target(
+        cluster="", namespace="", kind="StatefulSet", name="", api_group="apps", action="kubectl rollout restart statefulset"
+    )
+    assert is_operation_prohibited(restart, invariant) is True
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        "kubectl rollout status statefulset",
+        "kubectl rollout history statefulset",
+        "kubectl rollout -n kafka status statefulset",
+        "kubectl rollout --namespace kafka history statefulset",
+        "kubectl rollout --namespace=kafka status statefulset",
+        "rollout -n kafka status statefulset",
+    ],
+)
+@pytest.mark.parametrize("verb", ["", "rollout"])
+def test_rollout_read_queries_with_a_bare_verb_or_a_namespace_option_are_not_prohibited(ownership_doc, action, verb):
+    invariant = next(inv for inv in ownership_doc["invariants"] if inv["id"] == "ksre:ownership-invariant/R4")
+    target = Target(cluster="", namespace="", kind="StatefulSet", name="", api_group="apps", action=action, verb=verb)
+    assert is_operation_prohibited(target, invariant) is False
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        "kubectl rollout restart statefulset",
+        "kubectl rollout -n kafka restart statefulset",
+        "kubectl rollout --namespace kafka restart statefulset",
+        "kubectl rollout",
+        "kubectl rollout -n",
+        "kubectl rollout --context=prod status statefulset",
+        "kubectl rollout statefulset",
+    ],
+)
+def test_ambiguous_rollout_and_restart_stay_prohibited(ownership_doc, action):
+    invariant = next(inv for inv in ownership_doc["invariants"] if inv["id"] == "ksre:ownership-invariant/R4")
+    for verb in ("", "rollout"):
+        target = Target(cluster="", namespace="", kind="StatefulSet", name="", api_group="apps", action=action, verb=verb)
+        assert is_operation_prohibited(target, invariant) is True, (action, verb)
 
 
 def test_operation_rule_defaults_to_the_shipped_model():
@@ -992,7 +1173,7 @@ def test_operation_rule_other_group_never_hides_a_prohibition_and_never_permits(
         "prohibited", "ksre:resource/broker-statefulset", "ksre:ownership-invariant/R4", "deny_and_redirect_to_cr", "ksre:resource/strimzi-kafka-cr"
     )
     assert operation_rule(ownership_doc, verb="delete", resource_kind="StrimziPodSet", api_group="apps") == OperationRule(
-        "prohibited", "ksre:resource/broker-strimzipodset", "ksre:ownership-invariant/R5", "deny_and_redirect_to_cr", "ksre:resource/strimzi-nodepool-cr"
+        "prohibited", "ksre:resource/broker-strimzipodset", "ksre:ownership-invariant/R5", "deny_and_redirect_to_cr", None
     )
     # A verb that nothing prohibits, or a kind that is not registered, stays unregistered.
     assert operation_rule(ownership_doc, verb="get", resource_kind="StrimziPodSet", api_group="apps") == OperationRule("unregistered")
@@ -1368,7 +1549,15 @@ def test_operation_rule_and_resolve_ownership_agree_on_a_wrong_group(ownership_d
     del facts[0]["ownership_observation"]["owned_live_resource"]
     target = Target(cluster="example-cluster", namespace="kafka", kind=kind, name=name, api_group=group, verb=verb)
     res = resolve_ownership(ownership_doc, target, facts, NOW)
-    rule = operation_rule(ownership_doc, verb=verb, resource_kind=kind, api_group=group, reconciling_controller=controller)
+    parent = facts[0]["ownership_observation"].get("parent_reference") or {}
+    rule = operation_rule(
+        ownership_doc,
+        verb=verb,
+        resource_kind=kind,
+        api_group=group,
+        reconciling_controller=controller,
+        parent_kind=parent.get("kind"),
+    )
     if rule.status == "prohibited":
         assert (res.status, res.blocked, res.invariants_violated, res.immediate_redirect) == ("resolved", True, [rule.invariant], rule.redirect_target)
     elif rule.status == "unresolved":

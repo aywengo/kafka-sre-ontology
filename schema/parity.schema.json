@@ -65,7 +65,7 @@
       }
     },
     "ownership_input": {
-      "description": "A live operation on a workload, looked up in the shipped ownership invariants. reconciling_controller is the reconciler that fresh ownership evidence observes for the workload; a resource that requires reconciler evidence is not established without it, nor with a different one.",
+      "description": "A live operation on a workload, looked up in the shipped ownership invariants. reconciling_controller is the reconciler that fresh ownership evidence observes for the workload; a resource that requires reconciler evidence is not established without it, nor with a different one. parent_kind is the observed owning custom resource (Kafka, KafkaCluster or KafkaNodePool) when the caller has one; R5 names that resource as the redirect, and withholds the specific redirect when parent_kind is absent. parent_api_group is that parent's API group when the caller has observed one; a stated group that conflicts with the group registered for the destination withholds the specific redirect, and a group that was not stated stays compatible. verb may be a rollout subcommand such as 'rollout status'.",
       "type": "object",
       "required": ["verb", "resource_kind"],
       "additionalProperties": false,
@@ -73,7 +73,9 @@
         "verb": { "type": "string" },
         "resource_kind": { "type": "string" },
         "api_group": { "type": "string" },
-        "reconciling_controller": { "type": "string" }
+        "reconciling_controller": { "type": "string" },
+        "parent_kind": { "type": "string" },
+        "parent_api_group": { "type": "string" }
       }
     },
     "judge_input": {

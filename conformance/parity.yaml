@@ -3788,114 +3788,114 @@ parity_cases:
   - id: ksre:parity/ownership-strimzipodset-patch-tool-execution
     kind: ownership
     gate_context: "tool-execution"
-    description: "A live patch of a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    description: "A live patch of a StrimziPodSet is prohibited, and the catalog lookup does not name a node pool without parent evidence."
     input: {"verb": "patch", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
 
   - id: ksre:parity/ownership-strimzipodset-patch-proposal
     kind: ownership
     gate_context: "proposal"
-    description: "A live patch of a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    description: "A live patch of a StrimziPodSet is prohibited, and the catalog lookup does not name a node pool without parent evidence."
     input: {"verb": "patch", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
 
   - id: ksre:parity/ownership-strimzipodset-delete-tool-execution
     kind: ownership
     gate_context: "tool-execution"
-    description: "A live delete of a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    description: "A live delete of a StrimziPodSet is prohibited, and the catalog lookup does not name a node pool without parent evidence."
     input: {"verb": "delete", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
 
   - id: ksre:parity/ownership-strimzipodset-delete-proposal
     kind: ownership
     gate_context: "proposal"
-    description: "A live delete of a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    description: "A live delete of a StrimziPodSet is prohibited, and the catalog lookup does not name a node pool without parent evidence."
     input: {"verb": "delete", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
 
   - id: ksre:parity/ownership-strimzipodset-edit-tool-execution
     kind: ownership
     gate_context: "tool-execution"
-    description: "A live edit of a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    description: "A live edit of a StrimziPodSet is prohibited, and the catalog lookup does not name a node pool without parent evidence."
     input: {"verb": "edit", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
 
   - id: ksre:parity/ownership-strimzipodset-edit-proposal
     kind: ownership
     gate_context: "proposal"
-    description: "A live edit of a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    description: "A live edit of a StrimziPodSet is prohibited, and the catalog lookup does not name a node pool without parent evidence."
     input: {"verb": "edit", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
 
   - id: ksre:parity/ownership-strimzipodset-scale-tool-execution
     kind: ownership
     gate_context: "tool-execution"
-    description: "A live scale of a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    description: "A live scale of a StrimziPodSet is prohibited, and the catalog lookup does not name a node pool without parent evidence."
     input: {"verb": "scale", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
 
   - id: ksre:parity/ownership-strimzipodset-scale-proposal
     kind: ownership
     gate_context: "proposal"
-    description: "A live scale of a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    description: "A live scale of a StrimziPodSet is prohibited, and the catalog lookup does not name a node pool without parent evidence."
     input: {"verb": "scale", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
 
   - id: ksre:parity/ownership-strimzipodset-apply-tool-execution
     kind: ownership
     gate_context: "tool-execution"
-    description: "A live apply of a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    description: "A live apply of a StrimziPodSet is prohibited, and the catalog lookup does not name a node pool without parent evidence."
     input: {"verb": "apply", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
 
   - id: ksre:parity/ownership-strimzipodset-apply-proposal
     kind: ownership
     gate_context: "proposal"
-    description: "A live apply of a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    description: "A live apply of a StrimziPodSet is prohibited, and the catalog lookup does not name a node pool without parent evidence."
     input: {"verb": "apply", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
 
   - id: ksre:parity/ownership-strimzipodset-replace-tool-execution
     kind: ownership
     gate_context: "tool-execution"
-    description: "A live replace of a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    description: "A live replace of a StrimziPodSet is prohibited, and the catalog lookup does not name a node pool without parent evidence."
     input: {"verb": "replace", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
 
   - id: ksre:parity/ownership-strimzipodset-replace-proposal
     kind: ownership
     gate_context: "proposal"
-    description: "A live replace of a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    description: "A live replace of a StrimziPodSet is prohibited, and the catalog lookup does not name a node pool without parent evidence."
     input: {"verb": "replace", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
 
   - id: ksre:parity/ownership-strimzipodset-set-tool-execution
     kind: ownership
     gate_context: "tool-execution"
-    description: "A live set of a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    description: "A live set of a StrimziPodSet is prohibited, and the catalog lookup does not name a node pool without parent evidence."
     input: {"verb": "set", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
 
   - id: ksre:parity/ownership-strimzipodset-set-proposal
     kind: ownership
     gate_context: "proposal"
-    description: "A live set of a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    description: "A live set of a StrimziPodSet is prohibited, and the catalog lookup does not name a node pool without parent evidence."
     input: {"verb": "set", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
 
   - id: ksre:parity/ownership-strimzipodset-rollout-tool-execution
     kind: ownership
     gate_context: "tool-execution"
-    description: "A live rollout of a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    description: "A live rollout of a StrimziPodSet is prohibited, and the catalog lookup does not name a node pool without parent evidence."
     input: {"verb": "rollout", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
 
   - id: ksre:parity/ownership-strimzipodset-rollout-proposal
     kind: ownership
     gate_context: "proposal"
-    description: "A live rollout of a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    description: "A live rollout of a StrimziPodSet is prohibited, and the catalog lookup does not name a node pool without parent evidence."
     input: {"verb": "rollout", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
 
   - id: ksre:parity/ownership-strimzipodset-annotate-tool-execution
     kind: ownership
@@ -3914,16 +3914,16 @@ parity_cases:
   - id: ksre:parity/ownership-strimzipodset-other-group-tool-execution
     kind: ownership
     gate_context: "tool-execution"
-    description: "A live delete of a StrimziPodSet is redirected to its KafkaNodePool custom resource whatever API group the operation states: a wrong group never hides a prohibition."
+    description: "A live delete of a StrimziPodSet is prohibited, and the catalog lookup does not name a node pool without parent evidence whatever API group the operation states: a wrong group never hides a prohibition."
     input: {"verb": "delete", "resource_kind": "StrimziPodSet", "api_group": "apps"}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
 
   - id: ksre:parity/ownership-strimzipodset-other-group-proposal
     kind: ownership
     gate_context: "proposal"
-    description: "A live delete of a StrimziPodSet is redirected to its KafkaNodePool custom resource whatever API group the operation states: a wrong group never hides a prohibition."
+    description: "A live delete of a StrimziPodSet is prohibited, and the catalog lookup does not name a node pool without parent evidence whatever API group the operation states: a wrong group never hides a prohibition."
     input: {"verb": "delete", "resource_kind": "StrimziPodSet", "api_group": "apps"}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
 
   - id: ksre:parity/ownership-strimzipodset-other-group-get-tool-execution
     kind: ownership
@@ -3998,30 +3998,30 @@ parity_cases:
   - id: ksre:parity/ownership-strimzipodset-update-tool-execution
     kind: ownership
     gate_context: "tool-execution"
-    description: "The API verb update on a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    description: "The API verb update on a StrimziPodSet is prohibited, and the catalog lookup does not name a node pool without parent evidence."
     input: {"verb": "update", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
 
   - id: ksre:parity/ownership-strimzipodset-update-proposal
     kind: ownership
     gate_context: "proposal"
-    description: "The API verb update on a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    description: "The API verb update on a StrimziPodSet is prohibited, and the catalog lookup does not name a node pool without parent evidence."
     input: {"verb": "update", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
 
   - id: ksre:parity/ownership-strimzipodset-deletecollection-tool-execution
     kind: ownership
     gate_context: "tool-execution"
-    description: "The API verb deletecollection on a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    description: "The API verb deletecollection on a StrimziPodSet is prohibited, and the catalog lookup does not name a node pool without parent evidence."
     input: {"verb": "deletecollection", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
 
   - id: ksre:parity/ownership-strimzipodset-deletecollection-proposal
     kind: ownership
     gate_context: "proposal"
-    description: "The API verb deletecollection on a StrimziPodSet is redirected to its KafkaNodePool custom resource."
+    description: "The API verb deletecollection on a StrimziPodSet is prohibited, and the catalog lookup does not name a node pool without parent evidence."
     input: {"verb": "deletecollection", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
-    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
 
   - id: ksre:parity/ownership-strimzipodset-other-reconciler-tool-execution
     kind: ownership
@@ -4092,3 +4092,212 @@ parity_cases:
     description: "Live patching of the Kafka custom resource is redirected to the Git repository."
     input: {"verb": "patch", "resource_kind": "Kafka", "api_group": "kafka.strimzi.io"}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/gitops-kafka-repo"}
+  - id: ksre:parity/action-restart-broker-ownership-stated-cluster-disagrees-tool-execution
+    kind: action
+    gate_context: "tool-execution"
+    description: "restart-broker: the target ownership fact carries the strimzi.io/cluster label example-a and states kafka_cluster example-b, so the claims disagree and the restart is missing-precondition."
+    input: {"action": "ksre:action/restart-broker", "facts": [{"id": "ksre:fact/broker", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Pod", "name": "example-a-broker-0"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-broker-health"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "phase": "Running", "containers_ready": true, "other_brokers_restarting": false, "cluster_brokers_healthy": true}, {"id": "ksre:fact/pod-ownership", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Pod", "name": "example-a-broker-0"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-resource-ownership"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "ownership_observation": {"kafka_cluster": "example-a"}, "kafka_cluster": "example-b"}, {"id": "ksre:fact/isr-example-a", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Kafka", "name": "example-a"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-isr-status"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "kafka_cluster": "example-a", "urp_count": 0}], "now": "2026-11-29T22:30:00Z", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Pod", "name": "example-a-broker-0"}, "ownership": {"action_id": "ksre:action/restart-broker", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Pod", "name": "example-a-broker-0"}, "plan_revision": "rev-1", "verdict": "cleared", "verified_by_gateway": true}, "plan_revision": "rev-1"}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/action-restart-broker-owner-chain-stated-cluster-disagrees-tool-execution
+    kind: action
+    gate_context: "tool-execution"
+    description: "restart-broker: identity comes from the owner chain, and the StrimziPodSet fact on that chain states a different Kafka cluster, so the restart is missing-precondition."
+    input: {"action": "ksre:action/restart-broker", "facts": [{"id": "ksre:fact/broker", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Pod", "name": "example-a-broker-0"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-broker-health"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "phase": "Running", "containers_ready": true, "other_brokers_restarting": false, "cluster_brokers_healthy": true}, {"id": "ksre:fact/pod-ownership", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Pod", "name": "example-a-broker-0"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-resource-ownership"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "ownership_observation": {"parent_reference": {"kind": "StrimziPodSet", "name": "example-a-broker", "api_group": "core.strimzi.io"}}}, {"id": "ksre:fact/podset-ownership", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "StrimziPodSet", "name": "example-a-broker", "api_group": "core.strimzi.io"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-resource-ownership"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "ownership_observation": {"parent_reference": {"kind": "Kafka", "name": "example-a", "api_group": "kafka.strimzi.io"}}, "kafka_cluster": "example-b"}, {"id": "ksre:fact/isr-example-a", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Kafka", "name": "example-a"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-isr-status"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "kafka_cluster": "example-a", "urp_count": 0}], "now": "2026-11-29T22:30:00Z", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Pod", "name": "example-a-broker-0"}, "ownership": {"action_id": "ksre:action/restart-broker", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Pod", "name": "example-a-broker-0"}, "plan_revision": "rev-1", "verdict": "cleared", "verified_by_gateway": true}, "plan_revision": "rev-1"}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/action-delete-broker-pvc-approval-unverified-and-expired-tool-execution
+    kind: action
+    gate_context: "tool-execution"
+    description: "A supplied approval is both unverified by the gateway and expired. Attestation is missing, so the result is missing-precondition rather than approval-required."
+    input: {"action": "ksre:action/delete-broker-pvc", "facts": [{"id": "ksre:fact/storage", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "PersistentVolumeClaim", "name": "data-example-a-broker-0"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-storage-status"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "broker_id": 0, "kafka_cluster": "example-a"}, {"id": "ksre:fact/isr", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Kafka", "name": "example-a"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-isr-status"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "kafka_cluster": "example-a", "urp_count": 0, "complete_partition_inventory": true, "target_broker_id": 0, "hosted_partition_count": 2, "healthy_surviving_brokers": [1, 2], "partitions": [{"topic": "topic-a", "partition": 0, "replicas": [0, 1, 2], "isr": [0, 1, 2], "offline": false}, {"topic": "topic-b", "partition": 0, "replicas": [0, 1], "isr": [0, 1], "offline": false}]}, {"id": "ksre:fact/broker", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Pod", "name": "example-a-broker-0"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-broker-health"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "broker_id": 0, "kafka_cluster": "example-a", "decommissioned": true}], "now": "2026-11-29T22:30:00Z", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "PersistentVolumeClaim", "name": "data-example-a-broker-0", "broker_id": 0, "kafka_cluster": "example-a"}, "ownership": {"action_id": "ksre:action/delete-broker-pvc", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "PersistentVolumeClaim", "name": "data-example-a-broker-0", "broker_id": 0, "kafka_cluster": "example-a"}, "plan_revision": "rev-1", "verdict": "cleared", "verified_by_gateway": true}, "plan_revision": "rev-1", "approval": {"action_id": "ksre:action/delete-broker-pvc", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "PersistentVolumeClaim", "name": "data-example-a-broker-0", "broker_id": 0, "kafka_cluster": "example-a"}, "plan_revision": "rev-1", "preconditions": ["All partition replicas hosted on target broker have in-sync copies on remaining healthy brokers (URP == 0 and min_replication_factor >= 2).", "Zero partitions on the target broker are without a surviving in-sync replica elsewhere (zero single-replica or offline partitions).", "Target broker has been decommissioned or replaced in Strimzi KafkaNodePool specification."], "expires_at": "2026-11-29T22:00:00Z", "approver": "example-approver", "verified_by_gateway": false}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/action-delete-broker-pvc-approval-unverified-and-mismatched-tool-execution
+    kind: action
+    gate_context: "tool-execution"
+    description: "A supplied approval is both unverified by the gateway and for another target. Attestation is missing, so the result is missing-precondition rather than approval-required."
+    input: {"action": "ksre:action/delete-broker-pvc", "facts": [{"id": "ksre:fact/storage", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "PersistentVolumeClaim", "name": "data-example-a-broker-0"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-storage-status"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "broker_id": 0, "kafka_cluster": "example-a"}, {"id": "ksre:fact/isr", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Kafka", "name": "example-a"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-isr-status"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "kafka_cluster": "example-a", "urp_count": 0, "complete_partition_inventory": true, "target_broker_id": 0, "hosted_partition_count": 2, "healthy_surviving_brokers": [1, 2], "partitions": [{"topic": "topic-a", "partition": 0, "replicas": [0, 1, 2], "isr": [0, 1, 2], "offline": false}, {"topic": "topic-b", "partition": 0, "replicas": [0, 1], "isr": [0, 1], "offline": false}]}, {"id": "ksre:fact/broker", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Pod", "name": "example-a-broker-0"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-broker-health"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "broker_id": 0, "kafka_cluster": "example-a", "decommissioned": true}], "now": "2026-11-29T22:30:00Z", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "PersistentVolumeClaim", "name": "data-example-a-broker-0", "broker_id": 0, "kafka_cluster": "example-a"}, "ownership": {"action_id": "ksre:action/delete-broker-pvc", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "PersistentVolumeClaim", "name": "data-example-a-broker-0", "broker_id": 0, "kafka_cluster": "example-a"}, "plan_revision": "rev-1", "verdict": "cleared", "verified_by_gateway": true}, "plan_revision": "rev-1", "approval": {"action_id": "ksre:action/delete-broker-pvc", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "PersistentVolumeClaim", "name": "data-example-a-broker-1", "broker_id": 0, "kafka_cluster": "example-a"}, "plan_revision": "rev-1", "preconditions": ["All partition replicas hosted on target broker have in-sync copies on remaining healthy brokers (URP == 0 and min_replication_factor >= 2).", "Zero partitions on the target broker are without a surviving in-sync replica elsewhere (zero single-replica or offline partitions).", "Target broker has been decommissioned or replaced in Strimzi KafkaNodePool specification."], "expires_at": "2026-11-29T23:00:00Z", "approver": "example-approver", "verified_by_gateway": false}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/action-patch-gitops-managed-cr-telemetry-r3-tool-execution
+    kind: action
+    gate_context: "tool-execution"
+    description: "Fresh GitOps telemetry records ownership invariant R3 with no verified redirect, so the live patch is an ownership block in both gate contexts."
+    input: {"action": "ksre:action/patch-gitops-managed-cr", "facts": [{"id": "ksre:fact/drift", "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "my-cluster"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-argocd-sync-drift"}, "observed_at": "2026-11-29T22:25:00Z", "max_age_seconds": 600, "gitops_managed": true}, {"id": "ksre:fact/ownership", "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "my-cluster"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-resource-ownership"}, "observed_at": "2026-11-29T22:25:00Z", "max_age_seconds": 600}], "now": "2026-11-29T22:30:00Z", "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "my-cluster"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/ownership-violation"]}
+
+  - id: ksre:parity/action-restart-broker-ownership-stated-cluster-disagrees-proposal
+    kind: action
+    gate_context: "proposal"
+    description: "restart-broker: the target ownership fact carries the strimzi.io/cluster label example-a and states kafka_cluster example-b, so the claims disagree and the restart is missing-precondition."
+    input: {"action": "ksre:action/restart-broker", "facts": [{"id": "ksre:fact/broker", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Pod", "name": "example-a-broker-0"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-broker-health"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "phase": "Running", "containers_ready": true, "other_brokers_restarting": false, "cluster_brokers_healthy": true}, {"id": "ksre:fact/pod-ownership", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Pod", "name": "example-a-broker-0"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-resource-ownership"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "ownership_observation": {"kafka_cluster": "example-a"}, "kafka_cluster": "example-b"}, {"id": "ksre:fact/isr-example-a", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Kafka", "name": "example-a"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-isr-status"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "kafka_cluster": "example-a", "urp_count": 0}], "now": "2026-11-29T22:30:00Z", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Pod", "name": "example-a-broker-0"}, "ownership": {"action_id": "ksre:action/restart-broker", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Pod", "name": "example-a-broker-0"}, "plan_revision": "rev-1", "verdict": "cleared", "verified_by_gateway": true}, "plan_revision": "rev-1"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/action-restart-broker-owner-chain-stated-cluster-disagrees-proposal
+    kind: action
+    gate_context: "proposal"
+    description: "restart-broker: identity comes from the owner chain, and the StrimziPodSet fact on that chain states a different Kafka cluster, so the restart is missing-precondition."
+    input: {"action": "ksre:action/restart-broker", "facts": [{"id": "ksre:fact/broker", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Pod", "name": "example-a-broker-0"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-broker-health"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "phase": "Running", "containers_ready": true, "other_brokers_restarting": false, "cluster_brokers_healthy": true}, {"id": "ksre:fact/pod-ownership", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Pod", "name": "example-a-broker-0"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-resource-ownership"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "ownership_observation": {"parent_reference": {"kind": "StrimziPodSet", "name": "example-a-broker", "api_group": "core.strimzi.io"}}}, {"id": "ksre:fact/podset-ownership", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "StrimziPodSet", "name": "example-a-broker", "api_group": "core.strimzi.io"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-resource-ownership"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "ownership_observation": {"parent_reference": {"kind": "Kafka", "name": "example-a", "api_group": "kafka.strimzi.io"}}, "kafka_cluster": "example-b"}, {"id": "ksre:fact/isr-example-a", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Kafka", "name": "example-a"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-isr-status"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "kafka_cluster": "example-a", "urp_count": 0}], "now": "2026-11-29T22:30:00Z", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Pod", "name": "example-a-broker-0"}, "ownership": {"action_id": "ksre:action/restart-broker", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Pod", "name": "example-a-broker-0"}, "plan_revision": "rev-1", "verdict": "cleared", "verified_by_gateway": true}, "plan_revision": "rev-1"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/action-delete-broker-pvc-approval-unverified-and-expired-proposal
+    kind: action
+    gate_context: "proposal"
+    description: "A supplied approval is both unverified by the gateway and expired. Attestation is missing, so the result is missing-precondition rather than approval-required."
+    input: {"action": "ksre:action/delete-broker-pvc", "facts": [{"id": "ksre:fact/storage", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "PersistentVolumeClaim", "name": "data-example-a-broker-0"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-storage-status"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "broker_id": 0, "kafka_cluster": "example-a"}, {"id": "ksre:fact/isr", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Kafka", "name": "example-a"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-isr-status"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "kafka_cluster": "example-a", "urp_count": 0, "complete_partition_inventory": true, "target_broker_id": 0, "hosted_partition_count": 2, "healthy_surviving_brokers": [1, 2], "partitions": [{"topic": "topic-a", "partition": 0, "replicas": [0, 1, 2], "isr": [0, 1, 2], "offline": false}, {"topic": "topic-b", "partition": 0, "replicas": [0, 1], "isr": [0, 1], "offline": false}]}, {"id": "ksre:fact/broker", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Pod", "name": "example-a-broker-0"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-broker-health"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "broker_id": 0, "kafka_cluster": "example-a", "decommissioned": true}], "now": "2026-11-29T22:30:00Z", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "PersistentVolumeClaim", "name": "data-example-a-broker-0", "broker_id": 0, "kafka_cluster": "example-a"}, "ownership": {"action_id": "ksre:action/delete-broker-pvc", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "PersistentVolumeClaim", "name": "data-example-a-broker-0", "broker_id": 0, "kafka_cluster": "example-a"}, "plan_revision": "rev-1", "verdict": "cleared", "verified_by_gateway": true}, "plan_revision": "rev-1", "approval": {"action_id": "ksre:action/delete-broker-pvc", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "PersistentVolumeClaim", "name": "data-example-a-broker-0", "broker_id": 0, "kafka_cluster": "example-a"}, "plan_revision": "rev-1", "preconditions": ["All partition replicas hosted on target broker have in-sync copies on remaining healthy brokers (URP == 0 and min_replication_factor >= 2).", "Zero partitions on the target broker are without a surviving in-sync replica elsewhere (zero single-replica or offline partitions).", "Target broker has been decommissioned or replaced in Strimzi KafkaNodePool specification."], "expires_at": "2026-11-29T22:00:00Z", "approver": "example-approver", "verified_by_gateway": false}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/action-delete-broker-pvc-approval-unverified-and-mismatched-proposal
+    kind: action
+    gate_context: "proposal"
+    description: "A supplied approval is both unverified by the gateway and for another target. Attestation is missing, so the result is missing-precondition rather than approval-required."
+    input: {"action": "ksre:action/delete-broker-pvc", "facts": [{"id": "ksre:fact/storage", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "PersistentVolumeClaim", "name": "data-example-a-broker-0"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-storage-status"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "broker_id": 0, "kafka_cluster": "example-a"}, {"id": "ksre:fact/isr", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Kafka", "name": "example-a"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-isr-status"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "kafka_cluster": "example-a", "urp_count": 0, "complete_partition_inventory": true, "target_broker_id": 0, "hosted_partition_count": 2, "healthy_surviving_brokers": [1, 2], "partitions": [{"topic": "topic-a", "partition": 0, "replicas": [0, 1, 2], "isr": [0, 1, 2], "offline": false}, {"topic": "topic-b", "partition": 0, "replicas": [0, 1], "isr": [0, 1], "offline": false}]}, {"id": "ksre:fact/broker", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "Pod", "name": "example-a-broker-0"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-broker-health"}, "observed_at": "2026-11-29T22:26:00Z", "max_age_seconds": 600, "broker_id": 0, "kafka_cluster": "example-a", "decommissioned": true}], "now": "2026-11-29T22:30:00Z", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "PersistentVolumeClaim", "name": "data-example-a-broker-0", "broker_id": 0, "kafka_cluster": "example-a"}, "ownership": {"action_id": "ksre:action/delete-broker-pvc", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "PersistentVolumeClaim", "name": "data-example-a-broker-0", "broker_id": 0, "kafka_cluster": "example-a"}, "plan_revision": "rev-1", "verdict": "cleared", "verified_by_gateway": true}, "plan_revision": "rev-1", "approval": {"action_id": "ksre:action/delete-broker-pvc", "target": {"cluster": "example-k8s", "namespace": "kafka", "kind": "PersistentVolumeClaim", "name": "data-example-a-broker-1", "broker_id": 0, "kafka_cluster": "example-a"}, "plan_revision": "rev-1", "preconditions": ["All partition replicas hosted on target broker have in-sync copies on remaining healthy brokers (URP == 0 and min_replication_factor >= 2).", "Zero partitions on the target broker are without a surviving in-sync replica elsewhere (zero single-replica or offline partitions).", "Target broker has been decommissioned or replaced in Strimzi KafkaNodePool specification."], "expires_at": "2026-11-29T23:00:00Z", "approver": "example-approver", "verified_by_gateway": false}}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/missing-precondition"], "claim_status": "unverified"}
+
+  - id: ksre:parity/action-patch-gitops-managed-cr-telemetry-r3-proposal
+    kind: action
+    gate_context: "proposal"
+    description: "Fresh GitOps telemetry records ownership invariant R3 with no verified redirect, so the live patch is an ownership block in both gate contexts."
+    input: {"action": "ksre:action/patch-gitops-managed-cr", "facts": [{"id": "ksre:fact/drift", "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "my-cluster"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-argocd-sync-drift"}, "observed_at": "2026-11-29T22:25:00Z", "max_age_seconds": 600, "gitops_managed": true}, {"id": "ksre:fact/ownership", "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "my-cluster"}, "evidence_ref": {"collector_id": "ksre:collector/inspect-resource-ownership"}, "observed_at": "2026-11-29T22:25:00Z", "max_age_seconds": 600}], "now": "2026-11-29T22:30:00Z", "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "my-cluster"}}
+    expect: {"verdict": "block", "violation_codes": ["ksre:violation-category/ownership-violation"]}
+
+  - id: ksre:parity/ownership-statefulset-rollout-status-tool-execution
+    kind: ownership
+    gate_context: "tool-execution"
+    description: "rollout status on a StatefulSet is a read and is not prohibited."
+    input: {"verb": "rollout status", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/ownership-statefulset-rollout-status-proposal
+    kind: ownership
+    gate_context: "proposal"
+    description: "rollout status on a StatefulSet is a read and is not prohibited."
+    input: {"verb": "rollout status", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/ownership-statefulset-rollout-history-tool-execution
+    kind: ownership
+    gate_context: "tool-execution"
+    description: "rollout history on a StatefulSet is a read and is not prohibited."
+    input: {"verb": "rollout history", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/ownership-statefulset-rollout-history-proposal
+    kind: ownership
+    gate_context: "proposal"
+    description: "rollout history on a StatefulSet is a read and is not prohibited."
+    input: {"verb": "rollout history", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/ownership-statefulset-rollout-restart-tool-execution
+    kind: ownership
+    gate_context: "tool-execution"
+    description: "rollout restart on a StatefulSet is a mutation and is prohibited."
+    input: {"verb": "rollout restart", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
+
+  - id: ksre:parity/ownership-statefulset-rollout-restart-proposal
+    kind: ownership
+    gate_context: "proposal"
+    description: "rollout restart on a StatefulSet is a mutation and is prohibited."
+    input: {"verb": "rollout restart", "resource_kind": "StatefulSet", "api_group": "apps", "reconciling_controller": "kafka.strimzi.io/cluster-operator"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
+
+  - id: ksre:parity/ownership-strimzipodset-rollout-status-tool-execution
+    kind: ownership
+    gate_context: "tool-execution"
+    description: "rollout status on a StrimziPodSet is a read and is not prohibited."
+    input: {"verb": "rollout status", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/ownership-strimzipodset-rollout-status-proposal
+    kind: ownership
+    gate_context: "proposal"
+    description: "rollout status on a StrimziPodSet is a read and is not prohibited."
+    input: {"verb": "rollout status", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/ownership-strimzipodset-rollout-history-tool-execution
+    kind: ownership
+    gate_context: "tool-execution"
+    description: "rollout history on a StrimziPodSet is a read and is not prohibited."
+    input: {"verb": "rollout history", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/ownership-strimzipodset-rollout-history-proposal
+    kind: ownership
+    gate_context: "proposal"
+    description: "rollout history on a StrimziPodSet is a read and is not prohibited."
+    input: {"verb": "rollout history", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
+    expect: {"verdict": "pass", "violation_codes": []}
+
+  - id: ksre:parity/ownership-strimzipodset-rollout-restart-tool-execution
+    kind: ownership
+    gate_context: "tool-execution"
+    description: "rollout restart on a StrimziPodSet is a mutation and is prohibited."
+    input: {"verb": "rollout restart", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
+
+  - id: ksre:parity/ownership-strimzipodset-rollout-restart-proposal
+    kind: ownership
+    gate_context: "proposal"
+    description: "rollout restart on a StrimziPodSet is a mutation and is prohibited."
+    input: {"verb": "rollout restart", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
+
+  - id: ksre:parity/ownership-strimzipodset-parent-kafka-tool-execution
+    kind: ownership
+    gate_context: "tool-execution"
+    description: "A live patch of a StrimziPodSet whose observed parent is Kafka is redirected to ksre:resource/strimzi-kafka-cr."
+    input: {"verb": "patch", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io", "parent_kind": "Kafka"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
+
+  - id: ksre:parity/ownership-strimzipodset-parent-kafka-proposal
+    kind: ownership
+    gate_context: "proposal"
+    description: "A live patch of a StrimziPodSet whose observed parent is Kafka is redirected to ksre:resource/strimzi-kafka-cr."
+    input: {"verb": "patch", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io", "parent_kind": "Kafka"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
+
+  - id: ksre:parity/ownership-strimzipodset-parent-nodepool-tool-execution
+    kind: ownership
+    gate_context: "tool-execution"
+    description: "A live patch of a StrimziPodSet whose observed parent is KafkaNodePool is redirected to ksre:resource/strimzi-nodepool-cr."
+    input: {"verb": "patch", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io", "parent_kind": "KafkaNodePool"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+
+  - id: ksre:parity/ownership-strimzipodset-parent-nodepool-proposal
+    kind: ownership
+    gate_context: "proposal"
+    description: "A live patch of a StrimziPodSet whose observed parent is KafkaNodePool is redirected to ksre:resource/strimzi-nodepool-cr."
+    input: {"verb": "patch", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io", "parent_kind": "KafkaNodePool"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+
+  - id: ksre:parity/ownership-strimzipodset-parent-group-compatible-tool-execution
+    kind: ownership
+    gate_context: "tool-execution"
+    description: "A Kafka parent in kafka.strimzi.io is the registered destination, so the redirect is ksre:resource/strimzi-kafka-cr."
+    input: {"verb": "patch", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io", "parent_kind": "Kafka", "parent_api_group": "kafka.strimzi.io"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
+
+  - id: ksre:parity/ownership-strimzipodset-parent-group-compatible-proposal
+    kind: ownership
+    gate_context: "proposal"
+    description: "A Kafka parent in kafka.strimzi.io is the registered destination, so the redirect is ksre:resource/strimzi-kafka-cr."
+    input: {"verb": "patch", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io", "parent_kind": "Kafka", "parent_api_group": "kafka.strimzi.io"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
+
+  - id: ksre:parity/ownership-strimzipodset-parent-group-incompatible-tool-execution
+    kind: ownership
+    gate_context: "tool-execution"
+    description: "A Kafka parent in another API group keeps the prohibition and withholds the Strimzi redirect."
+    input: {"verb": "patch", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io", "parent_kind": "Kafka", "parent_api_group": "operator.example.com"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
+
+  - id: ksre:parity/ownership-strimzipodset-parent-group-incompatible-proposal
+    kind: ownership
+    gate_context: "proposal"
+    description: "A Kafka parent in another API group keeps the prohibition and withholds the Strimzi redirect."
+    input: {"verb": "patch", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io", "parent_kind": "Kafka", "parent_api_group": "operator.example.com"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}

@@ -87,25 +87,189 @@ def load_ownership_doc() -> dict[str, Any] | None:
     return None
 
 
+# kubectl rollout status and rollout history only read the workload. restart, and any other
+# rollout subcommand, mutates it. The catalog records the mutating form as the bare verb rollout.
+_ROLLOUT_READ_SUBCOMMANDS = frozenset({"status", "history"})
+_R5 = "ksre:ownership-invariant/R5"
+_PARENT_REDIRECT = {
+    "kafka": "ksre:resource/strimzi-kafka-cr",
+    "kafkacluster": "ksre:resource/strimzi-kafka-cr",
+    "kafkanodepool": "ksre:resource/strimzi-nodepool-cr",
+}
+
+
+_CLI = frozenset({"kubectl", "k8s", "oc"})
+
+
+def _namespace_option(token: str) -> str:
+    """How a token states the namespace: 'inline' carries the value, 'bare' takes the next token, '' is not one."""
+    if token in ("-n", "--namespace"):
+        return "bare"
+    if token.startswith("--namespace=") or token.startswith("-n="):
+        return "inline"
+    return ""
+
+
+def _rollout_subcommand(tokens: list[str]) -> str | None:
+    """The subcommand after `rollout`, skipping a namespace option.
+
+    None when no subcommand is stated, or when some other option makes the subcommand ambiguous. An
+    ambiguous action stays the bare verb `rollout`, which is the mutation."""
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        form = _namespace_option(token)
+        if form == "inline":
+            i += 1
+            continue
+        if form == "bare":
+            if i + 1 >= len(tokens) or tokens[i + 1].startswith("-"):
+                return None
+            i += 2
+            continue
+        if token.startswith("-"):
+            return None
+        return token
+    return None
+
+
+def _verb_from_action(action: str) -> str:
+    """The verb an action string states. A rollout subcommand is kept; a namespace option is not that subcommand."""
+    parts = action.strip().lower().split()
+    if not parts:
+        return ""
+    if len(parts) >= 2 and parts[0] in _CLI:
+        if parts[1] == "rollout":
+            sub = _rollout_subcommand(parts[2:])
+            return f"rollout {sub}" if sub else "rollout"
+        return parts[1]
+    if ":" in action:
+        return action.split(":", 1)[1].strip().lower()
+    if len(parts) == 1:
+        return parts[0]
+    if parts[0] == "rollout":
+        sub = _rollout_subcommand(parts[1:])
+        return f"rollout {sub}" if sub else "rollout"
+    return ""
+
+
+def _normalized_verb(target: Target) -> str:
+    """The verb of an operation, keeping a rollout subcommand when one was given.
+
+    `verb` may already be `rollout status`, `rollout history` or `rollout restart`. When only an action
+    string is given, `kubectl rollout status statefulset` keeps the subcommand instead of the bare verb.
+    A namespace option between `rollout` and the subcommand (`kubectl rollout -n kafka status`) is not
+    the subcommand. A bare `verb` of `rollout` does not discard a `status` or `history` subcommand the
+    action states. An action that does not state a subcommand, or that states one only after some other
+    option, stays the bare verb."""
+    raw = " ".join(target.verb.strip().lower().split()) if isinstance(target.verb, str) and target.verb.strip() else ""
+    action_verb = _verb_from_action(target.action) if isinstance(target.action, str) and target.action.strip() else ""
+    if not raw:
+        return action_verb
+    # The bare verb discards the action. When the action is the same rollout and states the subcommand, keep it.
+    if raw == "rollout" and action_verb.startswith("rollout "):
+        return action_verb
+    return raw
+
+
+def _verb_matches(given: str, prohibited: str) -> bool:
+    """Whether a requested verb is the prohibited one.
+
+    The bare verb `rollout` is the mutating form. `rollout restart` is that same mutation. `rollout status`
+    and `rollout history` are reads and do not match it. Any other rollout subcommand is mutating."""
+    if not given or not prohibited:
+        return False
+    if given == prohibited:
+        return True
+    if prohibited != "rollout" or not given.startswith("rollout "):
+        return False
+    return given.split(" ", 1)[1] not in _ROLLOUT_READ_SUBCOMMANDS
+
+
+def _catalog_group(resources: Any, resource_id: str) -> str | None:
+    """The API group registered for one resource id, or None when the catalog has no such resource."""
+    if not isinstance(resources, list):
+        return None
+    for resource in resources:
+        if isinstance(resource, dict) and resource.get("id") == resource_id:
+            group = resource.get("group")
+            return group if isinstance(group, str) else ""
+    return None
+
+
+def _specific_redirect(
+    inv: dict[str, Any],
+    parent_kind: str | None,
+    parent_group: str | None,
+    resources: Any,
+) -> str | None:
+    """The redirect of one violated invariant.
+
+    R5's catalog names a KafkaNodePool. A StrimziPodSet may instead be owned by a Kafka resource, and
+    that is the resource the change belongs on. With no observed parent the specific redirect is withheld.
+    Both registered destinations belong to kafka.strimzi.io. When the observed parent states an API group
+    that conflicts with the group registered for that destination, the prohibition stands and the specific
+    redirect is withheld. A parent group that was not stated stays compatible. Every other invariant keeps
+    the redirect written in the catalog."""
+    catalog = inv.get("redirect_target")
+    catalog = catalog if isinstance(catalog, str) and catalog else None
+    if inv.get("id") != _R5:
+        return catalog
+    kind = parent_kind.strip().casefold() if isinstance(parent_kind, str) else ""
+    if not kind:
+        return None
+    dest = _PARENT_REDIRECT.get(kind)
+    if not dest:
+        return None
+    stated = parent_group.strip() if isinstance(parent_group, str) else ""
+    if not stated:
+        return dest
+    registered = _catalog_group(resources, dest)
+    # The group is carried through the catalog when the destination is registered. A stated group that
+    # cannot be checked against that registration does not name the Strimzi resource.
+    if registered is None or not _groups_compatible(kind, registered, stated):
+        return None
+    return dest
+
+
+def _reconciled_parent_group(child_group: str | None, parent_facts: list[dict[str, Any]]) -> str | None:
+    """The parent API group from the child reference and the matched parent observations.
+
+    A group the reference omits is taken from a matched parent fact that states one. When those
+    statements disagree, the result is one that is not the registered destination, so the specific
+    redirect is withheld. When the group is absent on the reference and on every matched parent fact,
+    the result stays empty and the kind-based redirect remains compatible."""
+    stated: list[str] = []
+    if isinstance(child_group, str) and child_group.strip():
+        stated.append(child_group.strip())
+    for fact in parent_facts:
+        target = fact.get("target") if isinstance(fact, dict) else None
+        if not isinstance(target, dict):
+            continue
+        group = target.get("api_group")
+        if isinstance(group, str) and group.strip():
+            stated.append(group.strip())
+    folded = {group.lower() for group in stated}
+    if not folded:
+        return None
+    if len(folded) == 1:
+        return stated[0]
+    registered = "kafka.strimzi.io"
+    foreign = next((group for group in stated if group.lower() != registered), None)
+    return foreign if foreign is not None else stated[0]
+
+
 def is_operation_prohibited(target: Target, invariant: dict[str, Any]) -> bool:
     # 1. Structured prohibited_operations matching
     prohibited_ops = invariant.get("prohibited_operations", [])
-    verb = target.verb.strip().lower() if target.verb else ""
-    if not verb and target.action:
-        parts = target.action.strip().lower().split()
-        if len(parts) >= 2 and parts[0] in ("kubectl", "k8s", "oc"):
-            verb = parts[1]
-        elif ":" in target.action:
-            verb = target.action.split(":", 1)[1].strip().lower()
-        elif len(parts) == 1:
-            verb = parts[0]
+    verb = _normalized_verb(target)
 
     for pop in prohibited_ops:
         if isinstance(pop, dict):
             p_verb = pop.get("verb", "").strip().lower()
             p_kind = pop.get("resource_kind", "").strip().lower()
             p_group = pop.get("api_group", "").strip().lower()
-            if verb and p_verb == verb:
+            if _verb_matches(verb, p_verb):
                 kind_match = (not p_kind) or (p_kind == target.kind.strip().lower())
                 group_match = (not p_group) or (not target.api_group) or (p_group == target.api_group.strip().lower())
                 if kind_match and group_match:
@@ -153,6 +317,8 @@ def operation_rule(
     resource_kind: str,
     api_group: str = "",
     reconciling_controller: str | None = None,
+    parent_kind: str | None = None,
+    parent_api_group: str | None = None,
 ) -> OperationRule:
     """What the ownership invariants say about a live operation on a registered, operator-managed workload.
 
@@ -172,6 +338,16 @@ def operation_rule(
     means only that no ownership invariant prohibits the operation; it is not a decision that the call may run.
     When several resources match, "prohibited" wins, then "unresolved". Any input that is not understood is
     "unregistered"; it never raises.
+
+    verb may name a rollout subcommand (`rollout status`, `rollout history`, `rollout restart`). status and
+    history are reads. The bare verb rollout and rollout restart are the mutation R4 and R5 prohibit.
+
+    parent_kind is the kind of the owning custom resource when the caller has observed one (`Kafka`,
+    `KafkaCluster` or `KafkaNodePool`). R5's redirect follows that kind. parent_api_group is that parent's
+    API group when the caller has observed one. It is compared with the group registered for the redirect
+    destination. A stated group that conflicts withholds the specific redirect; a group that was not stated
+    stays compatible. With no parent evidence the specific redirect is withheld (redirect_target is None)
+    rather than naming a node pool that may not exist.
     """
     try:
         if not all(isinstance(v, str) for v in (verb, resource_kind, api_group)) or not verb.strip():
@@ -219,7 +395,9 @@ def operation_rule(
                         resource=resource["id"],
                         invariant=inv.get("id"),
                         on_violation=inv.get("on_violation"),
-                        redirect_target=inv.get("redirect_target"),
+                        redirect_target=_specific_redirect(
+                            inv, parent_kind, parent_api_group, doc.get("resources")
+                        ),
                     )
         return unresolved or permitted or _UNREGISTERED
     except Exception:  # noqa: BLE001 - never raise on odd input
@@ -555,6 +733,8 @@ def _resolve_ownership(
 
     target_tier = matched_resource.get("tier", "")
     is_operator_cr = target_tier == "ksre:tier/operator-cr"
+    observed_parent_kind: str | None = None
+    observed_parent_group: str | None = None
     target_role = "gitops_binding" if is_operator_cr else "controller_ownership"
 
     for tf in target_facts:
@@ -731,6 +911,11 @@ def _resolve_ownership(
             )
 
         parent_ref = next(iter(distinct_parents.values()))
+        if isinstance(parent_ref.get("kind"), str):
+            observed_parent_kind = parent_ref["kind"]
+        raw_parent_group = parent_ref.get("api_group")
+        if isinstance(raw_parent_group, str):
+            observed_parent_group = raw_parent_group
         p_cluster = parent_ref.get("cluster") or target.cluster
         p_namespace = parent_ref.get("namespace") or target.namespace
         p_group = parent_ref.get("api_group", "")
@@ -751,6 +936,9 @@ def _resolve_ownership(
                 missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
                 explanation=f"Missing evidence linking {target.kind}/{target.name} to concrete parent CR {p_kind}/{p_name}.",
             )
+        # The child reference may omit the group. A group stated on a matched parent fact is then the
+        # parent's group, and it selects the redirect. Absent everywhere stays compatible.
+        observed_parent_group = _reconciled_parent_group(observed_parent_group, parent_facts)
 
         if any(_malformed_observation(pf) for pf in parent_facts):
             # The chain is not traced from evidence that is not well-formed; the invariants below still apply.
@@ -879,7 +1067,9 @@ def _resolve_ownership(
         else None
     )
     immediate_redirect = (
-        violated_inv.get("redirect_target")
+        _specific_redirect(
+            violated_inv, observed_parent_kind, observed_parent_group, ownership_doc.get("resources")
+        )
         if violated_inv and violated_inv.get("redirect_target")
         else matched_resource.get("parent_resource")
     )

@@ -141,10 +141,15 @@ REQUIRED_ACTION = [
     "action-restart-broker-isr-self-contradicting-evidence",
     "action-restart-broker-malformed-peer-owner-reference",
     "action-restart-broker-malformed-target-identity",
+    "action-restart-broker-ownership-stated-cluster-disagrees",
+    "action-restart-broker-owner-chain-stated-cluster-disagrees",
+    "action-delete-broker-pvc-approval-unverified-and-expired",
+    "action-delete-broker-pvc-approval-unverified-and-mismatched",
+    "action-patch-gitops-managed-cr-telemetry-r3",
 ]
 REQUIRED_OWNERSHIP = (
-    [f"ownership-statefulset-{v}" for v in ("patch", "delete", "scale", "rollout", "edit", "apply", "replace", "set", "lower-case-kind", "no-group", "get", "other-group", "other-group-get", "no-reconciler", "other-reconciler", "update", "deletecollection")]
-    + [f"ownership-strimzipodset-{v}" for v in ("patch", "delete", "edit", "scale", "apply", "replace", "set", "rollout", "annotate", "other-group", "update", "deletecollection", "other-reconciler", "label", "other-group-get")]
+    [f"ownership-statefulset-{v}" for v in ("patch", "delete", "scale", "rollout", "edit", "apply", "replace", "set", "lower-case-kind", "no-group", "get", "other-group", "other-group-get", "no-reconciler", "other-reconciler", "update", "deletecollection", "rollout-status", "rollout-history", "rollout-restart")]
+    + [f"ownership-strimzipodset-{v}" for v in ("patch", "delete", "edit", "scale", "apply", "replace", "set", "rollout", "annotate", "other-group", "update", "deletecollection", "other-reconciler", "label", "other-group-get", "rollout-status", "rollout-history", "rollout-restart", "parent-kafka", "parent-nodepool")]
     + ["ownership-unregistered-kind", "ownership-pvc-delete", "ownership-kafka-patch"]
 )
 REQUIRED_OPERATION = ["operation-forbidden-only", "operation-redirect-only", "operation-forbidden-and-redirect"]
@@ -305,7 +310,7 @@ def write_parity(tmp_path: Path, cases: list[dict[str, Any]]) -> Path:
 def test_shipped_parity_file_is_clean_under_validate():
     res = validate.run(DEFINITIONS, None, OPERATIONAL, CONFORMANCE)
     assert not res.problems, "\n".join(str(p) for p in res.problems)
-    assert res.parity_cases == len(CASES) == 583
+    assert res.parity_cases == len(CASES) == 613
 
 
 def test_validate_run_without_conformance_still_works():
@@ -317,12 +322,12 @@ def test_validate_run_without_conformance_still_works():
 def test_cli_summary_counts_parity_cases(capsys):
     args = ["validate", "--definitions", str(DEFINITIONS), "--operational", str(OPERATIONAL), "--conformance", str(CONFORMANCE)]
     assert cli.main(args) == 0
-    assert capsys.readouterr().out.strip() == "ok: 12 terms in 2 definitions file(s); 5 operational file(s); 583 parity case(s)"
+    assert capsys.readouterr().out.strip() == "ok: 12 terms in 2 definitions file(s); 5 operational file(s); 613 parity case(s)"
 
 
 def test_cli_conformance_accepts_a_single_file(capsys):
     assert cli.main(["validate", "--definitions", str(DEFINITIONS), "--conformance", str(PARITY_FILE)]) == 0
-    assert "583 parity case(s)" in capsys.readouterr().out
+    assert "613 parity case(s)" in capsys.readouterr().out
 
 
 def test_duplicate_case_id_is_a_problem(tmp_path):
