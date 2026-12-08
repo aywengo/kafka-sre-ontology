@@ -166,6 +166,40 @@ def test_identity_from_the_owner_chain(doc):
     assert r.rejected_evidence == []
 
 
+@pytest.mark.parametrize("grouped_first", [True, False])
+def test_two_podset_references_stay_one_parent_beside_a_same_name_object(doc, grouped_first):
+    """Swapping the two references to one StrimziPodSet must not change either gate.
+
+    One reference states core.strimzi.io and the other does not. An unrelated object of the same name
+    in another API group is not that parent."""
+    grouped = {"kind": "StrimziPodSet", "name": "example-a-broker", "api_group": "core.strimzi.io"}
+    plain = {"kind": "StrimziPodSet", "name": "example-a-broker"}
+    first, second = (grouped, plain) if grouped_first else (plain, grouped)
+    podset = own(
+        "StrimziPodSet",
+        "example-a-broker",
+        parent={"kind": "Kafka", "name": "example-a", "api_group": "kafka.strimzi.io"},
+    )
+    podset["target"]["api_group"] = "core.strimzi.io"
+    other = own("StrimziPodSet", "example-a-broker")
+    other["target"]["api_group"] = "other.example.com"
+    other["id"] = "ksre:fact/other-group-podset"
+    facts = [
+        health(),
+        own("Pod", POD, parent=first),
+        own("Pod", POD, parent=second),
+        podset,
+        other,
+        isr("example-a"),
+    ]
+    r = run(doc, facts)
+    assert r.status == "ready_for_execution"
+    assert r.target_kafka_cluster == "example-a" and r.cluster_identity_source == "owner-chain"
+    assert r.unverified_checks == []
+    for gate in ("tool-execution", "proposal"):
+        assert actions.action_verdict(r, gate)["verdict"] == "pass"
+
+
 def test_identity_from_a_node_pool_label(doc):
     facts = [
         health(),

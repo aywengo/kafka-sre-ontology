@@ -124,14 +124,22 @@ are not prohibited, because the `strimzi.io/manual-rolling-update` annotation is
 for a rolling restart. `rollout status` and `rollout history` are reads. The bare verb `rollout` and
 `rollout restart` are the mutation. A caller of `operation_rule` passes the subcommand in `verb`
 (`rollout status`, `rollout history`, `rollout restart`). `kubectl rollout status` and
-`kubectl rollout history` are not prohibited; `kubectl rollout restart` is.
+`kubectl rollout history` are not prohibited; `kubectl rollout restart` is. A namespace option between
+`rollout` and the subcommand (`-n` or `--namespace`) is not the subcommand, so `kubectl rollout -n kafka status`
+is the same read. A bare `verb` of `rollout` does not discard a `status` or `history` subcommand stated in
+the action. An action that does not state one of those reads, or that states one only after some other
+option, stays the mutating form.
 
 R5's catalog names the `KafkaNodePool` resource. `resolve_ownership` uses the observed parent instead:
 a `KafkaNodePool` redirects to `ksre:resource/strimzi-nodepool-cr`, and a `Kafka` or `KafkaCluster`
 (a cluster without node pools, whose `StrimziPodSet` is owned by the `Kafka` resource directly) redirects
-to `ksre:resource/strimzi-kafka-cr`. `operation_rule` takes that parent as `parent_kind`. With no parent
-evidence it withholds the specific redirect rather than naming a node pool that may not exist. The registry
-lists the node pool beside the Kafka resource, not above it: both have the GitOps application as their parent.
+to `ksre:resource/strimzi-kafka-cr`. `operation_rule` takes that parent as `parent_kind` and, when the
+caller has observed one, its API group as `parent_api_group`. Both registered destinations belong to
+`kafka.strimzi.io`. A stated parent group that conflicts with the group registered for the destination keeps
+the prohibition and withholds the specific redirect; a group that was not stated stays compatible. With no
+parent evidence the specific redirect is withheld rather than naming a node pool that may not exist. The
+registry lists the node pool beside the Kafka resource, not above it: both have the GitOps application as
+their parent.
 
 A resource may set `requires_reconciler_evidence: true`. It is then matched only when fresh evidence
 observes a reconciling controller equal to `reconciled_by`, and `resolve_ownership` returns
@@ -153,7 +161,7 @@ it because the operator managed brokers with a StatefulSet only before StrimziPo
 workload of that kind belongs to someone else, so the kind alone proves nothing. `StrimziPodSet` does not
 have it: the kind is the operator's own.
 
-`ksre.ownership.operation_rule(ownership_doc=None, *, verb, resource_kind, api_group="", reconciling_controller=None, parent_kind=None)`
+`ksre.ownership.operation_rule(ownership_doc=None, *, verb, resource_kind, api_group="", reconciling_controller=None, parent_kind=None, parent_api_group=None)`
 answers from the model alone what the invariants say about one live operation on a workload.
 `reconciling_controller` is the reconciler that fresh ownership evidence observes for it. It returns an
 `OperationRule` whose `status` is `prohibited` (with `resource`, `invariant`, `on_violation` and
@@ -219,7 +227,10 @@ that points at two Kafka clusters (a label that disagrees with the chain, two la
 parent in another namespace) is a conflict, not a choice. Two parent references that name the same
 object (the same cluster, namespace, kind and name) are one parent even when only one of them carries a
 `uid` or an `api_group`; they conflict only when both state a `uid` and the values differ, or both state
-an API group and the groups differ. A cycle or an over-long chain yields no identity from the chain
+an API group and the groups differ. The restart-broker gate walks that same canonical parent, so two
+references to one `StrimziPodSet`, only one of which states the API group, stay one parent when another
+object of that name exists in a different API group. Swapping those two references does not change the
+verdict. A cycle or an over-long chain yields no identity from the chain
 (`owner_chain_unresolved`); a label on the object can still resolve it.
 
 `restart-broker` binds three collectors: `inspect-isr-status`, `inspect-broker-health` and
@@ -326,7 +337,11 @@ supplied record, attestation is checked before expiry and before a mismatch, so 
 unverified and expired, or both unverified and mismatched, is still `missing-precondition`. A
 precondition that could not be checked stays `missing-precondition`. `ActionEvaluationResult.failure_basis` is set only
 on `blocked_precondition` (`target-shape`, `ownership-invariant` or `observed-evidence`); without a
-stated basis a failure is never `precondition-failed`. Violation messages are fixed sentences and carry
+stated basis a failure is never `precondition-failed`. For `ksre:action/patch-gitops-managed-cr`, R3 is
+recorded from fresh evidence only when `gitops_managed` or `argo_synced` is set on a fact that names the
+exact target and comes from `ksre:collector/inspect-argocd-sync-drift`. A fresh GitOps observation of
+another Kafka custom resource in the same namespace does not record it, and the result stays
+`missing-precondition`. Violation messages are fixed sentences and carry
 no evidence values.
 
 Programmatic evaluation helpers:

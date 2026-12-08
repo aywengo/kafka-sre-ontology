@@ -127,6 +127,40 @@ def parent_key(pref: Any, default_cluster: str, default_namespace: str) -> tuple
     return (c, ns, g, kind.strip().casefold(), name.strip(), uid)
 
 
+def _merged_parents(
+    facts: list[dict[str, Any]],
+    cluster: str,
+    namespace: str,
+    kind: str,
+    name: str,
+    api_group: str,
+) -> tuple[list[tuple[tuple[str, str, str, str, str, str | None], dict[str, Any]]], bool]:
+    """The parent references of one object after the merge rule, and whether one of them was malformed.
+
+    This is the parent list `_walk` follows. Two references that name the same object are one entry, and
+    that entry carries the API group when only one of them stated it. The caller follows the list only
+    when it holds exactly one parent in the same cluster and namespace."""
+    parents: list[tuple[tuple[str, str, str, str, str, str | None], dict[str, Any]]] = []
+    malformed = False
+    for fact in facts:
+        if not target_matches(fact.get("target"), cluster, namespace, kind, name, api_group):
+            continue
+        obs = fact.get("ownership_observation")
+        if not isinstance(obs, dict):
+            if obs is not None:
+                malformed = True
+            continue
+        pref = obs.get("parent_reference")
+        if pref is None:
+            continue
+        key = None if parent_malformed(pref) else parent_key(pref, cluster, namespace)
+        if key is None:
+            malformed = True
+        else:
+            _merge_parent(parents, key, pref)
+    return parents, malformed
+
+
 def _merge_parent(
     entries: list[tuple[tuple[str, str, str, str, str, str | None], dict[str, Any]]],
     key: tuple[str, str, str, str, str, str | None],
@@ -200,7 +234,6 @@ def _walk(
     mine = [f for f in facts if target_matches(f.get("target"), cluster, namespace, kind, name, api_group)]
 
     labels: set[str] = set()
-    parents: list[tuple[tuple[str, str, str, str, str, str | None], dict[str, Any]]] = []
     for f in mine:
         obs = f.get("ownership_observation")
         if not isinstance(obs, dict):
@@ -212,14 +245,8 @@ def _walk(
             labels.add(value)
         elif value is not None:
             out.malformed = True  # present but not a usable name: never read as "no label"
-        pref = obs.get("parent_reference")
-        if pref is None:
-            continue
-        key = None if parent_malformed(pref) else parent_key(pref, cluster, namespace)
-        if key is None:
-            out.malformed = True
-        else:
-            _merge_parent(parents, key, pref)
+    parents, parent_malformed = _merged_parents(facts, cluster, namespace, kind, name, api_group)
+    out.malformed = out.malformed or parent_malformed
 
     out.candidates |= labels
     out.label = bool(labels)

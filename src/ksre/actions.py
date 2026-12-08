@@ -76,6 +76,8 @@ class ActionEvaluationResult:
 BASIS_TARGET_SHAPE = "target-shape"
 BASIS_OWNERSHIP_INVARIANT = "ownership-invariant"
 BASIS_OBSERVED_EVIDENCE = "observed-evidence"
+# The collector authorized to observe that a custom resource is GitOps-managed (R3).
+_GITOPS_COLLECTOR = "ksre:collector/inspect-argocd-sync-drift"
 
 _OVERWRITE_CA_SECRET_FAILURE = (
     "Live mutation prohibited under ownership invariant R1; CA secrets are managed exclusively by Strimzi cluster operator."
@@ -316,16 +318,22 @@ def _identity_chain(
     now: datetime,
     collector: str,
 ) -> list[tuple[str, str, str, str, str]]:
-    """The target and each owner followed from its fresh identity-collector evidence.
+    """The target and each owner the identity resolver would follow from fresh identity-collector evidence.
 
-    These are the objects whose ownership evidence establishes the target. A stated cluster on one of
-    them is held to the same claim-consistency rule as any other bound collector."""
+    Parents are the resolver's merged parents: two references that name the same object are one parent,
+    and the walk uses that parent's canonical API group. A second object of the same kind and name in
+    another group is not that parent, so the chain does not depend on which reference was collected
+    first. These are the objects whose ownership evidence establishes the target. A stated cluster on
+    one of them is held to the same claim-consistency rule as any other bound collector."""
     objects: list[tuple[str, str, str, str, str]] = []
     try:
         fresh = identity._fresh_identity_facts(facts, collector, now)
     except Exception:  # noqa: BLE001 - a chain that cannot be read still includes the target
         fresh = []
     stack: list[tuple[str, str, str, str, str, int]] = [(cluster, namespace, kind, name, api_group or "", 0)]
+    # The same visited key as the resolver: the group is not part of it, because only the canonical
+    # parent is pushed. Pushing both references and letting the first popped win this key is what made
+    # the verdict depend on collection order.
     seen: set[tuple[str, str, str, str]] = set()
     while stack:
         c, ns, k, n, g, links = stack.pop()
@@ -336,20 +344,20 @@ def _identity_chain(
         objects.append((c, ns, k, n, g))
         if links >= identity.MAX_CHAIN_LINKS:
             continue
-        for fact in fresh:
-            if not identity.target_matches(fact.get("target"), c, ns, k, n, g):
-                continue
-            obs = fact.get("ownership_observation")
-            if not isinstance(obs, dict):
-                continue
-            pref = obs.get("parent_reference")
-            if pref is None or identity.parent_malformed(pref):
-                continue
-            key = identity.parent_key(pref, c, ns)
-            if key is None or not isinstance(pref.get("kind"), str):
-                continue
-            raw_g = pref.get("api_group")
-            stack.append((key[0], key[1], pref["kind"].strip(), key[4], raw_g if isinstance(raw_g, str) else "", links + 1))
+        parents, _malformed = identity._merged_parents(fresh, c, ns, k, n, g)
+        # The resolver follows one parent. Several remaining parents are a conflict and are not a chain.
+        if len(parents) != 1:
+            continue
+        (p_key, p_ref), = parents
+        if p_key[0] != c or p_key[1] != ns:
+            continue
+        if (p_key[0], p_key[1], p_key[3], p_key[4]) in seen:
+            continue
+        kind_text = p_ref.get("kind")
+        if not isinstance(kind_text, str) or not kind_text.strip():
+            continue
+        raw_g = p_ref.get("api_group")
+        stack.append((p_key[0], p_key[1], kind_text.strip(), p_key[4], raw_g if isinstance(raw_g, str) else "", links + 1))
     return objects
 
 
@@ -1625,8 +1633,18 @@ def _eval_patch_gitops_managed_cr(
             if "ksre:ownership-invariant/R3" in (ownership.get("invariants_violated") or []):
                 is_gitops = True
 
+    # R3 is observed only from GitOps evidence of this exact target, from the collector authorized to
+    # report it. A fresh observation of another Kafka custom resource in the same namespace is not a
+    # determination for this target, and neither is the same flag from any other collector.
     for f in facts:
-        if f.get("gitops_managed") is True or f.get("argo_synced") is True:
+        if f.get("gitops_managed") is not True and f.get("argo_synced") is not True:
+            continue
+        ref = f.get("evidence_ref")
+        if not isinstance(ref, dict) or ref.get("collector_id") != _GITOPS_COLLECTOR:
+            continue
+        if identity.target_matches(
+            f.get("target"), target.cluster, target.namespace, target.kind, target.name, ""
+        ):
             is_gitops = True
 
     ownership_basis = ""

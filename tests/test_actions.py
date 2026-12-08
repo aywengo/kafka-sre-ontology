@@ -532,6 +532,61 @@ def test_patch_gitops_managed_cr_telemetry_r3_is_an_ownership_block(actions_doc)
         assert "redirect_target" not in payload["violations"][0]
 
 
+def test_gitops_evidence_of_another_kafka_cr_does_not_record_r3(actions_doc):
+    """A target with no GitOps determination stays missing-precondition when another Kafka CR in the namespace is GitOps-managed."""
+    target = ActionTarget(cluster="prod", namespace="kafka", kind="Kafka", name="my-cluster")
+    ownership = {
+        "id": "ksre:fact/ownership",
+        "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "my-cluster"},
+        "evidence_ref": {"collector_id": "ksre:collector/inspect-resource-ownership"},
+        "observed_at": "2026-11-29T22:25:00Z",
+        "max_age_seconds": 600,
+    }
+    undetermined = {
+        "id": "ksre:fact/drift",
+        "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "my-cluster"},
+        "evidence_ref": {"collector_id": "ksre:collector/inspect-argocd-sync-drift"},
+        "observed_at": "2026-11-29T22:25:00Z",
+        "max_age_seconds": 600,
+    }
+    other_cr = {
+        "id": "ksre:fact/other-drift",
+        "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "other-cluster"},
+        "evidence_ref": {"collector_id": "ksre:collector/inspect-argocd-sync-drift"},
+        "observed_at": "2026-11-29T22:25:00Z",
+        "max_age_seconds": 600,
+        "gitops_managed": True,
+        "argo_synced": True,
+    }
+    wrong_collector = {
+        "id": "ksre:fact/ownership-flag",
+        "target": {"cluster": "prod", "namespace": "kafka", "kind": "Kafka", "name": "my-cluster"},
+        "evidence_ref": {"collector_id": "ksre:collector/inspect-resource-ownership"},
+        "observed_at": "2026-11-29T22:25:00Z",
+        "max_age_seconds": 600,
+        "gitops_managed": True,
+    }
+
+    def evaluate(facts):
+        return evaluate_action_preconditions(
+            actions_doc=actions_doc,
+            action_id="ksre:action/patch-gitops-managed-cr",
+            observed_facts=facts,
+            now="2026-11-29T22:30:00Z",
+            target=target,
+        )
+
+    for facts in ([ownership, undetermined], [ownership, undetermined, other_cr, wrong_collector]):
+        result = evaluate(facts)
+        assert result.status == "pending_gateway_verification"
+        assert result.failure_basis == ""
+        assert result.failed_preconditions == []
+        for gate in ("tool-execution", "proposal"):
+            payload = action_verdict(result, gate)
+            assert payload["verdict"] == ("block" if gate == "tool-execution" else "repair")
+            assert [v["code"] for v in payload["violations"]] == ["ksre:violation-category/missing-precondition"]
+
+
 def test_omitted_ownership_verdict_does_not_default_to_unblocked(actions_doc):
     """Omitted ownership verdict MUST NOT default to unblocked."""
     facts = [

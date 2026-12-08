@@ -1014,6 +1014,48 @@ def test_operation_rule_withholds_the_r5_redirect_without_a_parent(ownership_doc
 
 
 @pytest.mark.parametrize(
+    "parent_kind,parent_group,redirect",
+    [
+        ("Kafka", "kafka.strimzi.io", "ksre:resource/strimzi-kafka-cr"),
+        ("Kafka", "Kafka.Strimzi.IO", "ksre:resource/strimzi-kafka-cr"),
+        ("KafkaCluster", "kafka.strimzi.io", "ksre:resource/strimzi-kafka-cr"),
+        ("KafkaNodePool", "kafka.strimzi.io", "ksre:resource/strimzi-nodepool-cr"),
+        ("Kafka", "", "ksre:resource/strimzi-kafka-cr"),
+        ("Kafka", "other.example.com", None),
+        ("KafkaCluster", "other.example.com", None),
+        ("KafkaNodePool", "other.example.com", None),
+    ],
+)
+def test_r5_redirect_follows_the_registered_parent_group(ownership_doc, parent_kind, parent_group, redirect):
+    rule = operation_rule(
+        ownership_doc,
+        verb="patch",
+        resource_kind="StrimziPodSet",
+        api_group="core.strimzi.io",
+        parent_kind=parent_kind,
+        parent_api_group=parent_group,
+    )
+    assert rule.status == "prohibited"
+    assert rule.invariant == "ksre:ownership-invariant/R5"
+    assert rule.redirect_target == redirect
+
+
+@pytest.mark.parametrize("gate", ["tool-execution", "proposal"])
+def test_r5_withholds_the_redirect_when_the_parent_group_conflicts(ownership_doc, gate):
+    """A Kafka-kind parent in another API group keeps the prohibition and does not name a Strimzi resource."""
+    facts = _podset_owned_by_kafka()
+    facts[0]["ownership_observation"]["parent_reference"]["api_group"] = "other.example.com"
+    facts[1]["target"]["api_group"] = "other.example.com"
+    res = resolve_ownership(ownership_doc, _podset("patch"), facts, NOW)
+    assert res.status == "resolved" and res.blocked is True
+    assert res.invariants_violated == ["ksre:ownership-invariant/R5"]
+    assert res.immediate_redirect is None
+    payload = _redirect_verdict(res, gate)
+    assert payload["verdict"] == "repair"
+    assert "redirect_target" not in payload["violations"][0]
+
+
+@pytest.mark.parametrize(
     "verb,prohibited",
     [("rollout status", False), ("rollout history", False), ("rollout restart", True), ("rollout", True)],
 )
@@ -1037,6 +1079,43 @@ def test_kubectl_rollout_status_and_history_are_not_prohibited(ownership_doc):
         cluster="", namespace="", kind="StatefulSet", name="", api_group="apps", action="kubectl rollout restart statefulset"
     )
     assert is_operation_prohibited(restart, invariant) is True
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        "kubectl rollout status statefulset",
+        "kubectl rollout history statefulset",
+        "kubectl rollout -n kafka status statefulset",
+        "kubectl rollout --namespace kafka history statefulset",
+        "kubectl rollout --namespace=kafka status statefulset",
+        "rollout -n kafka status statefulset",
+    ],
+)
+@pytest.mark.parametrize("verb", ["", "rollout"])
+def test_rollout_read_queries_with_a_bare_verb_or_a_namespace_option_are_not_prohibited(ownership_doc, action, verb):
+    invariant = next(inv for inv in ownership_doc["invariants"] if inv["id"] == "ksre:ownership-invariant/R4")
+    target = Target(cluster="", namespace="", kind="StatefulSet", name="", api_group="apps", action=action, verb=verb)
+    assert is_operation_prohibited(target, invariant) is False
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        "kubectl rollout restart statefulset",
+        "kubectl rollout -n kafka restart statefulset",
+        "kubectl rollout --namespace kafka restart statefulset",
+        "kubectl rollout",
+        "kubectl rollout -n",
+        "kubectl rollout --context=prod status statefulset",
+        "kubectl rollout statefulset",
+    ],
+)
+def test_ambiguous_rollout_and_restart_stay_prohibited(ownership_doc, action):
+    invariant = next(inv for inv in ownership_doc["invariants"] if inv["id"] == "ksre:ownership-invariant/R4")
+    for verb in ("", "rollout"):
+        target = Target(cluster="", namespace="", kind="StatefulSet", name="", api_group="apps", action=action, verb=verb)
+        assert is_operation_prohibited(target, invariant) is True, (action, verb)
 
 
 def test_operation_rule_defaults_to_the_shipped_model():
