@@ -136,7 +136,9 @@ a `KafkaNodePool` redirects to `ksre:resource/strimzi-nodepool-cr`, and a `Kafka
 to `ksre:resource/strimzi-kafka-cr`. `operation_rule` takes that parent as `parent_kind` and, when the
 caller has observed one, its API group as `parent_api_group`. Both registered destinations belong to
 `kafka.strimzi.io`. A stated parent group that conflicts with the group registered for the destination keeps
-the prohibition and withholds the specific redirect; a group that was not stated stays compatible. With no
+the prohibition and withholds the specific redirect. When the child reference omits the group, a group
+stated on a matched parent fact is that parent's group and selects the destination the same way. When the
+group is absent on the reference and on every matched parent fact, the kind-based redirect stays. With no
 parent evidence the specific redirect is withheld rather than naming a node pool that may not exist. The
 registry lists the node pool beside the Kafka resource, not above it: both have the GitOps application as
 their parent.
@@ -339,9 +341,10 @@ precondition that could not be checked stays `missing-precondition`. `ActionEval
 on `blocked_precondition` (`target-shape`, `ownership-invariant` or `observed-evidence`); without a
 stated basis a failure is never `precondition-failed`. For `ksre:action/patch-gitops-managed-cr`, R3 is
 recorded from fresh evidence only when `gitops_managed` or `argo_synced` is set on a fact that names the
-exact target and comes from `ksre:collector/inspect-argocd-sync-drift`. A fresh GitOps observation of
-another Kafka custom resource in the same namespace does not record it, and the result stays
-`missing-precondition`. Violation messages are fixed sentences and carry
+exact target and comes from `ksre:collector/inspect-argocd-sync-drift`. The API group the caller states
+is kept. When the caller omits it, the comparison uses the registered group `kafka.strimzi.io`. A fresh
+GitOps observation of another Kafka custom resource, whether another name in the same namespace or the
+same name in another API group, does not record it, and the result stays `missing-precondition`. Violation messages are fixed sentences and carry
 no evidence values.
 
 Programmatic evaluation helpers:

@@ -232,6 +232,33 @@ def _specific_redirect(
     return dest
 
 
+def _reconciled_parent_group(child_group: str | None, parent_facts: list[dict[str, Any]]) -> str | None:
+    """The parent API group from the child reference and the matched parent observations.
+
+    A group the reference omits is taken from a matched parent fact that states one. When those
+    statements disagree, the result is one that is not the registered destination, so the specific
+    redirect is withheld. When the group is absent on the reference and on every matched parent fact,
+    the result stays empty and the kind-based redirect remains compatible."""
+    stated: list[str] = []
+    if isinstance(child_group, str) and child_group.strip():
+        stated.append(child_group.strip())
+    for fact in parent_facts:
+        target = fact.get("target") if isinstance(fact, dict) else None
+        if not isinstance(target, dict):
+            continue
+        group = target.get("api_group")
+        if isinstance(group, str) and group.strip():
+            stated.append(group.strip())
+    folded = {group.lower() for group in stated}
+    if not folded:
+        return None
+    if len(folded) == 1:
+        return stated[0]
+    registered = "kafka.strimzi.io"
+    foreign = next((group for group in stated if group.lower() != registered), None)
+    return foreign if foreign is not None else stated[0]
+
+
 def is_operation_prohibited(target: Target, invariant: dict[str, Any]) -> bool:
     # 1. Structured prohibited_operations matching
     prohibited_ops = invariant.get("prohibited_operations", [])
@@ -909,6 +936,9 @@ def _resolve_ownership(
                 missing_evidence=["ksre:collector/inspect-argocd-sync-drift"],
                 explanation=f"Missing evidence linking {target.kind}/{target.name} to concrete parent CR {p_kind}/{p_name}.",
             )
+        # The child reference may omit the group. A group stated on a matched parent fact is then the
+        # parent's group, and it selects the redirect. Absent everywhere stays compatible.
+        observed_parent_group = _reconciled_parent_group(observed_parent_group, parent_facts)
 
         if any(_malformed_observation(pf) for pf in parent_facts):
             # The chain is not traced from evidence that is not well-formed; the invariants below still apply.

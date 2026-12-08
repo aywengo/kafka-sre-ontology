@@ -24,6 +24,7 @@ class ActionTarget:
     broker_id: str | int | None = None
     kafka_cluster: str | None = None
     pvc_broker_binding: str | None = None
+    api_group: str = ""
 
 
 @dataclass(frozen=True)
@@ -78,6 +79,9 @@ BASIS_OWNERSHIP_INVARIANT = "ownership-invariant"
 BASIS_OBSERVED_EVIDENCE = "observed-evidence"
 # The collector authorized to observe that a custom resource is GitOps-managed (R3).
 _GITOPS_COLLECTOR = "ksre:collector/inspect-argocd-sync-drift"
+# The API group registered for ksre:resource/strimzi-kafka-cr. A patch-gitops target that does not state
+# a group is this resource, not every Kafka of the same name.
+_STRIMZI_KAFKA_GROUP = "kafka.strimzi.io"
 
 _OVERWRITE_CA_SECRET_FAILURE = (
     "Live mutation prohibited under ownership invariant R1; CA secrets are managed exclusively by Strimzi cluster operator."
@@ -141,6 +145,8 @@ def _normalize_target(t: Any) -> ActionTarget | None:
     pvc_broker_binding = d.get("pvc_broker_binding")
     if pvc_broker_binding is not None:
         pvc_broker_binding = str(pvc_broker_binding).strip() or None
+    raw_group = d.get("api_group")
+    api_group = raw_group.strip() if isinstance(raw_group, str) else ""
     if not (cluster and namespace and kind and name):
         return None
     return ActionTarget(
@@ -151,6 +157,7 @@ def _normalize_target(t: Any) -> ActionTarget | None:
         broker_id=broker_id,
         kafka_cluster=kafka_cluster,
         pvc_broker_binding=pvc_broker_binding,
+        api_group=api_group,
     )
 
 
@@ -1634,8 +1641,11 @@ def _eval_patch_gitops_managed_cr(
                 is_gitops = True
 
     # R3 is observed only from GitOps evidence of this exact target, from the collector authorized to
-    # report it. A fresh observation of another Kafka custom resource in the same namespace is not a
-    # determination for this target, and neither is the same flag from any other collector.
+    # report it. The caller's API group is kept. When the caller does not state one, the target is the
+    # registered Strimzi Kafka group, not every custom resource of the same name. A fresh observation of
+    # another Kafka custom resource, in another group or under another name, is not a determination, and
+    # neither is the same flag from any other collector.
+    target_group = target.api_group.strip() or _STRIMZI_KAFKA_GROUP
     for f in facts:
         if f.get("gitops_managed") is not True and f.get("argo_synced") is not True:
             continue
@@ -1643,7 +1653,7 @@ def _eval_patch_gitops_managed_cr(
         if not isinstance(ref, dict) or ref.get("collector_id") != _GITOPS_COLLECTOR:
             continue
         if identity.target_matches(
-            f.get("target"), target.cluster, target.namespace, target.kind, target.name, ""
+            f.get("target"), target.cluster, target.namespace, target.kind, target.name, target_group
         ):
             is_gitops = True
 

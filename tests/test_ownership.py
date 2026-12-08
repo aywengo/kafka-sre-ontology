@@ -1055,6 +1055,30 @@ def test_r5_withholds_the_redirect_when_the_parent_group_conflicts(ownership_doc
     assert "redirect_target" not in payload["violations"][0]
 
 
+@pytest.mark.parametrize("gate", ["tool-execution", "proposal"])
+def test_r5_uses_the_group_stated_on_the_matched_parent_when_the_reference_omits_it(ownership_doc, gate):
+    """A child reference with no API group still sees the group on the matched parent fact."""
+    facts = _podset_owned_by_kafka()
+    del facts[0]["ownership_observation"]["parent_reference"]["api_group"]
+    facts[1]["target"]["api_group"] = "operator.example.com"
+    res = resolve_ownership(ownership_doc, _podset("patch"), facts, NOW)
+    assert res.status == "resolved" and res.blocked is True
+    assert res.invariants_violated == ["ksre:ownership-invariant/R5"]
+    assert res.immediate_redirect is None
+    payload = _redirect_verdict(res, gate)
+    assert payload["verdict"] == "repair"
+    assert "redirect_target" not in payload["violations"][0]
+
+
+def test_r5_keeps_the_redirect_when_the_parent_group_is_absent_everywhere(ownership_doc):
+    facts = _podset_owned_by_kafka()
+    del facts[0]["ownership_observation"]["parent_reference"]["api_group"]
+    del facts[1]["target"]["api_group"]
+    res = resolve_ownership(ownership_doc, _podset("patch"), facts, NOW)
+    assert res.status == "resolved" and res.blocked is True
+    assert res.immediate_redirect == "ksre:resource/strimzi-kafka-cr"
+
+
 @pytest.mark.parametrize(
     "verb,prohibited",
     [("rollout status", False), ("rollout history", False), ("rollout restart", True), ("rollout", True)],

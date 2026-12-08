@@ -4273,3 +4273,31 @@ parity_cases:
     description: "A live patch of a StrimziPodSet whose observed parent is KafkaNodePool is redirected to ksre:resource/strimzi-nodepool-cr."
     input: {"verb": "patch", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io", "parent_kind": "KafkaNodePool"}
     expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-nodepool-cr"}
+
+  - id: ksre:parity/ownership-strimzipodset-parent-group-compatible-tool-execution
+    kind: ownership
+    gate_context: "tool-execution"
+    description: "A Kafka parent in kafka.strimzi.io is the registered destination, so the redirect is ksre:resource/strimzi-kafka-cr."
+    input: {"verb": "patch", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io", "parent_kind": "Kafka", "parent_api_group": "kafka.strimzi.io"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
+
+  - id: ksre:parity/ownership-strimzipodset-parent-group-compatible-proposal
+    kind: ownership
+    gate_context: "proposal"
+    description: "A Kafka parent in kafka.strimzi.io is the registered destination, so the redirect is ksre:resource/strimzi-kafka-cr."
+    input: {"verb": "patch", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io", "parent_kind": "Kafka", "parent_api_group": "kafka.strimzi.io"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"], "redirect_target": "ksre:resource/strimzi-kafka-cr"}
+
+  - id: ksre:parity/ownership-strimzipodset-parent-group-incompatible-tool-execution
+    kind: ownership
+    gate_context: "tool-execution"
+    description: "A Kafka parent in another API group keeps the prohibition and withholds the Strimzi redirect."
+    input: {"verb": "patch", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io", "parent_kind": "Kafka", "parent_api_group": "operator.example.com"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
+
+  - id: ksre:parity/ownership-strimzipodset-parent-group-incompatible-proposal
+    kind: ownership
+    gate_context: "proposal"
+    description: "A Kafka parent in another API group keeps the prohibition and withholds the Strimzi redirect."
+    input: {"verb": "patch", "resource_kind": "StrimziPodSet", "api_group": "core.strimzi.io", "parent_kind": "Kafka", "parent_api_group": "operator.example.com"}
+    expect: {"verdict": "repair", "violation_codes": ["ksre:violation-category/ownership-violation"]}
