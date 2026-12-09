@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "label": "repobeagle",
-  "message": "YELLOW",
-  "color": "yellow",
-  "link": "https://github.com/aywengo/kafka-sre-ontology/actions/runs/48355721449",
+  "message": "GREEN",
+  "color": "brightgreen",
+  "link": "https://github.com/aywengo/kafka-sre-ontology/actions/runs/48366276865",
   "privacy": {
     "network": 2,
     "uploads": 2

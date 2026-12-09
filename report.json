@@ -1,12 +1,12 @@
 {
   "version": "1.204.0",
-  "verdict": "YELLOW",
-  "why": "No critical issues; 1 high, 2 medium, 2119 low findings worth a look",
+  "verdict": "GREEN",
+  "why": "No significant findings from any scanner",
   "counts": {
     "critical": 0,
-    "high": 1,
+    "high": 0,
     "medium": 2,
-    "low": 2119,
+    "low": 2118,
     "info": 3
   },
   "meta": {
@@ -15,38 +15,38 @@
     "commit": null,
     "fetched_via": "local path (copied)",
     "mode": "docker (--network none, read-only)",
-    "profile": "balanced",
+    "profile": "relaxed",
     "files": 98,
-    "seconds": 11.9,
-    "scanned_at": "2026-12-09T16:58:41Z",
+    "seconds": 15.5,
+    "scanned_at": "2026-12-09T17:49:46Z",
     "tools": {
       "gitleaks": {
         "findings": 0,
-        "seconds": 0.8,
+        "seconds": 1.4,
         "ok": true,
         "version": "8.30.1"
       },
       "semgrep": {
         "findings": 0,
-        "seconds": 1.9,
+        "seconds": 2.8,
         "ok": true,
         "version": "1.187.0"
       },
       "guarddog": {
-        "findings": 5,
-        "seconds": 0.9,
+        "findings": 4,
+        "seconds": 1.9,
         "ok": true,
         "version": "3.2.0"
       },
       "bandit": {
         "findings": 2113,
-        "seconds": 1.9,
+        "seconds": 3.1,
         "ok": true,
         "version": "1.9.4"
       },
       "agent-checks": {
-        "findings": 7,
-        "seconds": 4.2,
+        "findings": 6,
+        "seconds": 6.1,
         "ok": true,
         "files": 98
       },
@@ -68,9 +68,9 @@
     "owners": {
       "unowned": {
         "critical": 0,
-        "high": 1,
+        "high": 0,
         "medium": 2,
-        "low": 2119,
+        "low": 2118,
         "info": 3
       }
     },
@@ -158,8 +158,8 @@
     "coverage": {
       "files_total": 98,
       "files_scanned": 95,
-      "bytes_total": 1805329,
-      "bytes_scanned": 1721986,
+      "bytes_total": 1805392,
+      "bytes_scanned": 1722049,
       "bytes_scanned_pct": 95.4,
       "skipped": {
         "archive": 0,
@@ -188,9 +188,9 @@
     },
     "evidence": {
       "counts": {
-        "static": 2120,
+        "static": 2119,
         "manifest": 0,
-        "dependency": 5,
+        "dependency": 4,
         "api": 0,
         "trace": 0
       },
@@ -313,9 +313,9 @@
     "image_ref": "ghcr.io/javierbits/repobeagle:v1.204.0",
     "image_digest": "ghcr.io/javierbits/repobeagle@sha256:bc569a477bfd856ea512b082ee1ad0e6f7fb29112ae66fc6e8bc727223e0c1a5",
     "toolchain_ref": "f6b2eccc27bb8ced9e67ffef4d128ab5f792b8f5",
-    "run_url": "https://github.com/aywengo/kafka-sre-ontology/actions/runs/48355721449",
+    "run_url": "https://github.com/aywengo/kafka-sre-ontology/actions/runs/48366276865",
     "scanned_repo": "aywengo/kafka-sre-ontology",
-    "scanned_sha": "353a529bcfb31be6bec268246b18002083c38da0"
+    "scanned_sha": "97b7c5fec8ea7598efd30608c633089a6e914057"
   },
   "privacy_summary": {
     "network": [
@@ -329,19 +329,6 @@
   },
   "ai_review": null,
   "findings": [
-    {
-      "tool": "guarddog",
-      "severity": "high",
-      "rule": "GuardDog pypi package",
-      "file": "tests/test_action_binding.py",
-      "line": 964,
-      "title": "GuardDog pypi package: threat-runtime-obfuscation-unicode",
-      "snippet": "MALFORMED_OBS = f\"{HEALTH}: evidence for an object whose Kafka cluster identity evidence is malformed\" BAD_NAMES = [\"example-a\u200b\", \"\ufeffexample-a\", \"\u0435\u0445ample-a\", \"\uff45\uff58",
-      "meaning": "Detects unicode homoglyphs and uncommon characters used for obfuscation",
-      "evidence": "dependency",
-      "remediation": "read the flagged package behaviour; pin a version you reviewed, or replace the package",
-      "owner": "unowned"
-    },
     {
       "tool": "bandit",
       "severity": "medium",
@@ -27890,19 +27877,6 @@
       "owner": "unowned"
     },
     {
-      "tool": "agent-checks",
-      "severity": "low",
-      "rule": "Zero-width characters",
-      "file": "tests/test_action_binding.py",
-      "line": 964,
-      "title": "Zero-width characters (2)",
-      "snippet": "BAD_NAMES = [\"example-a\", \"example-a\", \"\u0435\u0445ample-a\", \"\uff45\uff58\uff41\uff4d\uff50\uff4c\uff45-a\", \"example-a.\", \"example_a\", \"EXAMPLE-A\", \" example-a \", \"example-a\\n\"]",
-      "meaning": "Zero-width chars can hide text or break keyword filters; text with them removed: \"BAD_NAMES = [\"example-a\", \"example-a\", \"\u0435\u0445ample-a\", \"\uff45\uff58\uff41\uff4d\uff50\uff4c\uff45-a\", \"example-a.\", \"example_a\", \"EXAMPLE-A\", \" exa\"",
-      "evidence": "static",
-      "remediation": "strip the invisible characters (U+200B\u2013U+200F, U+2060\u2013U+2064, U+00AD, or tag characters) unless they are deliberate",
-      "owner": "unowned"
-    },
-    {
       "tool": "privacy",
       "severity": "low",
       "rule": "referrer-policy",
@@ -27954,7 +27928,7 @@
       "owner": "unowned"
     }
   ],
-  "raw_findings_count": 2125,
+  "raw_findings_count": 2123,
   "notes": [
     "no lockfile with dependency edges found",
     "AI review skipped (set BEAGLE_LLM_URL to enable; REPO_GUARD_LLM_URL also accepted)",
@@ -27962,8 +27936,7 @@
     "evidence: strongest dependency"
   ],
   "recommended_actions": [
-    "Read the listed findings before trusting it; most may be benign, but confirm each.",
-    "Install only in an isolated environment (container/VM/throwaway user) with no secrets present.",
-    "Don't let an AI agent auto-run its install steps or MCP servers without reviewing them."
+    "No red flags found by static analysis. Still pin versions and install in a venv/container.",
+    "Static scanning can't prove safety; it does not observe runtime behavior."
   ]
 }
