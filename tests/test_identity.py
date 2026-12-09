@@ -333,7 +333,7 @@ def test_a_malformed_label_beside_a_usable_owner_chain_is_still_malformed():
     assert got == ClusterIdentity(status="unresolved", reason="malformed_identity")
 
 
-@pytest.mark.parametrize("value", ["example-a\u200b", "\ufeffexample-a", "ехample-a", "ｅｘａｍｐｌｅ-a", "example-a.", "example_a", "EXAMPLE-A", "-a", "a" * 254, " example-a", "example-a\n"])
+@pytest.mark.parametrize("value", ["example-a\u200b", "\ufeffexample-a", "\u0435\u0445ample-a", "\uff45\uff58\uff41\uff4d\uff50\uff4c\uff45-a", "example-a.", "example_a", "EXAMPLE-A", "-a", "a" * 254, " example-a", "example-a\n"])
 def test_names_that_cannot_be_a_cluster_name_are_malformed(value):
     assert not is_cluster_name(value)
     assert resolve([fact("Pod", POD["name"], label=value)]).reason == "malformed_identity"

@@ -961,7 +961,7 @@ def test_a_malformed_label_on_a_peer_does_not_make_the_peers_evidence_bind(doc, 
 # --- malformed identity evidence of the identity collector (one principle) --------------------------------------
 
 MALFORMED_OBS = f"{HEALTH}: evidence for an object whose Kafka cluster identity evidence is malformed"
-BAD_NAMES = ["example-a​", "﻿example-a", "ехample-a", "ｅｘａｍｐｌｅ-a", "example-a.", "example_a", "EXAMPLE-A", " example-a ", "example-a\n"]
+BAD_NAMES = ["example-a\u200b", "\ufeffexample-a", "\u0435\u0445ample-a", "\uff45\uff58\uff41\uff4d\uff50\uff4c\uff45-a", "example-a.", "example_a", "EXAMPLE-A", " example-a ", "example-a\n"]
 
 
 @pytest.mark.parametrize("bad", [5, True, ["x"], {"n": 1}])
