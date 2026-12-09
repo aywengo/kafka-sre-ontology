@@ -1,5 +1,7 @@
 # kafka-sre-ontology
 
+![RepoBeagle](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/aywengo/kafka-sre-ontology/repobeagle/badge.json)
+
 Shared vocabulary of safety terms for Kafka SRE tooling.
 
 Several tools in this project use the same safety words (read-only, mutating, destructive,
